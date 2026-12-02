@@ -43,6 +43,9 @@ var (
 	// cannot answer yet (ADR-027).
 	ErrNoAgents = errors.New("Mayka needs an AI account to work with. Add one on the Agents page, then come back here")
 	ErrNotSetUp = errors.New("Mayka is not set up yet. Choose which of your agents she works with in her settings")
+	// ErrProjectHasCode is a launch's stack setup refused because the
+	// repository already has code: there is nothing to scaffold.
+	ErrProjectHasCode = errors.New("the repository already has code")
 )
 
 // TopLevel is the scope of the Commitarium-wide conversation; a project's

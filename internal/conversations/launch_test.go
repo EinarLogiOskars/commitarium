@@ -196,3 +196,35 @@ func TestALaunchWhoseVisionStoppedWakesTheAssistant(t *testing.T) {
 		t.Fatalf("a vision still missing later did not wake the assistant again: %d", pending())
 	}
 }
+
+// Code that arrived before the vision leaves nothing to scaffold: the launch
+// builds on it instead of retrying the setup on every event.
+func TestALaunchWithCodeAlreadyThereBuildsWithoutSetup(t *testing.T) {
+	service, _ := newTestService(t)
+	visions := &visionStub{plan: featureartifact.VisionPlan{
+		Stack: &featureartifact.VisionStack{Presets: []string{"node-lts"}},
+	}}
+	features := &featuresStub{}
+	service.config.Visions, service.config.Features = visions, features
+	tries := 0
+	watcher := Watcher{Service: service, Features: features, Visions: visions,
+		SetUp: func(context.Context, string, []string, string) error {
+			tries++
+			return ErrProjectHasCode
+		}}
+	if _, err := service.StartLaunch(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+
+	watcher.launch(t.Context(), "prj_test")
+	watcher.launch(t.Context(), "prj_test")
+	conversation, _ := service.Get(t.Context(), "prj_test")
+	if tries != 1 || conversation.Launch.Stage != LaunchBuilding {
+		t.Fatalf("setup tries = %d launch = %+v", tries, conversation.Launch)
+	}
+	for _, event := range conversation.Messages {
+		if strings.Contains(event.Text, "could not be set up") {
+			t.Fatalf("a setup error was noted: %q", event.Text)
+		}
+	}
+}

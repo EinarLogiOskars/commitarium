@@ -104,6 +104,13 @@ func (watcher Watcher) launch(ctx context.Context, scope string) {
 			return
 		}
 		if err := watcher.SetUp(ctx, scope, stack.Presets, stack.Frameworks); err != nil {
+			if errors.Is(err, ErrProjectHasCode) {
+				// Code arrived before the vision did: there is nothing to
+				// scaffold, so build on what is there. Retrying would fail on
+				// every event and keep the launch open for good.
+				watcher.startBuilding(ctx, scope)
+				return
+			}
 			_ = service.note(scope, "The app's stack could not be set up: "+err.Error())
 			return
 		}

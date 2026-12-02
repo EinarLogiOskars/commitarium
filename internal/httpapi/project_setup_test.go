@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/toolchain"
@@ -55,5 +57,17 @@ func TestProjectSetupAnswersTheRunningSetup(t *testing.T) {
 	started, _, created, err := api.setUpProject(t.Context(), "prj_test", []string{"go"}, "")
 	if err != nil || created || started.ID != "fea_running" || features.createCalls != 0 {
 		t.Fatalf("second setup = %+v created=%t err=%v", started, created, err)
+	}
+}
+
+// A launch builds on code already in the repository, so the setup's refusal
+// reaches it as ErrProjectHasCode, not as text.
+func TestProjectSetUpperNamesARepositoryWithCode(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusConflict, "project_has_code", "the repository already has code; set its stack on the Stack page")
+	})
+	err := ProjectSetUpper(handler)(t.Context(), "prj_test", []string{"node-lts"}, "")
+	if !errors.Is(err, conversations.ErrProjectHasCode) {
+		t.Fatalf("err = %v", err)
 	}
 }
