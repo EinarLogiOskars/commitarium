@@ -81,8 +81,13 @@ func ProjectSetUpper(handler http.Handler) func(ctx context.Context, projectID s
 			return nil
 		}
 		var failure errorResponse
-		if json.Unmarshal(response.body.Bytes(), &failure) == nil && failure.Error.Message != "" {
-			return errors.New(failure.Error.Message)
+		if json.Unmarshal(response.body.Bytes(), &failure) == nil {
+			switch {
+			case failure.Error.Code == "project_has_code":
+				return conversations.ErrProjectHasCode
+			case failure.Error.Message != "":
+				return errors.New(failure.Error.Message)
+			}
 		}
 		return fmt.Errorf("HTTP %d", response.status)
 	}
