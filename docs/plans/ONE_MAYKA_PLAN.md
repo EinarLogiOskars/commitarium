@@ -3,7 +3,8 @@
 **Status:** agreed 2026-11-15, [ADR-041](../adr/0041-one-mayka-with-her-own-say.md);
 Phase 1 built (slices 1–5), released in 0.15.0. Order (changed 2026-11-19):
 actions as tools after a spike (0.16), then workspaces (0.17), then across
-projects.
+projects. 0.16 also carries project docs ([PROJECT_DOCS_PLAN](PROJECT_DOCS_PLAN.md))
+and agents checking web apps in a browser ([AGENT_BROWSER_PLAN](AGENT_BROWSER_PLAN.md)).
 
 ## Why
 
