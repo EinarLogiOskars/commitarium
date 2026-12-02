@@ -222,9 +222,14 @@ func TestALaunchWithCodeAlreadyThereBuildsWithoutSetup(t *testing.T) {
 	if tries != 1 || conversation.Launch.Stage != LaunchBuilding {
 		t.Fatalf("setup tries = %d launch = %+v", tries, conversation.Launch)
 	}
+	said := false
 	for _, event := range conversation.Messages {
 		if strings.Contains(event.Text, "could not be set up") {
 			t.Fatalf("a setup error was noted: %q", event.Text)
 		}
+		said = said || strings.Contains(event.Text, "already has code")
+	}
+	if !said {
+		t.Fatal("the chat does not say why the stack was skipped")
 	}
 }

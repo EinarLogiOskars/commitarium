@@ -108,7 +108,7 @@ func (watcher Watcher) launch(ctx context.Context, scope string) {
 				// Code arrived before the vision did: there is nothing to
 				// scaffold, so build on what is there. Retrying would fail on
 				// every event and keep the launch open for good.
-				watcher.startBuilding(ctx, scope)
+				watcher.buildWith(scope, "The repository already has code, so the stack the vision named was not set up; Mayka builds its vision on the code that is there.")
 				return
 			}
 			_ = service.note(scope, "The app's stack could not be set up: "+err.Error())
@@ -173,7 +173,11 @@ func (watcher Watcher) restartVision(ctx context.Context, scope string, launch L
 // Mayka hears of the merged setup as news, and the idle look tells her
 // what is open once nothing runs.
 func (watcher Watcher) startBuilding(_ context.Context, scope string) {
-	watcher.Service.setLaunchStage(scope, LaunchBuilding, "The app is set up; Mayka builds its vision.")
+	watcher.buildWith(scope, "The app is set up; Mayka builds its vision.")
+}
+
+func (watcher Watcher) buildWith(scope, text string) {
+	watcher.Service.setLaunchStage(scope, LaunchBuilding, text)
 }
 
 func (service *Service) setLaunchStage(scope string, stage LaunchStage, text string) {
