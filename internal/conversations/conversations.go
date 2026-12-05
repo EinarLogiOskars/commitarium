@@ -273,6 +273,8 @@ type record struct {
 	// Retry is the current turn's automatic retry, while one is due or
 	// running (retry.go).
 	Retry *turnRetry `json:"retry,omitempty"`
+	// Acted is what the running turn did with her tool (act.go).
+	Acted *actedTurn `json:"acted,omitempty"`
 	// Archived, CreatedAt, and UsedAt are the chat's place in the scope's
 	// list (chats.go).
 	Archived  bool      `json:"-"`
@@ -402,6 +404,15 @@ type Service struct {
 	// serverFacts is what the user's server last reported through their
 	// app, in memory only: the app sends it with every message.
 	serverFacts atomic.Pointer[string]
+	// applyNow runs a watcher look's apply for a scope at once, for an
+	// action Mayka took with her tool (act.go); the watcher sets it.
+	applyNow atomic.Pointer[func(context.Context, string)]
+}
+
+// SetApplyNow has an action Mayka takes with her tool applied at once by
+// the watcher's apply (Watcher.ApplyTaken).
+func (service *Service) SetApplyNow(apply func(ctx context.Context, scope string)) {
+	service.applyNow.Store(&apply)
 }
 
 // SetServerFacts keeps what the user's server last reported about itself,

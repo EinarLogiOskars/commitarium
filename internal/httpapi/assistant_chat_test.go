@@ -20,6 +20,11 @@ import (
 )
 
 type conversationStub struct {
+	// acted records the tool's calls by attempt; actResult and actErr
+	// answer them.
+	acted          map[string][]featureartifact.AssistantAction
+	actResult      string
+	actErr         error
 	action         conversations.Action
 	resolvedStatus conversations.ActionStatus
 	resolvedResult string
@@ -87,6 +92,14 @@ func (stub *conversationStub) Settings(context.Context) (conversations.Settings,
 	settings := stub.settings
 	settings.AskBefore = conversations.DefaultAskBefore
 	return settings, nil
+}
+
+func (stub *conversationStub) Act(_ context.Context, attemptID string, action featureartifact.AssistantAction) (string, error) {
+	if stub.acted == nil {
+		stub.acted = map[string][]featureartifact.AssistantAction{}
+	}
+	stub.acted[attemptID] = append(stub.acted[attemptID], action)
+	return stub.actResult, stub.actErr
 }
 
 func (stub *conversationStub) RequiresApproval(ctx context.Context, model string) bool {

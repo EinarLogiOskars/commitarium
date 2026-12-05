@@ -234,6 +234,12 @@ func (watcher Watcher) releaseHeld(ctx context.Context, scope string) {
 	}
 }
 
+// ApplyTaken applies at once what a watcher look would: an action Mayka took
+// with her tool during her turn (act.go).
+func (watcher Watcher) ApplyTaken(ctx context.Context, scope string) {
+	watcher.autopilot(ctx, scope)
+}
+
 // autopilot applies the actions autopilot takes over. One that fails stays
 // a card for the user, with a note saying why, unless it failed because it
 // was no longer needed.

@@ -551,6 +551,7 @@ func newAPI(
 		mux.HandleFunc("PUT /api/v1/assistant/conversations/{scope}/focus", api.setConversationFocusHandler)
 		mux.HandleFunc("DELETE /api/v1/assistant/conversations/{scope}/focus", api.setConversationFocusHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/actions/{actionID}/approve", api.approveConversationActionHandler)
+		mux.HandleFunc("POST "+actRoute, api.actHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/actions/{actionID}/dismiss", api.dismissConversationActionHandler)
 		mux.HandleFunc("GET /api/v1/assistant/autopilot", api.listAutopilotHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/launch", api.startLaunchHandler)
