@@ -119,6 +119,17 @@ func TestAProjectFollowsItsWorkspacesSay(t *testing.T) {
 	if kept.AssistantMode != project.AssistantModeAssists || len(raised) != 0 {
 		t.Fatalf("its own level: %+v (raised %v)", kept, raised)
 	}
+	// Joining a workspace as part of being created is no raise: a project
+	// planned in a workspace that builds follows its level, but nothing is
+	// handed over until the user builds it.
+	store.projects["prj_planned"] = &project.Project{ID: "prj_planned", Name: "Planned"}
+	raised = nil
+	joining := httptest.NewRecorder()
+	handler.ServeHTTP(joining, httptest.NewRequestWithContext(context.WithValue(t.Context(), ownSetup{}, true),
+		http.MethodPut, "/api/v1/projects/prj_planned/group", strings.NewReader(`{"group_id":"grp_shop"}`)))
+	if planned := read(joining); planned.AssistantMode != project.AssistantModeBuilds || len(raised) != 0 {
+		t.Fatalf("a project created inside: %+v (raised %v)", planned, raised)
+	}
 	out := read(serve(http.MethodDelete, "/api/v1/projects/prj_new/group", ""))
 	if out.AssistantMode != project.AssistantModeAssists {
 		t.Fatalf("outside a workspace, unset is Ask first: %+v", out)

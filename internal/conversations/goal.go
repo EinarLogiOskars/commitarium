@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -380,6 +381,41 @@ func (service *Service) autopilotActions(ctx context.Context, scope string) ([]A
 	return apply, nil
 }
 
+// continuedEnough reports whether autopilot already continued a project's
+// work order maxAutoContinues times, and counts one more continue when it
+// has not. The count is the project's wherever the continue came from: a
+// workspace's chat (scope) acting on it (project) counts in the project's
+// state, so the cap holds across its chats and its workspace's.
+func (service *Service) continuedEnough(scope, projectID string, stored *record, workOrderID string) bool {
+	if scope == projectID {
+		if stored.AutoContinues[workOrderID] >= maxAutoContinues {
+			return true
+		}
+		if stored.AutoContinues == nil {
+			stored.AutoContinues = map[string]int{}
+		}
+		stored.AutoContinues[workOrderID]++
+		return false
+	}
+	enough := false
+	if err := service.updateShared(projectID, func(shared *sharedState) bool {
+		if enough = shared.AutoContinues[workOrderID] >= maxAutoContinues; enough {
+			return false
+		}
+		if shared.AutoContinues == nil {
+			shared.AutoContinues = map[string]int{}
+		}
+		shared.AutoContinues[workOrderID]++
+		return true
+	}); err != nil {
+		// Uncounted, it still applies: one continue past the cap at worst,
+		// rather than a recovery wrongly left for the user.
+		log.Printf("count a continue of %s in %s: %v", workOrderID, projectID, err)
+		return false
+	}
+	return enough
+}
+
 // groupOf is the workspace a project is in whose chats exist, or "".
 func (service *Service) groupOf(ctx context.Context, scope string) string {
 	if !inProject(scope) {
@@ -618,7 +654,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		action.Queued = false
 		action.AutoTried = true
 		if action.Type == featureartifact.AssistantContinueWorkOrder || action.Type == featureartifact.AssistantRecoverWorkOrder {
-			if stored.AutoContinues[action.WorkOrderID] >= maxAutoContinues {
+			if service.continuedEnough(scope, look.scope, &stored, action.WorkOrderID) {
 				action.LeftForUser = true
 				action.LeftReason = fmt.Sprintf("It was continued %d times on its own; the next try is yours to approve.", maxAutoContinues)
 				stored.addEvent(fmt.Sprintf("Autopilot has continued %s %d times; the next try is yours to approve.",
@@ -626,10 +662,6 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 				noted = true
 				continue
 			}
-			if stored.AutoContinues == nil {
-				stored.AutoContinues = map[string]int{}
-			}
-			stored.AutoContinues[action.WorkOrderID]++
 		}
 		if action.Type == featureartifact.AssistantCreateWorkOrder && action.VisionItemID != "" && claimed(action.VisionItemID) {
 			action.LeftForUser = true

@@ -309,3 +309,63 @@ func TestSetSayInAWorkspaceNeedsNoProject(t *testing.T) {
 		t.Fatalf("the workspace builds everything")
 	}
 }
+
+// A workspace's continues of a project's work order count in the project's
+// state, so the cap holds across its own chats and its workspace's.
+func TestContinuesFromAWorkspaceCountForTheProject(t *testing.T) {
+	service, _ := shopWithChat(t)
+	if err := service.updateShared("prj_ui", func(shared *sharedState) bool {
+		shared.AutoContinues = map[string]int{"fea_ui": maxAutoContinues - 1}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	group, err := service.read("grp_shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.continuedEnough("grp_shop", "prj_ui", &group, "fea_ui") {
+		t.Fatalf("the last continue was refused")
+	}
+	if !service.continuedEnough("grp_shop", "prj_ui", &group, "fea_ui") {
+		t.Fatalf("a continue past the cap was allowed")
+	}
+	shared, _ := service.sharedOf("prj_ui")
+	if shared.AutoContinues["fea_ui"] != maxAutoContinues || len(group.AutoContinues) != 0 {
+		t.Fatalf("counted %v in the project, %v in the workspace", shared.AutoContinues, group.AutoContinues)
+	}
+}
+
+// In a workspace's chat, a card dismissed before a project's hand-over no
+// longer stands for that project's actions only; the workspace's own raise
+// hands back its own cards.
+func TestAWorkspaceTurnHearsEachProjectsHandOver(t *testing.T) {
+	service, _ := shopWithChat(t)
+	ctx := t.Context()
+	handed := service.now()
+	if err := service.updateShared("prj_api", func(shared *sharedState) bool {
+		shared.BuildEverythingSince = &handed
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := handed.Add(-time.Hour)
+	dismissed := func(id, projectID string) Action {
+		return Action{ID: id, AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantStartWorkOrder,
+			WorkOrderID: "fea_" + id, ProjectID: projectID}, Status: ActionDismissed, UpdatedAt: before}
+	}
+	actions := []Action{dismissed("api", "prj_api"), dismissed("ui", "prj_ui"), dismissed("own", "")}
+	text := recentActionsBy(actions, service.handedOver(ctx, "grp_shop"))
+	if strings.Count(text, "no longer stands") != 1 || !strings.Contains(text, "fea_api at") ||
+		strings.Contains(strings.Split(text, "fea_ui")[1], "no longer stands") {
+		t.Fatalf("before the workspace's raise:\n%s", text)
+	}
+	service.config.Groups = groupsStub{live: map[string]bool{"grp_shop": true},
+		modes: map[string]project.AssistantMode{"grp_shop": project.AssistantModeBuilds}}
+	if err := service.MarkHandedOver(ctx, "grp_shop"); err != nil {
+		t.Fatal(err)
+	}
+	if text = recentActionsBy(actions, service.handedOver(ctx, "grp_shop")); strings.Count(text, "no longer stands") != 2 {
+		t.Fatalf("after the workspace's raise:\n%s", text)
+	}
+}

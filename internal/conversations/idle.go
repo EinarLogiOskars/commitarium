@@ -194,16 +194,8 @@ func (service *Service) tellIdle(ctx context.Context, where route, scope, finger
 			return nil
 		}
 		stored.IdleLook = fingerprint
-	} else {
-		// The fingerprint is the project's, kept in its own state.
-		told := false
-		if err := service.updateShared(scope, func(shared *sharedState) bool {
-			told = shared.IdleLook == fingerprint
-			shared.IdleLook = fingerprint
-			return !told
-		}); err != nil || told {
-			return err
-		}
+	} else if shared, err := service.sharedOf(scope); err != nil || shared.IdleLook == fingerprint {
+		return err
 	}
 	now := service.now()
 	stored.addEvent(note, now)
@@ -211,6 +203,17 @@ func (service *Service) tellIdle(ctx context.Context, where route, scope, finger
 	stored.UpdatedAt = now
 	if err := service.write(stored); err != nil {
 		return err
+	}
+	if where.scope != scope {
+		// The fingerprint is the project's, kept in its own state, and
+		// recorded once the chat holds what it told: a failure here tells
+		// it again rather than never.
+		if err := service.updateShared(scope, func(shared *sharedState) bool {
+			shared.IdleLook = fingerprint
+			return true
+		}); err != nil {
+			return err
+		}
 	}
 	service.nudgeWatcher()
 	return nil

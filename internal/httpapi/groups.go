@@ -178,7 +178,8 @@ func (api *API) moveProjectOutOfGroupHandler(w http.ResponseWriter, r *http.Requ
 
 // moveProject moves a project in or out. A project that set its own level
 // keeps it; one that set none follows its new workspace's, and is handed to
-// Mayka when that is Build everything (raised).
+// Mayka when that is Build everything (raised), unless the move is part of
+// Commitarium creating it (ownSetup).
 func (api *API) moveProject(w http.ResponseWriter, r *http.Request, groupID string) {
 	projectID := r.PathValue("id")
 	before, err := api.projects.GetByID(r.Context(), projectID)
@@ -195,7 +196,15 @@ func (api *API) moveProject(w http.ResponseWriter, r *http.Request, groupID stri
 		writeGroupError(w, err, "read moved project "+projectID)
 		return
 	}
-	writeJSON(w, http.StatusOK, newProjectResponse(api.raised(r.Context(), before, moved)), "project")
+	if !inOwnSetup(r.Context()) {
+		moved = api.raised(r.Context(), before, moved)
+	}
+	writeJSON(w, http.StatusOK, newProjectResponse(moved), "project")
+}
+
+// handOverMarker records when a workspace's say became Build everything.
+type handOverMarker interface {
+	MarkHandedOver(ctx context.Context, scope string) error
 }
 
 // groupSayRequest sets a workspace's say: its level, her words, or both.
@@ -264,6 +273,12 @@ func (api *API) setGroupSay(ctx context.Context, groupID string, mode project.As
 	updated, err := api.groups.SetAssistantMode(ctx, groupID, mode)
 	if err != nil {
 		return group.Group{}, err
+	}
+	if marker, ok := api.conversations.(handOverMarker); ok && mode == project.AssistantModeBuilds {
+		// Cards dismissed in its chats before no longer stand.
+		if err := marker.MarkHandedOver(ctx, groupID); err != nil {
+			log.Printf("mark workspace %s handed over: %v", groupID, err)
+		}
 	}
 	for _, member := range projects {
 		if member.GroupID != groupID || !member.FollowsGroup() {
