@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,9 @@ import (
 // live (ONE_MAYKA_PLAN.md, Decision 3, W6). The wait is the queued action's,
 // stored in its chat, so it holds across restarts; each watcher look checks
 // it again and starts the work through the usual apply once it is met.
+//
+// A merge is deployed once the project's live deployment, as its host last
+// reported it, is at a commit that holds the merge commit in its history.
 //
 // Moving the other project out of the workspace keeps the link: the chat is
 // told once. Deleting the other project, or the work it follows there,
@@ -202,42 +206,49 @@ func follows(after, self string, others []Action, titles map[string]string) (str
 	return "", "", false, false
 }
 
+// CommitAncestry tells whether one commit holds another in its history.
+type CommitAncestry interface {
+	CommitContains(ctx context.Context, owner, repository, commitID, ancestorID string) (bool, error)
+}
+
 // deployedWith reports whether a project's deployment is live with a work
-// order's merge. The host reports each deployment that comes up or goes
-// down with its commit (RecordDeployment), but not which merges a commit
-// holds, so: live at the work order's merge commit, or brought up after it
-// merged at a commit that is not an earlier work order's merge (a roll
-// back).
+// order's merge: the host reports each deployment that comes up or goes
+// down with its commit (RecordDeployment), and that commit holds the merge
+// commit in its history. When that cannot be told now, it is not deployed
+// yet, and the next look asks again.
 func (service *Service) deployedWith(ctx context.Context, projectID, workOrderID string) bool {
 	deployed, ok := service.deploymentOf(projectID)
 	if !ok || !deployed.Live || service.config.Merges == nil {
 		return false
 	}
 	merged, err := service.config.Merges.GetByFeatureID(ctx, workOrderID)
-	if err != nil || merged.MergeCommitID == "" || merged.MergedAt == nil {
+	if err != nil || merged.MergeCommitID == "" {
 		return false
 	}
 	if deployed.CommitID == merged.MergeCommitID {
 		return true
 	}
-	if !deployed.At.After(*merged.MergedAt) || service.config.Features == nil {
+	// Whether a commit holds another never changes.
+	key := merged.MergeCommitID + "..." + deployed.CommitID
+	if known, ok := service.ancestry.Load(key); ok {
+		return known.(bool)
+	}
+	if service.config.Commits == nil {
 		return false
 	}
-	items, err := service.config.Features.List(ctx, projectID)
+	stored, err := service.config.Projects.GetByID(ctx, projectID)
+	if err != nil || stored.ForgejoRepository == nil {
+		return false
+	}
+	repository := stored.ForgejoRepository
+	contains, err := service.config.Commits.CommitContains(ctx, repository.Owner, repository.Name,
+		deployed.CommitID, merged.MergeCommitID)
 	if err != nil {
+		log.Printf("does %s's deployment hold %s: %v", projectID, workOrderID, err)
 		return false
 	}
-	for _, item := range items {
-		if item.ID == workOrderID || item.State != feature.StateCompleted {
-			continue
-		}
-		earlier, err := service.config.Merges.GetByFeatureID(ctx, item.ID)
-		if err == nil && earlier.MergeCommitID == deployed.CommitID && earlier.MergedAt != nil &&
-			earlier.MergedAt.Before(*merged.MergedAt) {
-			return false
-		}
-	}
-	return true
+	service.ancestry.Store(key, contains)
+	return contains
 }
 
 // checkAfter checks the work an action follows in another project

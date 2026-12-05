@@ -429,6 +429,8 @@ type Config struct {
 	// Merges, when set, reads where and when a work order merged, so work
 	// can wait until that merge is deployed (after.go).
 	Merges MergeReader
+	// Commits, when set, tells whether a deployed commit holds a merge.
+	Commits CommitAncestry
 	// TestPreviews, when set, keeps the throwaway previews helpers test the
 	// app in, and TestAccounts hands them the project's test logins
 	// (testapp.go).
@@ -481,6 +483,9 @@ type Service struct {
 	autopilotLocks sync.Map
 	// deploymentsMu orders changes to the deployments file (after.go).
 	deploymentsMu sync.Mutex
+	// ancestry keeps whether a deployed commit holds a merge commit, by
+	// "merge...deployed": it never changes.
+	ancestry sync.Map
 }
 
 // SetApplyNow has an action Mayka takes with her tool applied at once by

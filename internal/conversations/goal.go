@@ -638,9 +638,6 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 				}
 				continue
 			}
-		} else if released != nil {
-			action.Waits = nil
-			noted = true
 		}
 		// Work orders run side by side up to the safety cap; a start beyond
 		// it waits for a slot (ADR-036, revised).
@@ -693,11 +690,14 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 			closing[target] = true
 		}
 		action.HoldStart = holdStart
-		if !waits && released != nil && (released.ProjectID != "" || released.Deployed) {
-			// What it waited for elsewhere, or to go live, is done: say so
-			// where it was queued, as the start alone would not.
-			stored.addEvent(fmt.Sprintf("%s: autopilot starts %s.", capitalized(released.Once()),
-				actionName(action.AssistantAction)), now)
+		if !waits && released != nil {
+			// What it waited for is done. Elsewhere, or to go live, it is
+			// said where it was queued, as the start alone would not.
+			if released.ProjectID != "" || released.Deployed {
+				stored.addEvent(fmt.Sprintf("%s: autopilot starts %s.", capitalized(released.Once()),
+					actionName(action.AssistantAction)), now)
+			}
+			action.Waits = nil
 		}
 		apply = append(apply, *action)
 	}

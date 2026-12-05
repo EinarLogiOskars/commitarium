@@ -76,7 +76,15 @@ fn preview_key(project_id: &str, feature_id: Option<&str>) -> Result<String, Str
 /// The registry key of a project's deployment.
 pub(crate) fn deployment_key(project_id: &str) -> Result<String, String> {
     validate_identifier("project ID", project_id)?;
-    Ok(format!("{project_id}@live"))
+    Ok(format!("{project_id}{DEPLOYMENT_KEY_SUFFIX}"))
+}
+
+/// What ends a deployment's registry key, after its project's ID.
+const DEPLOYMENT_KEY_SUFFIX: &str = "@live";
+
+/// The project whose deployment a registry key is; none for a preview.
+fn deployed_project(key: &str) -> Option<&str> {
+    key.strip_suffix(DEPLOYMENT_KEY_SUFFIX)
 }
 
 /// The Compose project of a deployment. It never changes, so the
@@ -1453,16 +1461,28 @@ fn watch_stack(
         if !manager.active(&project_id, generation, PreviewState::Running) {
             return;
         }
-        match stack_failure(&runtime, &open_service) {
+        let error = match stack_failure(&runtime, &open_service) {
             Ok(None) => continue,
-            Ok(Some(error)) => {
-                fail_preview(&events, &manager, &project_id, generation, &error, None);
-                return;
-            }
-            Err(error) => {
-                fail_preview(&events, &manager, &project_id, generation, &error, None);
-                return;
-            }
+            Ok(Some(error)) | Err(error) => error,
+        };
+        fail_preview(&events, &manager, &project_id, generation, &error, None);
+        report_down(&project_id);
+        return;
+    });
+}
+
+/// Tells the coordinator that a deployment that ran has failed, so work
+/// waiting for it to be deployed waits again (ONE_MAYKA_PLAN.md, W6). `key`
+/// is the registry key; a preview's is not reported.
+fn report_down(key: &str) {
+    let Some(project_id) = deployed_project(key) else {
+        return;
+    };
+    let project_id = project_id.to_string();
+    crate::runtime::spawn(async move {
+        if let Err(error) = report_deployment(&reqwest::Client::new(), &project_id, "", false).await
+        {
+            eprintln!("[deploy] {error}");
         }
     });
 }
@@ -2017,6 +2037,20 @@ mod tests {
         assert_eq!(
             preview_compose::project_name("prj_todo").unwrap(),
             "commitarium-preview-prj_todo"
+        );
+    }
+
+    #[test]
+    fn only_a_deployment_that_fails_is_reported_down() {
+        let deployed = deployment_key("prj_todo").unwrap();
+        assert_eq!(deployed_project(&deployed), Some("prj_todo"));
+        assert_eq!(
+            deployed_project(&preview_key("prj_todo", None).unwrap()),
+            None
+        );
+        assert_eq!(
+            deployed_project(&preview_key("prj_todo", Some("fea_open")).unwrap()),
+            None
         );
     }
 

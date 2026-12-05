@@ -2,6 +2,9 @@ package conversations
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +27,25 @@ func (stub mergesStub) GetByFeatureID(_ context.Context, id string) (workspace.W
 	return merged, nil
 }
 
+// commitsStub is which commits each deployed commit holds; asking about
+// a commit it does not list fails, as Forgejo being away would.
+type commitsStub struct {
+	holds map[string][]string
+	asked int
+}
+
+func (stub *commitsStub) CommitContains(_ context.Context, owner, repository, commitID, ancestorID string) (bool, error) {
+	stub.asked++
+	if owner != "commitarium" || repository != "api" {
+		return false, errors.New("another repository")
+	}
+	holds, ok := stub.holds[commitID]
+	if !ok {
+		return false, errors.New("forgejo is unavailable")
+	}
+	return slices.Contains(holds, ancestorID), nil
+}
+
 func merge(commit string, at time.Time) workspace.Workspace {
 	return workspace.Workspace{MergeCommitID: commit, MergedAt: &at}
 }
@@ -32,6 +54,7 @@ var (
 	oldCommit   = strings.Repeat("a", 40)
 	loginCommit = strings.Repeat("b", 40)
 	laterCommit = strings.Repeat("c", 40)
+	otherCommit = strings.Repeat("d", 40)
 )
 
 // pageAfterLogin is a workspace (grp_shop) whose UI's own chat has taken
@@ -41,8 +64,9 @@ func pageAfterLogin(t *testing.T, when string) (*Service, workspaceProjects, pro
 	t.Helper()
 	service, _ := newTestService(t)
 	projects := workspaceProjects{projects: map[string]*project.Project{
-		"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
-		"prj_ui":  {ID: "prj_ui", Name: "UI", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
+		"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds,
+			ForgejoRepository: &project.ForgejoRepository{Owner: "commitarium", Name: "api", DefaultBranch: "main"}},
+		"prj_ui": {ID: "prj_ui", Name: "UI", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
 	}}
 	mine := func(id, title string, state feature.State) feature.Feature {
 		return feature.Feature{ID: id, Title: title, State: state, CreatedBy: feature.CreatedByAssistant}
@@ -132,16 +156,20 @@ func TestWorkWaitsForAnotherProjectsWorkToMerge(t *testing.T) {
 }
 
 // Waiting for work to be deployed holds past its merge, until the project's
-// host reports a deployment up with it: at its merge commit, or brought up
-// after it at a later version, never a roll back to an older merge or one
-// that failed. The wait and the report hold across a restart.
+// host reports a deployment up at a commit that holds the merge: never a
+// roll back, an app restart on an older version, a version that came up
+// after the merge without it, one that failed or stopped, or a commit whose
+// history cannot be read now. The wait and the report hold across a
+// restart, and what a commit holds is asked once.
 func TestWorkWaitsUntilAMergeIsDeployed(t *testing.T) {
 	service, _, features, merges := pageAfterLogin(t, featureartifact.AfterDeployed)
 	ctx := t.Context()
-	now := service.now()
-	service.now = func() time.Time { return now }
+	commits := &commitsStub{holds: map[string][]string{
+		oldCommit: nil, otherCommit: {oldCommit}, laterCommit: {oldCommit, loginCommit},
+	}}
+	service.config.Commits = commits
 	features["prj_api"][1].State = feature.StateCompleted
-	merges["fea_login"] = merge(loginCommit, now.Add(-time.Minute))
+	merges["fea_login"] = merge(loginCommit, service.now().Add(-time.Minute))
 	held := func(why string) {
 		t.Helper()
 		if apply, err := service.autopilotActions(ctx, "prj_ui"); err != nil || len(apply) != 0 {
@@ -160,7 +188,9 @@ func TestWorkWaitsUntilAMergeIsDeployed(t *testing.T) {
 		commit string
 		live   bool
 	}{
-		{"rolled back to an older merge", oldCommit, true},
+		{"rolled back, or restarted on, an older merge", oldCommit, true},
+		{"up after the merge without it", otherCommit, true},
+		{"its history cannot be read", strings.Repeat("e", 40), true},
 		{"its deploy failed", loginCommit, false},
 		{"stopped", "", false},
 	} {
@@ -174,18 +204,57 @@ func TestWorkWaitsUntilAMergeIsDeployed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.now = service.now
 	if err := restarted.RecordDeployment("prj_api", laterCommit, true); err != nil {
 		t.Fatal(err)
 	}
 	if deployed, ok := restarted.deploymentOf("prj_api"); !ok || deployed.CommitID != laterCommit {
 		t.Fatalf("the report = %+v", deployed)
 	}
+	asked := commits.asked
+	for range 2 {
+		if !restarted.deployedWith(ctx, "prj_api", "fea_login") {
+			t.Fatal("a version holding the merge is not deployed with it")
+		}
+	}
+	if commits.asked != asked+1 {
+		t.Fatalf("asked Forgejo %d times for one pair", commits.asked-asked)
+	}
 	apply, err := restarted.autopilotActions(ctx, "prj_ui")
 	if err != nil || len(apply) != 1 || apply[0].ID != "act_page" {
 		t.Fatalf("a later version is up: applied %+v err=%v", apply, err)
 	}
 	if lines(t, restarted, "prj_ui", "“Login API” in API is deployed: autopilot starts") != 1 {
+		t.Fatalf("the chat did not hear the wait end")
+	}
+}
+
+// Work whose wait is over but finds no slot waits for one, and hears that
+// what it waited for is done when it does start.
+func TestAWaitOverIsToldWhenTheWorkStarts(t *testing.T) {
+	service, _, features, merges := pageAfterLogin(t, featureartifact.AfterDeployed)
+	ctx := t.Context()
+	service.config.Commits = &commitsStub{}
+	features["prj_api"][1].State = feature.StateCompleted
+	merges["fea_login"] = merge(loginCommit, service.now())
+	if apply, _ := service.autopilotActions(ctx, "prj_ui"); len(apply) != 0 {
+		t.Fatalf("the page started: %+v", apply)
+	}
+	busy := features["prj_ui"]
+	for index := range SafetyCap {
+		features["prj_ui"] = append(features["prj_ui"], feature.Feature{
+			ID: fmt.Sprintf("fea_busy%d", index), Title: "Busy", State: feature.StateImplementing})
+	}
+	if err := service.RecordDeployment("prj_api", loginCommit, true); err != nil {
+		t.Fatal(err)
+	}
+	if apply, _ := service.autopilotActions(ctx, "prj_ui"); len(apply) != 0 {
+		t.Fatalf("the page started beyond the cap: %+v", apply)
+	}
+	features["prj_ui"] = busy
+	if apply, _ := service.autopilotActions(ctx, "prj_ui"); len(apply) != 1 {
+		t.Fatalf("the page did not start once a slot freed: %+v", apply)
+	}
+	if lines(t, service, "prj_ui", "“Login API” in API is deployed: autopilot starts") != 1 {
 		t.Fatalf("the chat did not hear the wait end")
 	}
 }

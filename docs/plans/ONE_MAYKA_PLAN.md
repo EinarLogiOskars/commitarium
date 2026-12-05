@@ -298,9 +298,9 @@ before.
   of the workspace's projects (checked when proposed) and `after_when:
   deployed` waits past the merge. The coordinator knows deployments from
   the host, which reports each deployment that comes up, fails or stops
-  with its commit; a merge counts as deployed when the live deployment is
-  at its merge commit, or came up after it merged at a commit that is not
-  an earlier work order's merge (a roll back). The wait is the queued
+  with its commit; a merge counts as deployed when the live deployment's
+  commit holds the merge commit in its history (Forgejo's compare, cached
+  per pair; when it cannot be told, it keeps waiting). The wait is the queued
   action's, in its chat, so it survives restarts. The other project
   leaving the workspace keeps the wait and tells the chat once; it or its
   work being deleted leaves the waiting action for the user.
