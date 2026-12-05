@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
@@ -290,5 +291,38 @@ func TestBriefsKeepTheProjectsDocs(t *testing.T) {
 	}
 	if update := implementationBaseUpdateInstructions(prepared, commitID, "", "", "run_x:lead:base:1"); !strings.Contains(update, "renumber") {
 		t.Errorf("base update does not renumber a colliding record:\n%s", update)
+	}
+}
+
+// The implementer and the first-pass reviewer look at a web change in the
+// browser baked into the worker images, on 127.0.0.1 only; planning and the
+// narrower reviews do not.
+func TestBriefsCheckWebChangesInABrowser(t *testing.T) {
+	storedFeature := feature.Feature{AcceptedGoal: "Add a dark mode toggle."}
+	prepared := workspace.Workspace{RepositoryOwner: "owner", RepositoryName: "repo", BaseBranch: "main", Branch: "commitarium/fea_x"}
+	commitID := strings.Repeat("a", 40)
+	for name, text := range map[string]string{
+		"implementation": implementationInstructions(prepared, "run_x:lead:implementation:1"),
+		"quick change":   planlessImplementationInstructions(storedFeature, prepared, "run_x:lead:implementation:1"),
+		"review":         implementationReviewInstructions(prepared, "Added the toggle.", commitID, "attempt", "", false),
+	} {
+		for _, want := range []string{"PLAYWRIGHT_BROWSERS_PATH=" + conversations.BrowsersPath,
+			"NODE_PATH=" + conversations.NodeModules, "127.0.0.1", "never point the browser at a preview"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s brief lacks %q", name, want)
+			}
+		}
+	}
+	if review := implementationReviewInstructions(prepared, "Added the toggle.", commitID, "attempt", "", false); !strings.Contains(review, "never a reason to withhold approval") {
+		t.Error("review may withhold approval over a browser check that could not run")
+	}
+	for name, text := range map[string]string{
+		"planning":   planningInstructions(storedFeature, prepared, "Codex (reviewer)"),
+		"re-review":  implementationReviewInstructions(prepared, "Fixed F1.", commitID, "attempt", strings.Repeat("b", 40), false),
+		"merge only": implementationReviewInstructions(prepared, "Merged main.", commitID, "attempt", strings.Repeat("b", 40), true),
+	} {
+		if strings.Contains(text, "PLAYWRIGHT_BROWSERS_PATH") {
+			t.Errorf("%s brief asks for a browser check", name)
+		}
 	}
 }

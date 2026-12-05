@@ -59,6 +59,34 @@ const decisionRecordsWriteQuick = "Write a decision record for each lasting choi
 const decisionRecordFormat = "A record is short: context, decision, consequences, and which record it " +
 	"replaces, numbered after the highest on the base branch, in the project's format if it has one. "
 
+// Playwright and its headless Chromium are baked into the worker images
+// (docker/*-worker.Dockerfile), apart from any project's own; helpers use the
+// same (conversations.BrowsersPath).
+const (
+	workerBrowsersPath = "/opt/commitarium-browser"
+	workerNodeModules  = "/usr/local/lib/node_modules"
+)
+
+// browserCheckHow is how an agent looks at a web change itself
+// (AGENT_BROWSER_PLAN.md): the app runs in its own container, on 127.0.0.1
+// only and only for the check (ADR-013 keeps previews out of workers).
+const browserCheckHow = "start the app's dev server inside this container bound to 127.0.0.1 (never " +
+	"0.0.0.0) on a free port you choose, and point the browser at the address the server reports, since " +
+	"another agent may be running its own app here; write a short Node script in a scratch directory outside the repository that uses " +
+	"require('playwright') and chromium.launch() (headless), run it with PLAYWRIGHT_BROWSERS_PATH=" +
+	workerBrowsersPath + " NODE_PATH=" + workerNodeModules + " node <script>, and use the changed part " +
+	"as a user would; then stop the app. Do not install other browsers, and commit nothing from this " +
+	"check. If the app cannot run here (it needs a database or another service this container lacks), " +
+	"say so and judge from the code; never point the browser at a preview or a deployed app. "
+
+const browserCheckImplement = "When the change is something a user sees in a web app, look at it in a " +
+	"browser before you call it done: " + browserCheckHow + "Say in your summary what you checked and " +
+	"what you saw. "
+
+const browserCheckReview = "When the change is something a user sees in a web app, check what the plan " +
+	"promised in a browser: " + browserCheckHow + "Say in the review what you checked; a check that " +
+	"could not run is a non-blocking note, never a reason to withhold approval. "
+
 func interventionInstructions(state feature.State, message string) string {
 	return fmt.Sprintf(`The user paused the Commitarium workflow during the %s phase and sent this intervention:
 
@@ -125,7 +153,7 @@ func implementationInstructions(
 		gitStateRunFirst +
 		implementationToolchainInstructions +
 		implementationChecklistInstructions +
-		projectDocsKeep + decisionRecordsWritePlanned +
+		projectDocsKeep + decisionRecordsWritePlanned + browserCheckImplement +
 		"When you decide the implementation is ready for independent review, " +
 		implementationPublicationInstructions(prepared, attemptID)
 }
@@ -145,7 +173,7 @@ func planlessImplementationInstructions(
 		"missing, contradictory, or ambiguous, stop and explain the problem without making changes. " + gitStateRunFirst +
 		"Before changing anything: " + decisionRecordsRead +
 		projectDocsKeep + decisionRecordsWriteQuick + "Run " +
-		"the relevant available tests. " + implementationToolchainInstructions +
+		"the relevant available tests. " + browserCheckImplement + implementationToolchainInstructions +
 		"When the implementation is complete, " +
 		implementationPublicationInstructions(prepared, attemptID) +
 		"\n\nAccepted goal:\n" + storedFeature.AcceptedGoal
@@ -406,7 +434,7 @@ func implementationReviewInstructions(
 		"merges. So when something can only run with Docker (container builds, Compose setups, tests against a " +
 		"database in a container), say plainly in a non-blocking note that it is not verified here, judge the " +
 		"rest on its merits, and never request changes or withhold approval only because it could not run: " +
-		"no correction can produce that proof. Number each finding " +
+		"no correction can produce that proof. " + browserCheckReview + "Number each finding " +
 		"(F1, F2, ...) so the lead can answer it by number. "
 	if rereview {
 		scope = "You requested changes to commit " + previousReviewedCommitID + " and the lead has published " +
