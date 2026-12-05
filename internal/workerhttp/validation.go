@@ -165,6 +165,10 @@ var effortPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
 // runTokenPattern accepts no token or the coordinator's hex HMAC.
 var runTokenPattern = regexp.MustCompile(`^(|[0-9a-f]{64})$`)
 
+// turnTokenPattern accepts no token or the coordinator's turn token:
+// "turn.", the attempt, ".", a hex HMAC.
+var turnTokenPattern = regexp.MustCompile(`^(|turn\.[A-Za-z0-9_:.-]{1,256}\.[0-9a-f]{64})$`)
+
 func validateExplicitModelID(model string) error {
 	model = strings.TrimSpace(model)
 	if !safeIDPattern.MatchString(model) {
@@ -196,6 +200,9 @@ func (request PutAttemptRequest) Validate(identity MutationIdentity) error {
 	}
 	if !runTokenPattern.MatchString(request.RunToken) {
 		return invalid("run token must be a hex string")
+	}
+	if !turnTokenPattern.MatchString(request.TurnToken) {
+		return invalid("turn token is malformed")
 	}
 	if len(request.Images) > MaxImages {
 		return invalid("a turn looks at most at %d images", MaxImages)

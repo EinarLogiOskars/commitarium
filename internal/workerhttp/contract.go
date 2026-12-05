@@ -157,6 +157,11 @@ type PutAttemptRequest struct {
 	// through the coordinator, and nothing else
 	// (COORDINATOR_ACCESS_PLAN.md). The coordinator's client fills it in.
 	RunToken string `json:"run_token,omitempty"`
+	// Tools gives Mayka's turn her act tool (ONE_MAYKA_PLAN.md, Decision 2).
+	Tools bool `json:"tools,omitempty"`
+	// TurnToken is what her tool sends the coordinator for this attempt.
+	// The coordinator's client fills it in for a turn with Tools.
+	TurnToken string `json:"turn_token,omitempty"`
 }
 
 type WorkspaceAccess string

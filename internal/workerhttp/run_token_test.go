@@ -14,3 +14,19 @@ func TestARunTokenMustBeTheCoordinatorsHex(t *testing.T) {
 		}
 	}
 }
+
+func TestATurnTokenMustBeTheCoordinatorsShape(t *testing.T) {
+	mac := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for token, valid := range map[string]bool{
+		"":                                true,
+		"turn.chat_prj_x_1:turn:3." + mac: true,
+		"turn.." + mac:                    false,
+		"turn.a b." + mac:                 false,
+		mac:                               false,
+		"turn.att_1." + mac[:63]:          false,
+	} {
+		if got := turnTokenPattern.MatchString(token); got != valid {
+			t.Errorf("%q: valid = %v, want %v", token, got, valid)
+		}
+	}
+}

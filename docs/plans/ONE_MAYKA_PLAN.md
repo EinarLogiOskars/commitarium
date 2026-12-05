@@ -235,6 +235,13 @@ changes; only when it happens.
 Slices for Decision 2: T1 the coordinator's act route, token and
 one-action apply; T2 the tool server and the provider flags; T3 her brief
 and turning tools on for her turns; then a live test on both providers.
+T2 and T3 land together. Checked in the worker images on 2026-12-05: Claude
+Code needs `--mcp-config=<json>` joined to its value (the flag takes any
+number of values and swallows the prompt), and passes its environment to
+the server; Codex 0.174 takes the server in `thread/start`'s `config` and
+passes the credential through `env_vars`. An image without
+`commitarium-act` leaves her without the tool, and she lists actions as
+before.
 
 ## Slices
 

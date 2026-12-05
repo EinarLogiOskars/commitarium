@@ -34,6 +34,9 @@ type ClientConfig struct {
 	// RunToken, when set, gives each attempt the token its agent uses to
 	// reach its own work order's plan and tests on the coordinator.
 	RunToken func(projectID, featureID string) string
+	// TurnToken, when set, gives a turn with tools the token its act tool
+	// sends for this attempt.
+	TurnToken func(attemptID string) string
 }
 
 // RemoteError is a deliberate protocol error returned by a reachable worker.
@@ -66,6 +69,7 @@ type Client struct {
 	attemptStartTimeout time.Duration
 	httpClient          *http.Client
 	runToken            func(projectID, featureID string) string
+	turnToken           func(attemptID string) string
 }
 
 var _ Service = (*Client)(nil)
@@ -111,6 +115,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 		attemptStartTimeout: attemptStartTimeout,
 		httpClient:          clientCopy,
 		runToken:            config.RunToken,
+		turnToken:           config.TurnToken,
 	}, nil
 }
 
@@ -181,6 +186,14 @@ func (client *Client) PutAttempt(
 		// Only a work order's own agents move its plan and tests; Mayka's
 		// turns and consultants get no token.
 		request.RunToken = client.runToken(request.Assignment.ProjectID, request.Assignment.FeatureID)
+	}
+	if request.Tools {
+		if client.turnToken == nil {
+			// No way to sign one: the turn runs without its tool.
+			request.Tools = false
+		} else {
+			request.TurnToken = client.turnToken(identity.AttemptReference.AttemptID)
+		}
 	}
 	if err := request.Validate(identity); err != nil {
 		return Attempt{}, false, err

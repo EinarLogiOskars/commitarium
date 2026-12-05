@@ -20,3 +20,14 @@ func TestTheRunTokenReachesTheAgentsEnvironment(t *testing.T) {
 		t.Fatalf("an empty token added a variable: %v", without.Variables)
 	}
 }
+
+func TestTheTurnTokenReachesMaykasTool(t *testing.T) {
+	base := worker.LaunchEnvironment{Variables: []string{"PATH=/bin"}}
+	with := withTurnToken(base, "turn.att_1.abc")
+	if !slices.Contains(with.Variables, "COMMITARIUM_TURN_CREDENTIAL=turn.att_1.abc") || len(base.Variables) != 1 {
+		t.Fatalf("variables = %v (base %v)", with.Variables, base.Variables)
+	}
+	if without := withTurnToken(base, ""); len(without.Variables) != 1 {
+		t.Fatalf("an empty token was set: %v", without.Variables)
+	}
+}

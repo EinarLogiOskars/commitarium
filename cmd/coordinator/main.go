@@ -403,6 +403,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 			RequestTimeout:      coordinatorConfig.workerRequestTimeout,
 			AttemptStartTimeout: coordinatorConfig.attemptStartTimeout,
 			RunToken:            callers.RunToken,
+			TurnToken:           callers.TurnToken,
 		})
 		if err != nil {
 			return fmt.Errorf("create agent worker registry: %w", err)

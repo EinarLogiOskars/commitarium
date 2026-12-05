@@ -22,6 +22,12 @@ const (
 	RoleReviewer   Role = "reviewer"
 )
 
+// ActToolPath is Mayka's tool server in the worker images (cmd/act).
+const ActToolPath = "/usr/local/bin/commitarium-act"
+
+// ActToolName is the MCP server's name her provider CLI knows it by.
+const ActToolName = "commitarium"
+
 type SessionRequest struct {
 	SessionID string
 	AttemptID string
@@ -35,6 +41,9 @@ type SessionRequest struct {
 	WorkspaceAccess WorkspaceAccess
 	// Web lets the turn search and read the web without asking.
 	Web bool
+	// Tools gives the turn Mayka's act tool, ActToolPath, which reads its
+	// credential from the launch environment.
+	Tools bool
 	// Images are images the turn looks at, relative to its working
 	// directory.
 	Images            []string

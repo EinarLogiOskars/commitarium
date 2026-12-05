@@ -41,6 +41,8 @@ type Config struct {
 	AttemptStartTimeout time.Duration
 	// RunToken signs each attempt's run token (httpapi.Callers.RunToken).
 	RunToken func(projectID, featureID string) string
+	// TurnToken signs a tool turn's token (httpapi.Callers.TurnToken).
+	TurnToken func(attemptID string) string
 }
 
 type Registry struct {
@@ -92,6 +94,7 @@ func (registry *Registry) Client(agentID string) (*workerhttp.Client, error) {
 		RequestTimeout:      registry.config.RequestTimeout,
 		AttemptStartTimeout: registry.config.AttemptStartTimeout,
 		RunToken:            registry.config.RunToken,
+		TurnToken:           registry.config.TurnToken,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create agent %q worker client: %w", agentID, err)

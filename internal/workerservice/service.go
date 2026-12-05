@@ -206,7 +206,7 @@ func (service *Service) resumeInterruptedAttempt(
 	if err != nil {
 		return fmt.Errorf("resolve interrupted provider environment: %w", err)
 	}
-	launchEnvironment = withRunToken(launchEnvironment, request.RunToken)
+	launchEnvironment = withTurnToken(withRunToken(launchEnvironment, request.RunToken), request.TurnToken)
 	if !launchEnvironmentMatches(launchEnvironment, request.Assignment) {
 		return fmt.Errorf("%w: recovery resolver returned a different assignment", ErrConfigurationMismatch)
 	}
@@ -221,6 +221,7 @@ func (service *Service) resumeInterruptedAttempt(
 		OutputContract:    worker.OutputContract(request.OutputContract),
 		WorkspaceAccess:   worker.WorkspaceAccess(request.WorkspaceAccess),
 		Web:               request.Web,
+		Tools:             request.Tools && request.TurnToken != "",
 		Images:            request.Images,
 		LaunchEnvironment: launchEnvironment.Clone(),
 	}
@@ -301,7 +302,7 @@ func (service *Service) PutAttempt(
 	// The run token follows the owner token, which can change between
 	// retries of one launch; it is not part of what makes them the same.
 	digestible := request
-	digestible.RunToken = ""
+	digestible.RunToken, digestible.TurnToken = "", ""
 	digest, err := workerjournal.DigestRequest(digestible)
 	if err != nil {
 		return workerhttp.Attempt{}, false, fmt.Errorf("digest worker launch request: %w", err)
@@ -337,7 +338,7 @@ func (service *Service) PutAttempt(
 		}
 		return failed, true, nil
 	}
-	launchEnvironment = withRunToken(launchEnvironment, request.RunToken)
+	launchEnvironment = withTurnToken(withRunToken(launchEnvironment, request.RunToken), request.TurnToken)
 	if !launchEnvironmentMatches(launchEnvironment, request.Assignment) {
 		resolveErr = fmt.Errorf("%w: resolver returned a different assignment", ErrConfigurationMismatch)
 		failed, terminalErr := service.failLaunch(
@@ -694,6 +695,7 @@ func providerSessionRequest(
 		OutputContract:    worker.OutputContract(request.OutputContract),
 		WorkspaceAccess:   worker.WorkspaceAccess(request.WorkspaceAccess),
 		Web:               request.Web,
+		Tools:             request.Tools && request.TurnToken != "",
 		Images:            request.Images,
 		LaunchEnvironment: launchEnvironment,
 	}

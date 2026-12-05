@@ -869,13 +869,13 @@ func TestUnifiedWindowsGiveEveryWindowItsUse(t *testing.T) {
 func TestClaudeTurnsPassTheirEffort(t *testing.T) {
 	adapter := &Adapter{permissionMode: "default"}
 	arguments, err := adapter.commandArguments(
-		"claude-sonnet-5-5", "high", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "high", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, false, testSessionID, false, "Go.",
 	)
 	if err != nil || !helperHasPair(arguments, "--effort", "high") {
 		t.Fatalf("arguments = %v err=%v", arguments, err)
 	}
 	arguments, err = adapter.commandArguments(
-		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, false, testSessionID, false, "Go.",
 	)
 	if err != nil || slices.Contains(arguments, "--effort") || slices.Contains(arguments, "--allowedTools=WebSearch,WebFetch") {
 		t.Fatalf("default effort arguments = %v err=%v", arguments, err)
@@ -886,7 +886,7 @@ func TestClaudeTurnsPassTheirEffort(t *testing.T) {
 func TestClaudeResearchTurnsMayUseTheWeb(t *testing.T) {
 	adapter := &Adapter{permissionMode: "default"}
 	arguments, err := adapter.commandArguments(
-		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadOnly, true, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadOnly, true, false, testSessionID, false, "Go.",
 	)
 	if err != nil || !slices.Contains(arguments, "--allowedTools=WebSearch,WebFetch") ||
 		!helperHasPair(arguments, "--permission-mode", "plan") {
@@ -924,5 +924,25 @@ func TestATurnsImagesAreReadByPath(t *testing.T) {
 	}
 	if got := withImages("Hi", worker.SessionRequest{}); got != "Hi" {
 		t.Fatalf("a turn without images = %q", got)
+	}
+}
+
+// Mayka's turn gets her act tool and no other MCP server; the prompt stays
+// on its own after the joined config flag.
+func TestClaudeToolTurnsGetTheActTool(t *testing.T) {
+	adapter := &Adapter{permissionMode: "default"}
+	arguments, err := adapter.commandArguments(
+		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, true, testSessionID, false, "Go.",
+	)
+	if err != nil || !slices.Contains(arguments, "--strict-mcp-config") ||
+		!slices.Contains(arguments, `--mcp-config={"mcpServers":{"commitarium":{"command":"/usr/local/bin/commitarium-act","type":"stdio"}}}`) ||
+		!helperHasPair(arguments, "--permission-mode", "plan") || arguments[len(arguments)-1] != "Go." {
+		t.Fatalf("arguments = %v err=%v", arguments, err)
+	}
+	arguments, _ = adapter.commandArguments(
+		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, false, testSessionID, false, "Go.",
+	)
+	if slices.ContainsFunc(arguments, func(argument string) bool { return strings.Contains(argument, "mcp") }) {
+		t.Fatalf("a turn without tools got MCP flags: %v", arguments)
 	}
 }

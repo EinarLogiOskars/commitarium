@@ -294,6 +294,15 @@ func withRunToken(environment worker.LaunchEnvironment, token string) worker.Lau
 	return environment
 }
 
+// withTurnToken gives Mayka's act tool the token for her turn (cmd/act).
+func withTurnToken(environment worker.LaunchEnvironment, token string) worker.LaunchEnvironment {
+	if token == "" {
+		return environment
+	}
+	environment.Variables = setVariable(cloneVariables(environment.Variables), "COMMITARIUM_TURN_CREDENTIAL", token)
+	return environment
+}
+
 func setVariable(variables []string, name string, value string) []string {
 	prefix := name + "="
 	for index, variable := range variables {
