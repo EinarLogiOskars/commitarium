@@ -421,11 +421,27 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// everything else acts in a project, except research and helpers, which need none,
 	// and the server's cards, which act on the server.
 	topLevel := action.Type == featureartifact.AssistantCreateApp || action.Type == featureartifact.AssistantPlanProject
+	// target is the project the action acts on: the chat's own, or, from a
+	// workspace's chat, the workspace's project it names, on which it is
+	// applied exactly as if that project's chat had proposed it.
+	target := scope
 	if conversations.IsGroup(scope) {
-		// A workspace's chat does not act on its projects yet (W2).
-		if !conversations.GroupMay(action.Type) {
+		may, needsProject := conversations.InGroup(action.AssistantAction)
+		if !may {
 			writeError(w, http.StatusConflict, "action_needs_project", "this action runs in a project's conversation, not a workspace's")
 			return
+		}
+		if needsProject {
+			if err := conversations.Member(r.Context(), api.projects, scope, action.ProjectID); errors.Is(err, conversations.ErrNotMember) {
+				writeError(w, http.StatusConflict, "not_in_workspace", err.Error())
+				return
+			} else if err != nil {
+				writeConversationError(w, err)
+				return
+			}
+			target = action.ProjectID
+			// Its project's routes act on the project's own chats.
+			r = r.WithContext(conversations.InChat(r.Context(), ""))
 		}
 	} else if action.Type != featureartifact.AssistantResearch && action.Type != featureartifact.AssistantDelegate &&
 		action.Type != featureartifact.AssistantRevise &&
@@ -436,7 +452,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	}
 	// A card whose work order already got where it leads settles, rather
 	// than fail: the user pressed it late, or autopilot came after them.
-	if result, err := api.staleResult(r.Context(), scope, action); err != nil {
+	if result, err := api.staleResult(r.Context(), target, action); err != nil {
 		writeConversationError(w, err)
 		return
 	} else if result != "" {
@@ -486,14 +502,14 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	}
 	// Premium is judged on the models that will run, not only those the card
 	// names: a started work order keeps its own unless the card replaces them.
-	premium, err := api.premiumModels(r.Context(), scope, action)
+	premium, err := api.premiumModels(r.Context(), target, action)
 	if err != nil {
 		writeConversationError(w, err)
 		return
 	}
 	// The work order is the user's own: the watcher's approval stops there
 	// unless the user asked for the action, and then it becomes hers.
-	theirs, err := api.usersWorkOrder(r.Context(), scope, action)
+	theirs, err := api.usersWorkOrder(r.Context(), target, action)
 	if err != nil {
 		writeConversationError(w, err)
 		return
@@ -503,7 +519,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// (ADR-041).
 	if approvedByAutopilot(r.Context()) {
 		builds := false
-		if owner, err := api.projects.GetByID(r.Context(), scope); err == nil {
+		if owner, err := api.projects.GetByID(r.Context(), target); err == nil {
 			builds = owner.BuildsEverything()
 		}
 		if reason := conversations.HardLimit(action, conversations.Limits{
@@ -530,38 +546,38 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	var helper *conversations.Helper
 	switch action.Type {
 	case featureartifact.AssistantCreateApp:
-		result, projectID, ok = api.applyCreateApp(w, r, action)
+		result, projectID, ok = api.applyCreateApp(w, r, scope, action)
 	case featureartifact.AssistantPlanProject:
-		result, projectID, ok = api.applyPlanProject(w, r, action)
+		result, projectID, ok = api.applyPlanProject(w, r, scope, action)
 	case featureartifact.AssistantCreateWorkOrder:
 		// A work order queued behind other work is created now and started
 		// later (HoldStart).
 		// One whose brief is written first is created as a draft (ADR-035).
-		result, workOrderID, ok = api.applyCreateWorkOrder(w, r, scope, action, body.Start && !action.HoldStart && !action.Brief)
+		result, workOrderID, ok = api.applyCreateWorkOrder(w, r, target, action, body.Start && !action.HoldStart && !action.Brief)
 		if ok && action.Brief {
-			result, helper, ok = api.applyWriteBrief(w, r, scope, workOrderID, action.Description, "assistant-"+action.ID)
+			result, helper, ok = api.applyWriteBrief(w, r, target, workOrderID, action.Description, "assistant-"+action.ID)
 		}
 	case featureartifact.AssistantWriteBrief:
-		result, helper, ok = api.applyWriteBrief(w, r, scope, action.WorkOrderID, action.Description, "assistant-"+action.ID)
+		result, helper, ok = api.applyWriteBrief(w, r, target, action.WorkOrderID, action.Description, "assistant-"+action.ID)
 	case featureartifact.AssistantAcceptBrief:
-		result, ok = api.applyAcceptBrief(w, r, scope, action)
+		result, ok = api.applyAcceptBrief(w, r, target, action)
 	case featureartifact.AssistantDesignStack:
-		result, helper, ok = api.applyDesignStack(w, r, scope, action)
+		result, helper, ok = api.applyDesignStack(w, r, target, action)
 	case featureartifact.AssistantApplyStack:
-		result, ok = api.applyStack(w, r, scope, action)
+		result, ok = api.applyStack(w, r, target, action)
 	case featureartifact.AssistantStartWorkOrder:
-		result, ok = api.applyStartWorkOrder(w, r, scope, action)
+		result, ok = api.applyStartWorkOrder(w, r, target, action)
 	case featureartifact.AssistantChangeModels:
-		result, ok = api.applyChangeModels(w, r, scope, action)
+		result, ok = api.applyChangeModels(w, r, target, action)
 	case featureartifact.AssistantAddVisionItem:
-		result, ok = api.applyAddVisionItem(w, r, scope, action)
+		result, ok = api.applyAddVisionItem(w, r, target, action)
 	case featureartifact.AssistantContinueWorkOrder:
 		action.How = "continue"
-		result, ok = api.applyRecoverWorkOrder(w, r, scope, action)
+		result, ok = api.applyRecoverWorkOrder(w, r, target, action)
 	case featureartifact.AssistantRecoverWorkOrder:
-		result, ok = api.applyRecoverWorkOrder(w, r, scope, action)
+		result, ok = api.applyRecoverWorkOrder(w, r, target, action)
 	case featureartifact.AssistantSetUpPreview:
-		result, workOrderID, ok = api.applySetUpPreview(w, r, scope, action)
+		result, workOrderID, ok = api.applySetUpPreview(w, r, target, action)
 	case featureartifact.AssistantDeployApp, featureartifact.AssistantSetAppsPage,
 		featureartifact.AssistantListOnAppsPage, featureartifact.AssistantAddDomain,
 		featureartifact.AssistantInstallAuthentik, featureartifact.AssistantSetAppAccess,
@@ -573,7 +589,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			status = conversations.ActionFailed
 		}
 	case featureartifact.AssistantWriteVision:
-		result, helper, ok = api.applyWriteVision(w, r, scope, action)
+		result, helper, ok = api.applyWriteVision(w, r, target, action)
 	case featureartifact.AssistantAnswerHelper:
 		result, ok = api.applyAnswerHelper(w, r, scope, action)
 	case featureartifact.AssistantResearch:
@@ -585,7 +601,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	case featureartifact.AssistantUpdatePlan:
 		result, ok = api.applyUpdatePlan(w, r, scope, action)
 	case featureartifact.AssistantBuildPlan:
-		if api.planBuilt(r.Context(), scope) {
+		if api.planBuilt(r.Context(), target) {
 			// Built from the plan page or another chat's card first: the
 			// card settles rather than fail.
 			conversation, err := api.conversations.Settle(r.Context(), scope, actionID, conversations.AlreadyBuilt)
@@ -596,19 +612,19 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			writeJSON(w, http.StatusOK, conversation, "assistant conversation")
 			return
 		}
-		result, ok = api.applyBuildPlan(w, r, scope)
+		result, ok = api.applyBuildPlan(w, r, target)
 	case featureartifact.AssistantStartPlanning:
 		result, ok = api.applyStartPlanning(w, r, scope, action)
 	case featureartifact.AssistantSetSay:
-		result, ok = api.applySetSay(w, r, scope, action)
+		result, ok = api.applySetSay(w, r, target, action)
 	case featureartifact.AssistantDropGoalItem:
 		result, ok = api.applyDropGoalItem(w, r, scope, action)
 	case featureartifact.AssistantSetUpStack:
-		result, workOrderID, ok = api.applySetUpStack(w, r, scope)
+		result, workOrderID, ok = api.applySetUpStack(w, r, target)
 	case featureartifact.AssistantCloseWorkOrder:
-		closed, err := api.closeWorkOrder(r.Context(), scope, action.WorkOrderID, "assistant-"+action.ID)
+		closed, err := api.closeWorkOrder(r.Context(), target, action.WorkOrderID, "assistant-"+action.ID)
 		if err != nil {
-			writeCloseError(w, scope, action.WorkOrderID, err)
+			writeCloseError(w, target, action.WorkOrderID, err)
 			return
 		}
 		result, ok = fmt.Sprintf("Closed “%s”.", closed.Title), true
@@ -635,8 +651,12 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
+	if helper != nil && target != scope {
+		// The workspace's chat follows the helper; it works for the project.
+		helper.ProjectID = target
+	}
 	if theirs != "" && action.Asked && status == conversations.ActionApplied {
-		api.handOver(r.Context(), scope, action.WorkOrderID)
+		api.handOver(r.Context(), target, action.WorkOrderID)
 	}
 	if len(chosen) > 0 {
 		result += " The user chose " + strings.Join(chosen, " and ") + "."

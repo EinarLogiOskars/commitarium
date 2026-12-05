@@ -159,7 +159,9 @@ export interface AssistantAction {
   status: "proposed" | "applied" | "dismissed" | "failed";
   premium?: string[];
   result?: string;
-  /** The project a create_app or plan_project action created. */
+  /** The project the action acts on: in a workspace's chat, the one of its
+   * projects it names; once a create_app or plan_project card is applied,
+   * the project it created. Empty in a project's own chat. */
   project_id?: string;
   /** Why what follows an applied create_app or plan_project failed: its
    * chat moving in, the app's start, or the project's planning. Approving

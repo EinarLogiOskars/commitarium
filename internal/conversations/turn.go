@@ -193,7 +193,8 @@ func (service *Service) launchTurn(
 	}
 	instructions := turnInstructions(scope, stored, settings, state, service.otherChats(stored), promptRole, prompt,
 		fresh, handedOver)
-	if inProject(scope) {
+	if inProject(scope) || IsGroup(scope) {
+		// A workspace's chat carries its projects' work too.
 		instructions += workInstructions
 	}
 	if service.isApp(ctx, scope) {
@@ -342,12 +343,25 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		stored.linkActed(reply.ID)
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			for index, proposed := range turn.Actions {
-				if stored.actedOn(proposed) {
+				// Compared once project_id is settled, as her tool's
+				// actions were (recordAct).
+				keyed := proposed
+				_ = service.checkProject(ctx, stored.Scope, &keyed)
+				if stored.actedOn(keyed) {
 					// She already acted on it with her tool during the turn.
 					continue
 				}
-				service.admit(ctx, &stored, proposed,
+				refused := service.admit(ctx, &stored, proposed,
 					fmt.Sprintf("act_%s_%d_%d", stored.idPart(), stored.Turn, index+1), reply.ID, now)
+				if refused != "" && refused != dropped {
+					// A project she named wrongly: she hears why, bounded
+					// as autopilot's refusals are.
+					stored.Refusals++
+					if stored.Refusals <= maxRefusals {
+						stored.PendingEvents = append(stored.PendingEvents, fmt.Sprintf(
+							"Commitarium did not keep your action %s: %s.", actionName(proposed), refused))
+					}
+				}
 			}
 			if turn.Notes != "" {
 				stored.Notes = turn.Notes
@@ -513,11 +527,17 @@ func rules(scope string, settings Settings) string {
 	}
 	if IsGroup(scope) {
 		where = "You are Mayka, Commitarium's assistant in one of the user's workspaces: a group of related projects " +
-			"(an app's API and its UI, say) with chats of its own. Here you talk things through with the user, across " +
-			"the projects, and look facts up with research; that is the only action you take in a workspace's chat " +
-			"for now, besides the server's setup cards in a chat on serving apps or company sign-in. Work on a " +
-			"project (work orders, its vision, its preview, documents and files made for it) is done from that " +
-			"project's own chat: when the user asks for it, say so plainly."
+			"(an app's API and its UI, say) with chats of its own. Your state describes each of the workspace's " +
+			"projects in full, as its own chat sees it, by name and ID. You act on them from here as you would in " +
+			"each project's own chat, under that project's say: every action on a project names it in project_id, " +
+			"one of the workspace's projects; Commitarium refuses one that names none, or a project outside the " +
+			"workspace. Research, answer_helper, revise, a delegate that does not test an app (its files are the " +
+			"workspace's), and the server's setup cards name none. create_app, or plan_project in Developer mode, " +
+			"makes a new project inside this workspace (title its short name, description what it is for, " +
+			"app_brief all you settled), and this chat stays here. Goals and plan mode stay with each project: " +
+			"the user hands a goal from a project's Vision page, and plans a project in its own chat, so never " +
+			"propose start_autopilot, drop_goal_item or start_planning here. How much you do in the workspace " +
+			"itself is set later; set_say here names the project it is for."
 	}
 	maxEffort := settings.MaxEffort
 	if maxEffort == "" {
@@ -778,15 +798,22 @@ const appInstructions = `
 
 This project is an app the user uses, not develops. Answer in results, not process: for what you take, say what you are changing ("Making the buttons blue…") and that the app reloads when it is done; for what you ask for, say what you suggest and that it starts when they approve it ("I can make the buttons blue; approve it below and the app reloads when it's done"). Mention work orders only when the user asks. Ask the user only about the product, never about steps or models.`
 
+// dropped is admit's answer for an action the rules leave out without a
+// word to her: nothing she could correct.
+const dropped = "not something this turn can do"
+
 // admit records one action Mayka proposed, at the end of her turn or with her
 // tool during it (act.go), under the rules every proposal follows. It
-// reports whether the action was recorded.
+// answers why the action was not recorded, or "" when it was.
 func (service *Service) admit(ctx context.Context, stored *record, proposed featureartifact.AssistantAction,
-	id, messageID string, now time.Time) bool {
+	id, messageID string, now time.Time) string {
 	if proposed.Type == featureartifact.AssistantStartPlanning && !service.maySuggestPlanning(ctx, *stored) {
 		// Plan mode is suggested only in a Developer mode
 		// project chat that is not planning already.
-		return false
+		return dropped
+	}
+	if reason := service.checkProject(ctx, stored.Scope, &proposed); reason != "" {
+		return reason
 	}
 	action := Action{
 		ID: id, MessageID: messageID, AssistantAction: proposed, Status: ActionProposed, UpdatedAt: now,
@@ -795,7 +822,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	case featureartifact.AssistantCreateWorkOrder:
 		proposed = withoutSkippedReviewer(proposed)
 	case featureartifact.AssistantStartWorkOrder:
-		proposed = service.withWorkOrderModels(ctx, stored.Scope, proposed)
+		proposed = service.withWorkOrderModels(ctx, projectOf(stored.Scope, proposed), proposed)
 	}
 	switch {
 	case featureartifact.AppliedByTheApp(proposed.Type):
@@ -827,7 +854,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 			proposed.Type == featureartifact.AssistantDropGoalItem {
 			// Her say and the goal the user handed her follow
 			// what the user tells her, never what happened.
-			return false
+			return dropped
 		}
 	}
 	if proposed.Type == featureartifact.AssistantSetSay &&
@@ -840,12 +867,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		proposed.Type == featureartifact.AssistantDropGoalItem) {
 		// A say and a goal belong to a project; outside one
 		// there is nothing to apply them to.
-		return false
-	}
-	if IsGroup(stored.Scope) && !GroupMay(proposed.Type) {
-		// A workspace's chat does not act on projects yet (W2): an
-		// action it cannot apply is no card to show.
-		return false
+		return dropped
 	}
 	action.AssistantAction = proposed
 	for _, model := range []string{proposed.LeadModel, proposed.ReviewerModel, proposed.LeadPlanModel, proposed.ReviewerPlanModel} {
@@ -854,7 +876,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		}
 	}
 	stored.Actions = append(stored.Actions, action)
-	return true
+	return ""
 }
 
 // toolInstructions tell her about her act tool (ONE_MAYKA_PLAN.md,

@@ -45,14 +45,18 @@ const AlreadyBuilt = "Already built from the plan."
 // settleStale settles each proposed action that is no longer needed, and
 // reports whether it settled any. A queued start the user did themselves is
 // noted, since autopilot told the user it waited. planBuilt settles a Build
-// it card whose plan was already built.
+// it card whose plan was already built. Only the actions mine accepts are
+// settled: a workspace's chat holds actions on several projects.
 func (stored *record) settleStale(
-	titles map[string]string, states map[string]feature.State, blocked func(string) bool, canTell, planBuilt bool,
+	mine func(Action) bool, titles map[string]string, states map[string]feature.State, blocked func(string) bool, canTell, planBuilt bool,
 	at time.Time,
 ) bool {
 	settled := false
 	for index := range stored.Actions {
 		action := &stored.Actions[index]
+		if !mine(*action) {
+			continue
+		}
 		if action.Status == ActionProposed && planBuilt && action.Type == featureartifact.AssistantBuildPlan {
 			action.LeftForUser, action.LeftReason = false, ""
 			action.Status, action.Settled, action.Result, action.UpdatedAt = ActionApplied, true, AlreadyBuilt, at
@@ -137,9 +141,10 @@ func (service *Service) planBuilt(ctx context.Context, scope string) bool {
 }
 
 // settleIfStale settles an action that is no longer needed, as its work
-// order is now, and reports whether it did.
-func (service *Service) settleIfStale(ctx context.Context, scope string, action Action) bool {
-	_, _, states := service.workOrders(ctx, scope)
+// order in project is now, and reports whether it did; scope holds the
+// action.
+func (service *Service) settleIfStale(ctx context.Context, scope, project string, action Action) bool {
+	_, _, states := service.workOrders(ctx, project)
 	state, known := states[action.WorkOrderID]
 	if action.WorkOrderID == "" || !known {
 		return false

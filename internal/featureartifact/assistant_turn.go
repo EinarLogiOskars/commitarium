@@ -319,6 +319,12 @@ type AssistantAction struct {
 	// build_everything), and her words for the rest; empty keeps each.
 	Level string `json:"level,omitempty"`
 	Words string `json:"words,omitempty"`
+	// ProjectID names the project the action acts on. In a workspace's chat
+	// every action on a project names one of the workspace's projects
+	// (ONE_MAYKA_PLAN.md, Decision 3); a project's own chat acts only on its
+	// project. Once a create_app or plan_project card is applied, it names
+	// the project it created.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // AppAddress is an address under one of the server's domains: Name is empty
@@ -435,7 +441,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 			&action.ReviewerPlanModel, &action.ReviewerPlanEffort, &action.ReviewerEffort,
 			&action.WorkOrderID, &action.When, &action.How, &action.Guidance, &action.After, &action.Helper,
 			&action.AppBrief, &action.Frameworks, &action.PlanStep, &action.PlanDocument, &action.App,
-			&action.Level, &action.Words,
+			&action.Level, &action.Words, &action.ProjectID,
 		} {
 			*field = strings.TrimSpace(*field)
 		}

@@ -110,13 +110,24 @@ func (service *Service) Act(ctx context.Context, attemptID string, proposed feat
 	if err != nil || actionID == "" {
 		return "", err
 	}
-	if apply := service.applyNow.Load(); !repeat && apply != nil {
-		// The apply finishes even if her tool stops waiting for it.
-		(*apply)(context.WithoutCancel(ctx), scope)
-	}
 	stored, err := service.readChat(scope, chat)
 	if err != nil {
 		return "", err
+	}
+	if apply := service.applyNow.Load(); !repeat && apply != nil {
+		// The apply finishes even if her tool stops waiting for it. An
+		// action a workspace's chat takes on one of its projects is that
+		// project's to apply, under its lock (projectOf).
+		target := scope
+		for _, action := range stored.Actions {
+			if action.ID == actionID {
+				target = projectOf(scope, action.AssistantAction)
+			}
+		}
+		(*apply)(context.WithoutCancel(ctx), target)
+		if stored, err = service.readChat(scope, chat); err != nil {
+			return "", err
+		}
 	}
 	for _, action := range stored.Actions {
 		if action.ID == actionID {
@@ -142,6 +153,11 @@ func (service *Service) recordAct(ctx context.Context, scope, chat, attemptID st
 	if stored.Acted == nil {
 		stored.Acted = &actedTurn{}
 	}
+	// The key is taken once project_id is settled, so an action that needs
+	// no project dedupes with or without one.
+	if reason := service.checkProject(ctx, scope, &proposed); reason != "" {
+		return "", false, fmt.Errorf("%w: %s: %s", ErrInvalid, actionName(proposed), reason)
+	}
 	key := actionKey(proposed)
 	if id, found := stored.Acted.Keys[key]; found {
 		return id, true, nil
@@ -151,8 +167,8 @@ func (service *Service) recordAct(ctx context.Context, scope, chat, attemptID st
 	}
 	now := service.now()
 	id := fmt.Sprintf("%s%s_%d", actIDPrefix, attemptID, len(stored.Acted.Keys)+1)
-	if !service.admit(ctx, &stored, proposed, id, "", now) {
-		return "", false, fmt.Errorf("%w: %s is not something this turn can do", ErrInvalid, actionName(proposed))
+	if reason := service.admit(ctx, &stored, proposed, id, "", now); reason != "" {
+		return "", false, fmt.Errorf("%w: %s: %s", ErrInvalid, actionName(proposed), reason)
 	}
 	if stored.Acted.Keys == nil {
 		stored.Acted.Keys = map[string]string{}

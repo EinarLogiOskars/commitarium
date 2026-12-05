@@ -57,8 +57,8 @@ type helperFilesResponse struct {
 	Files []outputs.Pending `json:"files"`
 }
 
-// An owner is a project, or the top-level chats ("commitarium"), as with
-// attachments.
+// An owner is a project, a workspace (grp_…), or the top-level chats
+// ("commitarium"), as with attachments.
 func (api *API) registerOutputRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/outputs/{owner}", api.listOutputsHandler)
 	mux.HandleFunc("GET /api/v1/outputs/{owner}/{name}", api.readOutputHandler)

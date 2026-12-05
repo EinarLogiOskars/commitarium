@@ -39,10 +39,10 @@ var (
 
 var (
 	namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$`)
-	// Documents belong to a project, or to the top-level conversation
-	// (TopLevel), whose pasted screenshots and files have no project to go
-	// with.
-	ownerPattern = regexp.MustCompile(`^(prj_[A-Za-z0-9]{1,64}|` + TopLevel + `)$`)
+	// Documents belong to a project, to a workspace (grp_…), or to the
+	// top-level conversation (TopLevel), whose pasted screenshots and files
+	// have no project to go with.
+	ownerPattern = regexp.MustCompile(`^(prj_[A-Za-z0-9]{1,64}|grp_[A-Za-z0-9]{1,64}|` + TopLevel + `)$`)
 )
 
 // TopLevel owns the files attached in the Commitarium-wide conversation; it

@@ -87,7 +87,7 @@ func TestARefusedStaleActionSettlesInsteadOfWaiting(t *testing.T) {
 	}
 	// It started between the look and the apply.
 	features.features[0].State = feature.StatePlanning
-	if !service.settleIfStale(t.Context(), "prj_test", start) {
+	if !service.settleIfStale(t.Context(), "prj_test", "prj_test", start) {
 		t.Fatal("a stale start was not settled")
 	}
 	conversation, _ := service.Get(t.Context(), "prj_test")

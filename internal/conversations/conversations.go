@@ -59,13 +59,29 @@ func IsGroup(scope string) bool {
 	return strings.HasPrefix(scope, group.IDPrefix) && scopePattern.MatchString(scope)
 }
 
-// GroupMay reports whether a workspace's chat may take an action of this
-// kind. Until it acts on its member projects (ONE_MAYKA_PLAN.md, W2) it
-// researches and carries the server's cards, as a loose chat may; a helper
-// that makes files waits too, since files belong to a project or the top
-// level.
-func GroupMay(kind featureartifact.AssistantActionType) bool {
-	return kind == featureartifact.AssistantResearch || featureartifact.AnyChat(kind)
+// InGroup says how a workspace's chat carries an action (ONE_MAYKA_PLAN.md,
+// Decision 3): whether it may at all, and whether it must name one of the
+// workspace's projects in project_id, which it then acts on exactly as that
+// project's own chat would. Research, answers and changes for its helpers,
+// a plain delegate (its files are the workspace's), new apps and projects
+// (made inside the workspace) and the server's cards need none. A goal and
+// plan mode stay with each project, in its own chats.
+func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
+	switch action.Type {
+	case featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
+		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan:
+		return false, false
+	case featureartifact.AssistantResearch, featureartifact.AssistantAnswerHelper, featureartifact.AssistantRevise,
+		featureartifact.AssistantCreateApp, featureartifact.AssistantPlanProject:
+		return true, false
+	case featureartifact.AssistantDelegate:
+		// A helper that tests an app tests one project's.
+		return true, action.TestApp
+	}
+	if featureartifact.AnyChat(action.Type) {
+		return true, false
+	}
+	return true, true
 }
 
 // inProject reports whether a scope is one project's chats: neither the top
@@ -166,9 +182,6 @@ type Action struct {
 	// Premium names the models in it that need explicit approval.
 	Premium []string `json:"premium,omitempty"`
 	Result  string   `json:"result,omitempty"`
-	// ProjectID names the project a create_app or plan_project action
-	// created.
-	ProjectID string `json:"project_id,omitempty"`
 	// StartFailed says why what follows an applied create_app or
 	// plan_project failed: its chat moving in, the app's start, or the
 	// project's planning. Approving the card again finishes them on the same
@@ -201,6 +214,9 @@ type Action struct {
 	// Chat names the chat that holds it, where Service.Action answers it;
 	// it is not stored.
 	Chat string `json:"chat,omitempty"`
+	// scope is the scope of the chat that holds it, for an action a
+	// project's look applies from its workspace's chats (autopilotActions).
+	scope string
 }
 
 // Conversation is what the user sees of a chat, with its project's state.
@@ -834,7 +850,11 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 		if created.WorkOrderID != "" {
 			action.WorkOrderID = created.WorkOrderID
 		}
-		action.ProjectID = created.ProjectID
+		if created.ProjectID != "" {
+			// What a create_app or plan_project card created; an action on
+			// a project keeps the project it names.
+			action.ProjectID = created.ProjectID
+		}
 		if status == ActionApplied && created.Helper != nil {
 			// Its questions and results come back to this chat.
 			helper := *created.Helper

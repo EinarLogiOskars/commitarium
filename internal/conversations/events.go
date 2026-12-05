@@ -141,14 +141,19 @@ func (watcher Watcher) Tick(ctx context.Context) {
 		watcher.autopilot(ctx, scope)
 		watcher.idleLook(ctx, scope)
 	}
-	// A workspace's chats have no project's work of their own yet (W2), but
-	// like the top level's they hear their helpers and queued messages.
+	// A workspace's chats have no project's work of their own, but like the
+	// top level's they hear their helpers and queued messages, and what they
+	// take on their projects applies in those projects' looks.
 	for _, scope := range watcher.Service.groupScopes() {
 		if watcher.Service.forgetIfDeleted(ctx, scope) {
 			continue
 		}
 		watcher.followHelpers(ctx, scope)
 		watcher.autopilot(ctx, scope)
+		// A project with no chats of its own has no look above.
+		for _, target := range watcher.Service.groupTargets(ctx, scope) {
+			watcher.autopilot(ctx, target)
+		}
 		if err := watcher.Service.wakeChats(ctx, scope); err != nil {
 			log.Printf("assistant events for %s: %v", scope, err)
 		}
@@ -220,7 +225,7 @@ func (watcher Watcher) releaseHeld(ctx context.Context, scope string) {
 	if watcher.ReleaseImplementation == nil || watcher.Runs == nil {
 		return
 	}
-	stored, err := watcher.Service.readEvery(scope)
+	stored, err := watcher.Service.readProject(ctx, scope)
 	if err != nil {
 		return
 	}
@@ -269,14 +274,19 @@ func (watcher Watcher) autopilot(ctx context.Context, scope string) {
 		return
 	}
 	for _, action := range actions {
-		err := watcher.Apply(ctx, scope, action.ID)
-		if err != nil && watcher.Service.settleIfStale(ctx, scope, action) {
+		// The chat that holds it: the project's, or its workspace's.
+		where := action.scope
+		if where == "" {
+			where = scope
+		}
+		err := watcher.Apply(ctx, where, action.ID)
+		if err != nil && watcher.Service.settleIfStale(ctx, where, scope, action) {
 			// Refused only because its work order got there first: nothing
 			// waits for the user.
 			continue
 		}
-		if err := watcher.Service.autopilotOutcome(scope, action, err); err != nil {
-			log.Printf("autopilot outcome for %s: %v", scope, err)
+		if err := watcher.Service.autopilotOutcome(where, action, err); err != nil {
+			log.Printf("autopilot outcome for %s: %v", where, err)
 		}
 	}
 }

@@ -51,6 +51,11 @@ type Helper struct {
 	// Chat is the chat whose action started it, where its questions and
 	// results go (ADR-038).
 	Chat string `json:"chat,omitempty"`
+	// ProjectID names the project a helper a workspace's chat started works
+	// for (the vision, brief or stack writer, or a helper testing an app),
+	// while the workspace's chat follows it; empty when it works for its
+	// chat's own scope.
+	ProjectID string `json:"project_id,omitempty"`
 	// TestApp marks a general helper that tests the app: it starts, on
 	// Model with Brief, once its test preview runs (testapp.go).
 	// A general helper keeps Model and Brief too, to continue from them
@@ -125,8 +130,24 @@ func (helper Helper) Name() string {
 	}
 }
 
+// projectOr is the project the helper works for: its own, or else the
+// scope that follows it.
+func (helper Helper) projectOr(scope string) string {
+	if helper.ProjectID != "" {
+		return helper.ProjectID
+	}
+	return scope
+}
+
 // restart is how the assistant starts the helper again.
 func (helper Helper) restart() string {
+	if helper.ProjectID != "" {
+		return helper.restartIn() + ", for project " + helper.ProjectID
+	}
+	return helper.restartIn()
+}
+
+func (helper Helper) restartIn() string {
 	switch helper.Kind {
 	case HelperBrief:
 		return fmt.Sprintf("write_brief for “%s” (%s)", helper.Title, helper.WorkOrderID)
@@ -203,7 +224,7 @@ func (watcher Watcher) followHelpers(ctx context.Context, scope string) {
 		case watcher.Helpers == nil:
 			continue
 		default:
-			state, err = watcher.Helpers(ctx, scope, helper)
+			state, err = watcher.Helpers(ctx, helper.projectOr(scope), helper)
 		}
 		if err != nil {
 			log.Printf("follow helper %s of %s: %v", helper.ID, scope, err)
@@ -294,7 +315,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 				service.noteResearch(ctx, scope, helper.Title, state.Text)
 				continue
 			}
-			stored.propose(*helper, state.Text, service.buildsEverything(ctx, scope), now)
+			stored.propose(*helper, state.Text, service.buildsEverything(ctx, helper.projectOr(scope)), now)
 		case HelperFinished:
 			helper.Done = true
 		case HelperFailed:
@@ -335,7 +356,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 // Build everything and asked for otherwise (ADR-041). A newer result
 // replaces an older card still waiting.
 func (stored *record) propose(helper Helper, text string, take bool, now time.Time) {
-	card := featureartifact.AssistantAction{Helper: helper.ID, Description: text, Take: take}
+	card := featureartifact.AssistantAction{Helper: helper.ID, Description: text, Take: take, ProjectID: helper.ProjectID}
 	switch helper.Kind {
 	case HelperBrief:
 		card.Type, card.WorkOrderID, card.Title = featureartifact.AssistantAcceptBrief, helper.WorkOrderID, helper.Title
