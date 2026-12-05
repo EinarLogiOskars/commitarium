@@ -221,6 +221,17 @@ func (service *Service) syncSiblings(ctx context.Context, scope, workspaceID str
 	return ready
 }
 
+// dropSiblings removes a provider session's sibling checkouts once the chat
+// has moved on from it, and what the coordinator kept for them.
+func (service *Service) dropSiblings(ctx context.Context, workspaceID string) {
+	if service.config.Siblings == nil {
+		return
+	}
+	if _, err := service.config.Siblings.SyncSiblings(ctx, workspaceID, nil); err != nil {
+		log.Printf("drop the sibling checkouts of %s: %v", workspaceID, err)
+	}
+}
+
 // siblingsInstructions tell her where the turn's sibling checkouts are.
 func siblingsInstructions(scope string, siblings []workspace.Sibling) string {
 	if len(siblings) == 0 {

@@ -805,6 +805,9 @@ func (service *Service) DeleteChat(ctx context.Context, scope, chat string) erro
 	service.activityMu.Unlock()
 	// The helpers it briefed stop keeping their directories; their files stay.
 	service.endChatTasks(ctx, scope, chat)
+	if stored.Session > 0 {
+		service.dropSiblings(ctx, conversationID(stored.idPart(), stored.Session))
+	}
 	return nil
 }
 

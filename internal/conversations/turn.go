@@ -151,6 +151,10 @@ func (service *Service) launchTurn(
 	fresh := stored.ProviderSessionID == "" || stored.SessionTurns >= maxSessionTurns ||
 		stored.SessionAgent != settings.Agent || stored.SessionModel != settings.Model
 	if fresh {
+		if stored.Session > 0 {
+			// The session before keeps no sibling checkouts.
+			service.dropSiblings(ctx, conversationID(stored.idPart(), stored.Session))
+		}
 		stored.Session++
 		stored.SessionTurns = 0
 		stored.ProviderSessionID = ""

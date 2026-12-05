@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,9 @@ func (forgejo *localForgejo) Run(
 		}
 		rewritten[index] = argument
 	}
-	if containsEnvironment(environment, "GIT_CONFIG_VALUE_0=Authorization: token secret-token") {
+	if slices.ContainsFunc(environment, func(variable string) bool {
+		return strings.HasSuffix(variable, "=Authorization: token secret-token")
+	}) {
 		forgejo.withToken = append(forgejo.withToken, arguments[0])
 	}
 	return forgejo.runner.Run(ctx, directory, environment, rewritten...)
@@ -308,4 +311,56 @@ func (forgejo *hangingForgejo) Run(
 		return "", ctx.Err()
 	}
 	return forgejo.localForgejo.Run(ctx, directory, environment, arguments...)
+}
+
+// A submodule a sibling tracks is left empty; an agent that fills it with
+// a repository of its own never has its config run by the coordinator.
+func TestManagerNeverEntersASiblingsSubmodule(t *testing.T) {
+	repositories := t.TempDir()
+	manager, root, _ := newSiblingManager(t, &localForgejo{repositories: repositories, runner: execRunner{executable: "git"}})
+	if err := os.Mkdir(filepath.Join(root, "conv_grp_shop_1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	commitTo(t, repositories, "api", "openapi.yaml", "v1\n")
+	work := filepath.Join(t.TempDir(), "api")
+	bare := filepath.Join(repositories, "commitarium", "api.git")
+	testGit(t, filepath.Dir(work), "clone", bare, work)
+	testGit(t, work, "config", "user.name", "Test")
+	testGit(t, work, "config", "user.email", "test@example.invalid")
+	head := testGit(t, work, "rev-parse", "HEAD")
+	testGit(t, work, "update-index", "--add", "--cacheinfo", "160000,"+head+",sub")
+	testGit(t, work, "commit", "-m", "add a submodule")
+	testGit(t, work, "push", bare, "main")
+	sync := func() {
+		t.Helper()
+		if ready, err := manager.SyncSiblings(t.Context(), "conv_grp_shop_1", []workspace.Sibling{sibling("api")}); err != nil || len(ready) != 1 {
+			t.Fatalf("ready %v: %v", ready, err)
+		}
+	}
+	sync()
+	sub := filepath.Join(root, "conv_grp_shop_1", filepath.FromSlash(workspace.SiblingsDir), "api", "sub")
+	testGit(t, sub, "init", "-b", "main")
+	testGit(t, sub, "config", "user.name", "Agent")
+	testGit(t, sub, "config", "user.email", "agent@example.invalid")
+	if err := os.WriteFile(filepath.Join(sub, "file"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, sub, "add", "file")
+	testGit(t, sub, "commit", "-m", "agent")
+	marker := filepath.Join(t.TempDir(), "ran")
+	filter := filepath.Join(t.TempDir(), "filter.sh")
+	if err := os.WriteFile(filter, []byte("#!/bin/sh\ntouch "+marker+"\ncat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, sub, "config", "filter.x.clean", filter)
+	if err := os.WriteFile(filepath.Join(sub, ".git", "info", "attributes"), []byte("* filter=x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "file"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sync()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the agent's filter ran as the coordinator: %v", err)
+	}
 }

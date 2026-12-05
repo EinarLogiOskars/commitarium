@@ -152,7 +152,7 @@ func (manager *Manager) syncSibling(
 	}
 	if _, err := manager.runner.Run(ctx, gitRoot, siblingEnvironment(gitRoot, token),
 		"clone", "--separate-git-dir="+gitDirectory, "--depth", "1", "--branch", sibling.Branch,
-		"--single-branch", "--no-tags", "--", url, work); err != nil {
+		"--single-branch", "--no-tags", "--no-recurse-submodules", "--", url, work); err != nil {
 		_ = checkout.RemoveAll(relative)
 		_ = os.RemoveAll(gitDirectory)
 		return errors.New("Git could not clone it")
@@ -181,20 +181,22 @@ func (manager *Manager) siblingCurrent(
 	}
 	run := func(arguments ...string) (string, error) {
 		return manager.runner.Run(ctx, gitRoot, siblingEnvironment(gitRoot, ""), append([]string{
-			"--git-dir=" + gitDirectory, "--work-tree=" + work,
-			"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+			"--git-dir=" + gitDirectory, "--work-tree=" + work, "-c", "protocol.allow=never",
 		}, arguments...)...)
 	}
 	if head, err := run("rev-parse", "HEAD"); err != nil || head != latest {
 		return false
 	}
-	status, err := run("status", "--porcelain=v1", "--untracked-files=all")
+	// A submodule's directory is the agent's to fill with a repository of
+	// its own, whose config Git would use if status went into it.
+	status, err := run("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=all")
 	return err == nil && status == ""
 }
 
 // siblingEnvironment is Git's environment for sibling checkouts: none of
 // the process's own Git settings, no system or user config, no looking for
-// a repository above directory, and the token, when given, as a header.
+// a repository above directory, no hook, monitor or submodule, and the
+// token, when given, as a header.
 func siblingEnvironment(directory, token string) []string {
 	environment := make([]string, 0, len(os.Environ())+8)
 	for _, variable := range os.Environ() {
@@ -206,12 +208,18 @@ func siblingEnvironment(directory, token string) []string {
 		"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_CEILING_DIRECTORIES="+directory,
 	)
+	settings := [][2]string{
+		{"core.fsmonitor", "false"}, {"core.hooksPath", os.DevNull},
+		{"submodule.recurse", "false"}, {"diff.ignoreSubmodules", "all"}, {"protocol.ext.allow", "never"},
+	}
 	if token != "" {
+		settings = append(settings, [2]string{"http.extraHeader", "Authorization: token " + token})
+	}
+	environment = append(environment, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(settings)))
+	for index, setting := range settings {
 		environment = append(environment,
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http.extraHeader",
-			"GIT_CONFIG_VALUE_0=Authorization: token "+token,
-		)
+			fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", index, setting[0]),
+			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", index, setting[1]))
 	}
 	return environment
 }

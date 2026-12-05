@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/project"
+	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
 
@@ -105,5 +106,53 @@ func TestSiblingsInstructionsAreEmptyWithoutSiblings(t *testing.T) {
 	text := siblingsInstructions("prj_api", []workspace.Sibling{{ProjectID: "prj_ui", ProjectName: "UI", RepositoryName: "ui"}})
 	if !strings.Contains(text, "This project is in a workspace") || !strings.Contains(text, ".commitarium/siblings/ui/") {
 		t.Fatalf("a project chat's instructions: %q", text)
+	}
+}
+
+// A chat that moves on to a new provider session, or is deleted, has the
+// sibling checkouts of the session before dropped.
+func TestAChatDropsItsFormerSessionsSiblings(t *testing.T) {
+	service, worker := newTestService(t)
+	service.config.Projects = withRepositories(shop())
+	service.config.Groups = groupsStub{live: map[string]bool{"grp_shop": true}}
+	syncer := &siblingSyncer{synced: map[string][]string{}}
+	service.config.Siblings = syncer
+	ctx := t.Context()
+	if _, err := service.Send(ctx, "grp_shop", "How do they fit?", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Like so."})
+	stored, done, err := service.open("grp_shop", MainChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := conversationID(stored.idPart(), stored.Session)
+	stored.SessionTurns = maxSessionTurns
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if len(syncer.synced[first]) != 2 {
+		t.Fatalf("the first session's siblings: %v", syncer.synced)
+	}
+	if _, err := service.Send(ctx, "grp_shop", "And now?", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := syncer.synced[first]; !ok || len(got) != 0 {
+		t.Fatalf("the former session's siblings stay: %v", syncer.synced)
+	}
+	second := conversationID(stored.idPart(), stored.Session+1)
+	if len(syncer.synced[second]) != 2 {
+		t.Fatalf("the new session's siblings: %v", syncer.synced)
+	}
+	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Still so."})
+	if _, err := service.CreateChat(ctx, "grp_shop", "Other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DeleteChat(ctx, "grp_shop", MainChat); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncer.synced[second]; len(got) != 0 {
+		t.Fatalf("a deleted chat's siblings stay: %v", syncer.synced)
 	}
 }
