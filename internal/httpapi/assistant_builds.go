@@ -123,7 +123,7 @@ func (api *API) applyWriteBrief(
 	}
 	// Writing early: what it builds on is not on main yet, so the writer is
 	// told not to ask about it, as the planners are.
-	if after := api.queuedStarts(ctx, projectID)[stored.ID]; after != "" {
+	if after := api.queuedStarts(ctx, projectID)[stored.ID]; after.Title != "" {
 		description += briefEarlyNote(after)
 	}
 	helper := conversations.Helper{Kind: conversations.HelperBrief, WorkOrderID: stored.ID, Title: stored.Title}
@@ -160,8 +160,16 @@ func (api *API) applyWriteBrief(
 // briefEarlyNote tells a brief writer whose work order starts after work
 // that has not merged how to write it: main does not have that work yet, and
 // asking whether to wait only holds the brief up.
-func briefEarlyNote(after string) string {
-	return "\n\nThis work order starts after “" + after + "”, which is still being built and has not merged, " +
+func briefEarlyNote(after conversations.Wait) string {
+	if after.Project != "" {
+		// Work in another of the workspace's projects never reaches this
+		// project's main.
+		return "\n\nThis work order starts once " + after.Once() + ": it uses that work of the workspace's project " +
+			after.Project + ", which is still being built. Do not ask whether to wait for it or whether to build it here: " +
+			"write the brief against that work as planned (its title, the workspace's notes and what is said above " +
+			"describe it), and name in the brief what this work assumes of it (endpoints, data, addresses)."
+	}
+	return "\n\nThis work order starts after “" + after.Title + "”, which is still being built and has not merged, " +
 		"so main does not have it yet. Do not ask whether to wait for it or whether to build it here: write the " +
 		"brief against that work as planned (its title, the project's vision and what is said above describe it), " +
 		"and name in the brief what this work assumes of it (routes, data, file names). Before implementing, the " +

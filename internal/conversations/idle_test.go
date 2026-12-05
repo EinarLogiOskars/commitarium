@@ -321,7 +321,7 @@ func TestHandingOverWakesTheAssistant(t *testing.T) {
 // starts it after.
 func TestAutopilotQueuesWorkThatFollowsOtherWork(t *testing.T) {
 	service, features := queuedCountsAfterSort(t)
-	if queued, err := service.QueuedStarts(t.Context(), "prj_test"); err != nil || queued["fea_count"] != "Add sort by" {
+	if queued, err := service.QueuedStarts(t.Context(), "prj_test"); err != nil || queued["fea_count"].Title != "Add sort by" {
 		t.Fatalf("queued starts = %v err=%v", queued, err)
 	}
 	if apply, _ := service.autopilotActions(t.Context(), "prj_test"); len(apply) != 0 {

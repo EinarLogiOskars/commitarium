@@ -322,6 +322,11 @@ export interface Feature {
   // needs that work's code or result. The user may still start it, after a
   // warning.
   queued_after?: string;
+  // The workspace's other project that work is in, when it is another's
+  // (ONE_MAYKA_PLAN.md, W6), and "deployed" when it waits for that work to
+  // be deployed rather than merged.
+  queued_project?: string;
+  queued_until?: "deployed";
   // A session's agent activity, in feature lists only: working on a message,
   // or idle since `updated_at`.
   session?: { working: boolean; updated_at: string };

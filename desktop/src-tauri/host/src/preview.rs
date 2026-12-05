@@ -630,6 +630,7 @@ pub async fn start_preview(
         },
     };
 
+    let deployment = pinned.is_some();
     let owned = manager.clone();
     stop_project(&events, owned.clone(), &key).await?;
     let status = PreviewStatus {
@@ -665,6 +666,21 @@ pub async fn start_preview(
         if let Ok(Some(open)) = &result {
             if let Err(error) = remember_open_target(&client, &project_id, &manifest, open).await {
                 eprintln!("[preview] remember the preview open target: {error}");
+            }
+        }
+        // Work in a workspace can wait for this project's work to be
+        // deployed (ONE_MAYKA_PLAN.md, W6): the coordinator hears each
+        // deployment that came up or failed, with its commit.
+        if deployment {
+            if let Ok(Some(status)) = owned.status(&key) {
+                if matches!(status.state, PreviewState::Running | PreviewState::Failed) {
+                    let live = status.state == PreviewState::Running;
+                    if let Err(error) =
+                        report_deployment(&client, &project_id, &status.commit_id, live).await
+                    {
+                        eprintln!("[deploy] {error}");
+                    }
+                }
             }
         }
         if result.is_err() {
@@ -1227,6 +1243,34 @@ async fn remember_open_target(
     if !response.status().is_success() {
         return Err(format!(
             "the coordinator refused the open target: HTTP {}",
+            response.status()
+        ));
+    }
+    Ok(())
+}
+
+/// Tells the coordinator whether a project's deployment is live, and at
+/// which commit, so work can wait for other work to be deployed
+/// (ONE_MAYKA_PLAN.md, W6). An empty commit with `live` false is a stopped
+/// deployment.
+pub(crate) async fn report_deployment(
+    client: &reqwest::Client,
+    project_id: &str,
+    commit_id: &str,
+    live: bool,
+) -> Result<(), String> {
+    let response = client
+        .put(coordinator_url(&format!(
+            "/api/v1/projects/{project_id}/deployment"
+        )))
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .json(&serde_json::json!({ "commit_id": commit_id, "live": live }))
+        .send()
+        .await
+        .map_err(|e| format!("report the deployment: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "the coordinator refused the deployment report: HTTP {}",
             response.status()
         ));
     }

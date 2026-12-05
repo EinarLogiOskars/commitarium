@@ -52,14 +52,15 @@ func Member(ctx context.Context, projects ProjectReader, groupID, projectID stri
 // project's own chat acts only on its project, so project_id names that
 // project or none, and is cleared, as at the top level. In a workspace's
 // chat an action on a project names one of its projects; one that needs
-// none has it cleared.
+// none has it cleared. Work it follows in another project is checked too
+// (checkAfter).
 func (service *Service) checkProject(ctx context.Context, scope string, action *featureartifact.AssistantAction) string {
 	if !IsGroup(scope) {
 		if action.ProjectID != "" && action.ProjectID != scope {
 			return "this chat acts only in its own project; leave project_id empty"
 		}
 		action.ProjectID = ""
-		return ""
+		return service.checkAfter(ctx, scope, action)
 	}
 	may, needs := InGroup(*action)
 	if !may {
@@ -72,7 +73,7 @@ func (service *Service) checkProject(ctx context.Context, scope string, action *
 	if err := Member(ctx, service.config.Projects, scope, action.ProjectID); err != nil {
 		return err.Error()
 	}
-	return ""
+	return service.checkAfter(ctx, scope, action)
 }
 
 // projectOf is the project an action acts on: the one it names, from a

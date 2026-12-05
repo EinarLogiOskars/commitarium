@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { listFeatures } from "../api/features";
 import { onSessionSeen, sessionSeenAt } from "./sessionSeen";
 import { DONE_SHOWN, doneShown, readDoneOpen, writeDoneOpen } from "./railDone";
+import { queuedWork } from "./queued";
 import type { Feature, FeatureState, WorkKind } from "../api/types";
 
 const WORK_ORDER_GROUPS: { label: string; states: FeatureState[] }[] = [
@@ -148,7 +149,7 @@ export function WorkOrderRail({
                 <span className="rail__item-text">
                   <span className="rail__item-title">{f.title}</span>
                   {f.queued_after && (
-                    <span className="rail__item-note">Queued after {f.queued_after}</span>
+                    <span className="rail__item-note">Queued after {queuedWork(f)}</span>
                   )}
                 </span>
                 {kind === "session" ? (

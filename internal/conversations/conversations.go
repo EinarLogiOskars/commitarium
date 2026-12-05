@@ -212,6 +212,10 @@ type Action struct {
 	// (After) merged, once that work was implementing: the work order plans
 	// now and implements once that work has merged (ADR-037).
 	PlansEarly bool `json:"plans_early,omitempty"`
+	// Waits is what a queued action waits for, as autopilot last found it:
+	// the work it follows, in its project or another of the workspace's,
+	// to merge or to be deployed (after.go).
+	Waits *Wait `json:"waits,omitempty"`
 	// Settled marks an action that was not needed any more: its work order
 	// already got where it leads (stale.go). It counts as applied.
 	Settled   bool      `json:"settled,omitempty"`
@@ -422,6 +426,9 @@ type Config struct {
 	Attachments Attachments
 	// Outputs, when set, keeps what general helpers make (task.go).
 	Outputs Outputs
+	// Merges, when set, reads where and when a work order merged, so work
+	// can wait until that merge is deployed (after.go).
+	Merges MergeReader
 	// TestPreviews, when set, keeps the throwaway previews helpers test the
 	// app in, and TestAccounts hands them the project's test logins
 	// (testapp.go).
@@ -472,6 +479,8 @@ type Service struct {
 	// autopilotLocks keeps one apply at a time per scope: the watcher's look
 	// and her tool's calls count running work against the same cap.
 	autopilotLocks sync.Map
+	// deploymentsMu orders changes to the deployments file (after.go).
+	deploymentsMu sync.Mutex
 }
 
 // SetApplyNow has an action Mayka takes with her tool applied at once by

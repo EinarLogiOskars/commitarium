@@ -338,7 +338,7 @@ func (service *Service) autopilotOutcome(scope string, action Action, applyErr e
 				start.Type = featureartifact.AssistantStartWorkOrder
 				stored.Actions = append(stored.Actions, Action{
 					ID: action.ID + "_start", MessageID: action.MessageID, AssistantAction: start,
-					Status: ActionProposed, Queued: true, UpdatedAt: now,
+					Status: ActionProposed, Queued: true, Waits: applied.Waits, UpdatedAt: now,
 				})
 				changed = true
 				break

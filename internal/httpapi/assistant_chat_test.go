@@ -43,7 +43,7 @@ type conversationStub struct {
 	// goal is the conversation's autopilot goal.
 	goal *conversations.Goal
 	// queued names the work each work order's queued start waits for.
-	queued map[string]string
+	queued map[string]conversations.Wait
 	// developer is whether the user's app shows Developer mode.
 	developer bool
 	// actions are the conversation's cards.
@@ -67,7 +67,7 @@ func (stub *conversationStub) RetryTurn(_ context.Context, scope string) (conver
 	return conversations.Conversation{Scope: scope, Status: conversations.StatusRunning}, stub.retryErr
 }
 
-func (stub *conversationStub) QueuedStarts(context.Context, string) (map[string]string, error) {
+func (stub *conversationStub) QueuedStarts(context.Context, string) (map[string]conversations.Wait, error) {
 	return stub.queued, nil
 }
 
@@ -302,7 +302,7 @@ func TestAHeldCreateIsNotStartedAndListsWhatItWaitsFor(t *testing.T) {
 				LeadAgent: "codex", LeadModel: "gpt-5.5", After: "Add mood",
 			},
 		},
-		queued: map[string]string{"fea_notes": "Add mood"},
+		queued: map[string]conversations.Wait{"fea_notes": {Title: "Add mood"}},
 	}
 	features := &recordingFeatureService{
 		createResult: feature.Feature{ID: "fea_notes", ProjectID: "prj_test", Title: "Show notes", State: feature.StateDraft},

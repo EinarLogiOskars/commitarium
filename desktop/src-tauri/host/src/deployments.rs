@@ -163,7 +163,14 @@ impl Deployments {
     /// Stops a deployment. Its data stays for the next deploy.
     pub async fn stop(&self, events: Events, project_id: String) -> Result<(), String> {
         preview::stop_deployment(events, &self.manager, project_id.clone()).await?;
-        self.change(&project_id, |record| record.current = None)
+        self.change(&project_id, |record| record.current = None)?;
+        // Work waiting for this project's work to be deployed waits again.
+        if let Err(error) =
+            preview::report_deployment(&reqwest::Client::new(), &project_id, "", false).await
+        {
+            eprintln!("[deploy] {error}");
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> Result<Vec<Deployment>, String> {

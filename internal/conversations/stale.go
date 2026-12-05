@@ -88,7 +88,7 @@ func (stored *record) settleStale(
 		}
 		if action.Queued {
 			stored.addEvent(fmt.Sprintf("You started “%s”, so it no longer waits for “%s”.",
-				titles[action.WorkOrderID], followsName(action.After, titles)), at)
+				titles[action.WorkOrderID], action.followsTitle(titles)), at)
 		}
 		action.LeftForUser, action.LeftReason = false, ""
 		action.Status, action.Settled, action.Queued, action.Result, action.UpdatedAt = ActionApplied, true, false, result, at
