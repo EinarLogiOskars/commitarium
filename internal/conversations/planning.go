@@ -23,7 +23,7 @@ type ResearchNoter interface {
 
 // planning reports whether the project's vision is being planned.
 func (service *Service) planning(ctx context.Context, scope string) bool {
-	if service.config.Visions == nil || scope == TopLevel {
+	if service.config.Visions == nil || !inProject(scope) {
 		return false
 	}
 	stored, err := service.config.Visions.Get(ctx, scope)
@@ -44,7 +44,7 @@ type chatPlanning struct {
 // Planning with no chat, or in a chat the project no longer has open, is
 // every chat's, as before planning belonged to a chat.
 func (service *Service) planningIn(ctx context.Context, stored record) chatPlanning {
-	if service.config.Visions == nil || stored.Scope == TopLevel {
+	if service.config.Visions == nil || !inProject(stored.Scope) {
 		return chatPlanning{}
 	}
 	current, err := service.config.Visions.Get(ctx, stored.Scope)
@@ -88,7 +88,7 @@ func (planning chatPlanning) instructions() string {
 // with start_planning: a project's chat in Developer mode, which is not
 // planning the project already.
 func (service *Service) maySuggestPlanning(ctx context.Context, stored record) bool {
-	return stored.Scope != TopLevel && stored.Developer && !service.planningIn(ctx, stored).here
+	return inProject(stored.Scope) && stored.Developer && !service.planningIn(ctx, stored).here
 }
 
 // suggestPlanningInstructions tell the assistant, in a Developer mode
@@ -102,7 +102,7 @@ Plan mode: the user can plan a change with you in this chat before anything is b
 // vision when it is being planned.
 func (service *Service) noteResearch(ctx context.Context, scope, title, findings string) {
 	noter, ok := service.config.Visions.(ResearchNoter)
-	if !ok || scope == TopLevel {
+	if !ok || !inProject(scope) {
 		return
 	}
 	if err := noter.AddResearch(ctx, scope, title, findings); err != nil {

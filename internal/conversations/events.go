@@ -15,6 +15,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
@@ -139,6 +140,18 @@ func (watcher Watcher) Tick(ctx context.Context) {
 		watcher.releaseHeld(ctx, scope)
 		watcher.autopilot(ctx, scope)
 		watcher.idleLook(ctx, scope)
+	}
+	// A workspace's chats have no project's work of their own yet (W2), but
+	// like the top level's they hear their helpers and queued messages.
+	for _, scope := range watcher.Service.groupScopes() {
+		if watcher.Service.forgetIfDeleted(ctx, scope) {
+			continue
+		}
+		watcher.followHelpers(ctx, scope)
+		watcher.autopilot(ctx, scope)
+		if err := watcher.Service.wakeChats(ctx, scope); err != nil {
+			log.Printf("assistant events for %s: %v", scope, err)
+		}
 	}
 	// The top level has no project's work, but research it started comes
 	// back to it, and is sent without a card (research.go).
@@ -556,6 +569,22 @@ func (service *Service) nudgeWatcher() {
 // projectScopes are the projects whose conversation exists: a folder of
 // chats, or a single conversation stored before chats.
 func (service *Service) projectScopes() []string {
+	return service.storedScopes(inProject)
+}
+
+// groupScopes are the workspaces whose chats exist.
+func (service *Service) groupScopes() []string {
+	return service.storedScopes(IsGroup)
+}
+
+// everyScope is every scope with chats: the projects', the workspaces', and
+// the top level.
+func (service *Service) everyScope() []string {
+	return append(append(service.projectScopes(), service.groupScopes()...), TopLevel)
+}
+
+// storedScopes are the stored scopes that match.
+func (service *Service) storedScopes(match func(string) bool) []string {
 	entries, err := os.ReadDir(filepath.Join(service.config.Root, "conversations"))
 	if err != nil {
 		return nil
@@ -566,22 +595,28 @@ func (service *Service) projectScopes() []string {
 		if !ok {
 			scope, ok = strings.CutSuffix(entry.Name(), ".json")
 		}
-		if ok && scope != TopLevel && scopePattern.MatchString(scope) && !slices.Contains(scopes, scope) {
+		if ok && match(scope) && !slices.Contains(scopes, scope) {
 			scopes = append(scopes, scope)
 		}
 	}
 	return scopes
 }
 
-// forgetIfDeleted removes the chats of a project that no longer exists and
-// says so. A write in flight while the project was deleted can bring its
-// folder back after DeleteProject, and nothing else would remove it.
+// forgetIfDeleted removes the chats of a project or workspace that no
+// longer exists and says so. A write in flight while it was deleted can
+// bring its folder back after DeleteProject, and nothing else would remove
+// it.
 func (service *Service) forgetIfDeleted(ctx context.Context, scope string) bool {
-	if err := service.checkScope(ctx, scope); !errors.Is(err, project.ErrNotFound) {
+	err := service.checkScope(ctx, scope)
+	if !errors.Is(err, project.ErrNotFound) && !errors.Is(err, group.ErrNotFound) {
+		return false
+	}
+	if IsGroup(scope) && service.config.Groups == nil {
+		// Without a way to look workspaces up, none can be told deleted.
 		return false
 	}
 	if err := service.DeleteProject(ctx, scope); err != nil {
-		log.Printf("forget the chats of deleted project %s: %v", scope, err)
+		log.Printf("forget the chats of deleted %s: %v", scope, err)
 	}
 	return true
 }
@@ -744,7 +779,7 @@ func sameSignatures(a, b map[string]string) bool {
 // project whose conversation was never started has nobody to tell.
 func (service *Service) Report(_ context.Context, scope, text string) error {
 	text = strings.TrimSpace(text)
-	if scope == TopLevel || !scopePattern.MatchString(scope) || text == "" {
+	if !inProject(scope) || text == "" {
 		return ErrNotFound
 	}
 	if chats, err := service.chatsOf(scope); err != nil || len(chats) == 0 {

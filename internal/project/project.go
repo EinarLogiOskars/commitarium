@@ -11,8 +11,12 @@ type Project struct {
 	// App marks a project the user uses as an app (APPS_PLAN.md).
 	App bool
 	// AssistantMode is how the assistant works here (ADR-027); read it through
-	// Assistant, which fills in the default for an unset one.
-	AssistantMode  AssistantMode
+	// Assistant, which fills in the default for an unset one. Empty is unset:
+	// the project follows its workspace's say.
+	AssistantMode AssistantMode
+	// GroupID is the workspace the project belongs to (ONE_MAYKA_PLAN.md,
+	// Decision 3); empty when it is in none.
+	GroupID        string
 	DialogueLimits DialogueLimits
 	// AgentProviders and AgentModels are deprecated (ADR-027): projects no
 	// longer choose agents or models for new work. New projects leave them

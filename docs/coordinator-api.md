@@ -83,6 +83,13 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `PUT` | `/api/v1/projects/{id}/name` | Rename a project or app (`{"name"}`, at most 120 characters); its repository keeps its own name |
 | `PUT` | `/api/v1/projects/{id}/app` | Mark a project as an app (`{"app": true}`) or a project only; projects answer `app`. A project that changes kind takes that kind's level of the assistant's say |
 | `PUT` | `/api/v1/projects/{id}/assistant-mode` | Set the level of the assistant's say (`{"assistant_mode": "builds"}` for Build everything or `"assists"` for Ask first, ADR-041; the path and field keep ADR-027's name); projects answer `assistant_mode`, `builds` for apps and `assists` for projects by default. Raising it to Build everything also runs the project's work to completion, merges it after its gates, and hands the project over |
+| `GET` | `/api/v1/groups` | List the workspaces (groups, `grp_…`; ONE_MAYKA_PLAN.md Decision 3), each with `id`, `name`, `assistant_mode`, `created_at`, `updated_at` |
+| `POST` | `/api/v1/groups` | Create a workspace (`{"name"}`, at most 120 characters) |
+| `GET` | `/api/v1/groups/{id}` | Read a workspace |
+| `PUT` | `/api/v1/groups/{id}/name` | Rename a workspace (`{"name"}`) |
+| `DELETE` | `/api/v1/groups/{id}` | Delete a workspace: its projects stay, moved out, and only its own chats go |
+| `PUT` | `/api/v1/projects/{id}/group` | Move a project into a workspace (`{"group_id"}`), out of any other it was in; answers the project, whose `group_id` names its workspace (absent when in none). Its chats stay its own |
+| `DELETE` | `/api/v1/projects/{id}/group` | Move a project out of its workspace; answers the project |
 | `POST` | `/api/v1/runs/{runID}/interventions` | Queue a user message for the lead or reviewer and stop at the next safe boundary |
 | `POST` | `/api/v1/attachments/{owner}` | Store a file attached to a message (see [Message attachments](#message-attachments)) |
 | `GET` | `/api/v1/attachments/{owner}/{name}` | Read an attached file itself |

@@ -183,6 +183,25 @@ notes and say. Projects stay as they are.
   Internally this is a **group** (`grp_…`); the UI says Workspace.
 - **Sidebar:** a workspace shows its chats, then its projects folded below.
 
+**Settled for 0.17 (2026-12-05).**
+
+- **Say:** a project in a workspace follows the workspace's say until it is
+  given its own; Project settings offers "Same as workspace". A project's
+  level can be unset (`assistant_mode` NULL), which outside a workspace
+  means *Ask first*.
+- **Actions name their project:** in a workspace chat every project action
+  carries `project_id`. It must be a member, and it is applied exactly as if
+  that project's own chat had acted; the apply lock, queues and safety cap
+  belong to the target project.
+- **Goals** stay per project, handed from its Vision page; a workspace chat
+  holds no goal in 0.17.
+- **Usage** of a workspace chat shows on the workspace and counts to no
+  project.
+- **Helpers:** research works from a workspace chat; a helper that tests a
+  running app needs a named member project.
+- **Deleting a workspace** leaves its projects in place (moved out) and
+  deletes only the workspace's own chats.
+
 ### Across projects (last)
 
 - Read-only checkouts of sibling projects for the workspace chat and for
@@ -262,19 +281,21 @@ before.
 5. Remove the remaining mode branches (focus, first look, `BuildsSince`,
    `BuildForMeCard`, the mode pill) and update ADR-027's successor.
 
-**Phase 2: workspaces (Decision 3)**
+**Phase 2: workspaces (Decision 3), all in 0.17.0**
 
-6. Storage, the API, and moving projects in and out.
-7. The workspace chat: multi-project state, actions naming a project,
-   creating projects inside, event routing, notes and say inheritance.
-8. The sidebar and the desktop views.
+- W1. Storage (`groups`, `projects.group_id`), the API (create, rename,
+  delete, move a project in or out), and `grp_…` accepted as a chat scope.
+- W2. The workspace chat sees and acts: her state covers every member,
+  actions carry `project_id`, she can create projects inside, and `act`
+  works from it.
+- W3. Events route to the chat that started the work across project and
+  workspace chats; say inheritance; member chats read the workspace notes.
+- W4. Desktop: sidebar (workspace chats, projects folded below), new
+  workspace, move in and out, workspace settings.
+- W5. Read-only sibling checkouts for the workspace chat and member agents.
+- W6. Cross-project `after`, after merged or after deployed.
 
 The live-test checklist for Phase 1 is [MAYKA_SCENARIOS.md](../MAYKA_SCENARIOS.md).
-
-**Phase 3: across projects**
-
-9. Sibling read access.
-10. Cross-project `after`, including after deployed.
 
 **Phase 4: actions as tools (Decision 2)**, after the spike.
 

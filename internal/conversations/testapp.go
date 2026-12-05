@@ -51,7 +51,7 @@ const (
 // requestTestPreview asks for the helper's test preview; the helper starts
 // once it runs (awaitTestPreview).
 func (service *Service) requestTestPreview(ctx context.Context, scope string, helper Helper, model, brief string) (Helper, error) {
-	if scope == TopLevel || !scopePattern.MatchString(scope) {
+	if !inProject(scope) {
 		return Helper{}, fmt.Errorf("%w: only a project's app can be tested", ErrUnavailable)
 	}
 	if service.config.TestPreviews == nil {

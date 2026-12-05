@@ -56,11 +56,7 @@ func (store *ProjectDeletionStore) BeginDeletion(
 	}
 
 	storedProject, err := scanProject(tx.QueryRowContext(ctx, `
-		SELECT id, name, recovery_policy, merge_policy, autonomy_policy, is_app, assistant_mode,
-		       planning_round_limit, implementation_review_round_limit,
-		       lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
-		       forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
-		       created_at
+		SELECT `+projectColumns+`
 		FROM projects WHERE id = ?`, projectID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return projectdeletion.Deletion{}, project.ErrNotFound

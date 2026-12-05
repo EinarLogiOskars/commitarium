@@ -196,7 +196,7 @@ func (service *Service) signInChats(agentID string, needsUser bool) []chatRef {
 		since time.Time
 	}
 	found := make([]waiting, 0)
-	for _, scope := range append(service.projectScopes(), TopLevel) {
+	for _, scope := range service.everyScope() {
 		chats, err := service.chatsOf(scope)
 		if err != nil {
 			continue
@@ -285,7 +285,7 @@ func (service *Service) restartHelpersIn(scope, chat, agentID string) {
 // stopped.
 func (service *Service) helperSignInScopes(agentID string) []string {
 	scopes := make([]string, 0)
-	for _, scope := range append(service.projectScopes(), TopLevel) {
+	for _, scope := range service.everyScope() {
 		stored, err := service.sharedOf(scope)
 		if err == nil && slices.ContainsFunc(stored.Helpers, func(helper Helper) bool { return helper.SignIn == agentID }) {
 			scopes = append(scopes, scope)

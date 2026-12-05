@@ -138,11 +138,7 @@ func (s *ProjectStore) GetByID(
 	storedProject, err := scanProject(s.db.QueryRowContext(
 		ctx,
 		`
-			SELECT id, name, recovery_policy, merge_policy, autonomy_policy, is_app, assistant_mode,
-			       planning_round_limit, implementation_review_round_limit,
-			       lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
-			       forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
-			       created_at
+			SELECT `+projectColumns+`
 			FROM projects
 			WHERE id = ?
 		`,
@@ -178,11 +174,7 @@ func (s *ProjectStore) ProjectDeletionPending(ctx context.Context, projectID str
 func (s *ProjectStore) List(ctx context.Context) ([]project.Project, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, name, recovery_policy, merge_policy, autonomy_policy, is_app, assistant_mode,
-		        planning_round_limit, implementation_review_round_limit,
-		        lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
-		        forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
-		        created_at
+		`SELECT `+projectColumns+`
 		 FROM projects
 		 ORDER BY created_at, id`,
 	)
@@ -464,11 +456,7 @@ func (s *ProjectStore) BindForgejoRepository(
 
 	storedProject, err := scanProject(tx.QueryRowContext(
 		ctx,
-		`SELECT id, name, recovery_policy, merge_policy, autonomy_policy, is_app, assistant_mode,
-		        planning_round_limit, implementation_review_round_limit,
-		        lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
-		        forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
-		        created_at
+		`SELECT `+projectColumns+`
 		 FROM projects WHERE id = ?`,
 		projectID,
 	))
@@ -518,6 +506,13 @@ func (s *ProjectStore) BindForgejoRepository(
 	return storedProject, nil
 }
 
+// projectColumns are what scanProject reads, in its order.
+const projectColumns = `id, name, recovery_policy, merge_policy, autonomy_policy, is_app, assistant_mode,
+	planning_round_limit, implementation_review_round_limit,
+	lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
+	forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
+	created_at, group_id`
+
 type projectScanner interface {
 	Scan(dest ...any) error
 }
@@ -529,6 +524,9 @@ func scanProject(scanner projectScanner) (project.Project, error) {
 	var forgejoDefaultBranch string
 	var forgejoBoundAt sql.NullString
 	var createdAt string
+	// An unset say level is NULL (it follows the workspace); a project
+	// outside any workspace has NULL group_id.
+	var assistantMode, groupID sql.NullString
 	if err := scanner.Scan(
 		&storedProject.ID,
 		&storedProject.Name,
@@ -536,7 +534,7 @@ func scanProject(scanner projectScanner) (project.Project, error) {
 		&storedProject.MergePolicy,
 		&storedProject.AutonomyPolicy,
 		&storedProject.App,
-		&storedProject.AssistantMode,
+		&assistantMode,
 		&storedProject.DialogueLimits.PlanningRounds,
 		&storedProject.DialogueLimits.ImplementationReviewRounds,
 		&storedProject.AgentProviders.Lead,
@@ -550,9 +548,12 @@ func scanProject(scanner projectScanner) (project.Project, error) {
 		&forgejoDefaultBranch,
 		&forgejoBoundAt,
 		&createdAt,
+		&groupID,
 	); err != nil {
 		return project.Project{}, err
 	}
+	storedProject.AssistantMode = project.AssistantMode(assistantMode.String)
+	storedProject.GroupID = groupID.String
 	if err := storedProject.DialogueLimits.Validate(); err != nil {
 		return project.Project{}, err
 	}

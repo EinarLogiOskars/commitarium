@@ -25,6 +25,7 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/agent"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/modelguide"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
@@ -49,8 +50,29 @@ var (
 )
 
 // TopLevel is the scope of the Commitarium-wide conversation; a project's
-// conversation is scoped by its ID.
+// conversation is scoped by its ID, and so is a workspace's (a group's,
+// grp_…; ONE_MAYKA_PLAN.md, Decision 3).
 const TopLevel = "commitarium"
+
+// IsGroup reports whether a scope is a workspace's chats.
+func IsGroup(scope string) bool {
+	return strings.HasPrefix(scope, group.IDPrefix) && scopePattern.MatchString(scope)
+}
+
+// GroupMay reports whether a workspace's chat may take an action of this
+// kind. Until it acts on its member projects (ONE_MAYKA_PLAN.md, W2) it
+// researches and carries the server's cards, as a loose chat may; a helper
+// that makes files waits too, since files belong to a project or the top
+// level.
+func GroupMay(kind featureartifact.AssistantActionType) bool {
+	return kind == featureartifact.AssistantResearch || featureartifact.AnyChat(kind)
+}
+
+// inProject reports whether a scope is one project's chats: neither the top
+// level nor a workspace's, which have no project's work of their own.
+func inProject(scope string) bool {
+	return strings.HasPrefix(scope, "prj_") && scopePattern.MatchString(scope)
+}
 
 // Settings are the assistant's app-wide choices: its agent and model, and the
 // models it must ask before using (ASSISTANT_PLAN.md decision 14).
@@ -302,6 +324,11 @@ type AgentLister interface {
 	List(context.Context) ([]agent.Agent, error)
 }
 
+// GroupReader finds workspaces, whose chats are a scope of their own.
+type GroupReader interface {
+	GetGroup(ctx context.Context, id string) (group.Group, error)
+}
+
 // Describer gives the assistant a plain-text picture of its scope: the
 // project, its vision and work orders, the models it may choose, and the
 // other projects.
@@ -322,9 +349,11 @@ type Config struct {
 	// assistant's working directories, shared with the workers.
 	Root, WorkspaceRoot string
 	Projects            ProjectReader
-	Agents              AgentLister
-	Describer           Describer
-	Workers             func(agentID string) (workerhttp.Service, error)
+	// Groups finds workspaces; without it a workspace's scope is not found.
+	Groups    GroupReader
+	Agents    AgentLister
+	Describer Describer
+	Workers   func(agentID string) (workerhttp.Service, error)
 	// DefaultModel is a provider's default model, for the assistant's
 	// default agent.
 	DefaultModel func(ctx context.Context, provider project.AgentProvider) string
@@ -443,7 +472,7 @@ func (service *Service) currentServerFacts(opened string) string {
 	return opened
 }
 
-var scopePattern = regexp.MustCompile(`^(commitarium|prj_[A-Za-z0-9]{1,64})$`)
+var scopePattern = regexp.MustCompile(`^(commitarium|prj_[A-Za-z0-9]{1,64}|grp_[A-Za-z0-9]{1,64})$`)
 
 func NewService(config Config) (*Service, error) {
 	config.Root = filepath.Clean(strings.TrimSpace(config.Root))
@@ -579,7 +608,7 @@ func (service *Service) earlierDefault(ctx context.Context, settings Settings) (
 
 // answeredBefore reports whether any chat has had a turn.
 func (service *Service) answeredBefore() bool {
-	for _, scope := range append(service.projectScopes(), TopLevel) {
+	for _, scope := range service.everyScope() {
 		chats, err := service.chatsOf(scope)
 		if err != nil {
 			continue
@@ -938,11 +967,18 @@ func (service *Service) checkScope(ctx context.Context, scope string) error {
 	if scope == TopLevel {
 		return nil
 	}
+	if IsGroup(scope) {
+		if service.config.Groups == nil {
+			return group.ErrNotFound
+		}
+		_, err := service.config.Groups.GetGroup(ctx, scope)
+		return err
+	}
 	_, err := service.config.Projects.GetByID(ctx, scope)
 	return err
 }
 
-// DeleteProject forgets a project's chats.
+// DeleteProject forgets a project's chats, or a workspace's.
 func (service *Service) DeleteProject(_ context.Context, projectID string) error {
 	if !scopePattern.MatchString(projectID) || projectID == TopLevel {
 		return nil

@@ -193,7 +193,7 @@ func (service *Service) launchTurn(
 	}
 	instructions := turnInstructions(scope, stored, settings, state, service.otherChats(stored), promptRole, prompt,
 		fresh, handedOver)
-	if scope != TopLevel {
+	if inProject(scope) {
 		instructions += workInstructions
 	}
 	if service.isApp(ctx, scope) {
@@ -216,7 +216,8 @@ func (service *Service) launchTurn(
 		contract = workerhttp.OutputContractAssistantPlanningTurn
 	} else {
 		instructions += planning.instructions()
-		if stored.Developer {
+		// A workspace's chat plans no project of its own.
+		if stored.Developer && inProject(scope) {
 			instructions += suggestPlanningInstructions
 		}
 	}
@@ -398,7 +399,7 @@ func failureText(result *workerhttp.TerminalResult) string {
 // prepareWorkspace gives a new provider session its working directory: a
 // read-only checkout of the project's default branch, or an empty directory.
 func (service *Service) prepareWorkspace(ctx context.Context, scope, workspaceID string) error {
-	if scope != TopLevel && service.config.Checkouts != nil && service.config.Branches != nil {
+	if inProject(scope) && service.config.Checkouts != nil && service.config.Branches != nil {
 		stored, err := service.config.Projects.GetByID(ctx, scope)
 		if err != nil {
 			return err
@@ -426,8 +427,9 @@ func (service *Service) prepareWorkspace(ctx context.Context, scope, workspaceID
 }
 
 // projectIDFor names the project a turn runs for. The top-level
-// conversation belongs to no project, but workers require a path-safe ID, so
-// it runs under its own scope name, which no project ID can take.
+// conversation and a workspace's belong to no project, but workers require
+// a path-safe ID, so they run under their own scope name, which no project
+// ID can take.
 func projectIDFor(scope string) string {
 	return scope
 }
@@ -508,6 +510,14 @@ func rules(scope string, settings Settings) string {
 			"yet part of a project: research, sketch, and explain freely, but create no work; once the user makes " +
 			"it a project, or approves your plan_project (or create_app, in Developer mode), this chat moves into the new app or " +
 			"project with everything said in it, and you carry on there."
+	}
+	if IsGroup(scope) {
+		where = "You are Mayka, Commitarium's assistant in one of the user's workspaces: a group of related projects " +
+			"(an app's API and its UI, say) with chats of its own. Here you talk things through with the user, across " +
+			"the projects, and look facts up with research; that is the only action you take in a workspace's chat " +
+			"for now, besides the server's setup cards in a chat on serving apps or company sign-in. Work on a " +
+			"project (work orders, its vision, its preview, documents and files made for it) is done from that " +
+			"project's own chat: when the user asks for it, say so plainly."
 	}
 	maxEffort := settings.MaxEffort
 	if maxEffort == "" {
@@ -671,7 +681,7 @@ func recentActions(actions []Action, handedOver *time.Time) string {
 func (service *Service) withWorkOrderModels(
 	ctx context.Context, scope string, action featureartifact.AssistantAction,
 ) featureartifact.AssistantAction {
-	if service.config.Features == nil || scope == TopLevel {
+	if service.config.Features == nil || !inProject(scope) {
 		return action
 	}
 	features, err := service.config.Features.List(ctx, scope)
@@ -830,6 +840,11 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		proposed.Type == featureartifact.AssistantDropGoalItem) {
 		// A say and a goal belong to a project; outside one
 		// there is nothing to apply them to.
+		return false
+	}
+	if IsGroup(stored.Scope) && !GroupMay(proposed.Type) {
+		// A workspace's chat does not act on projects yet (W2): an
+		// action it cannot apply is no card to show.
 		return false
 	}
 	action.AssistantAction = proposed

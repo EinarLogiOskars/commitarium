@@ -103,7 +103,7 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 	if err != nil {
 		return "", err
 	}
-	if scope != TopLevel {
+	if inProject(scope) {
 		current, err := describer.Projects.GetByID(ctx, scope)
 		if err != nil {
 			return "", err
@@ -111,7 +111,7 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		describer.writeProject(ctx, &builder, current)
 	}
 	builder.WriteString("\n## Projects\n")
-	if scope != TopLevel {
+	if inProject(scope) {
 		builder.WriteString("Other projects, to read from and reuse; you act only in this one.\n")
 	}
 	for _, other := range projects {
