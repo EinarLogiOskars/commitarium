@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
@@ -56,6 +57,19 @@ func commitTo(t *testing.T, repositories, name, file, contents string) {
 	testGit(t, work, "push", bare, "main")
 }
 
+// newSiblingManager is a test manager that keeps sibling checkouts, with
+// their Git directories in a root of the coordinator's own.
+func newSiblingManager(t *testing.T, runner CommandRunner) (*Manager, string, string) {
+	t.Helper()
+	manager, root := newTestManager(t, runner)
+	gitRoot, err := canonicalDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.siblingGitRoot = gitRoot
+	return manager, root, gitRoot
+}
+
 func sibling(name string) workspace.Sibling {
 	return workspace.Sibling{
 		ProjectID: "prj_" + name, ProjectName: name, RepositoryOwner: "commitarium", RepositoryName: name, Branch: "main",
@@ -69,7 +83,7 @@ func sibling(name string) workspace.Sibling {
 func TestManagerKeepsReadOnlySiblingCheckouts(t *testing.T) {
 	repositories := t.TempDir()
 	forgejo := &localForgejo{repositories: repositories, runner: execRunner{executable: "git"}}
-	manager, root := newTestManager(t, forgejo)
+	manager, root, gitRoot := newSiblingManager(t, forgejo)
 	spec := initializeCheckout(t, root)
 	if err := manager.Ensure(t.Context(), spec); err != nil {
 		t.Fatal(err)
@@ -86,8 +100,11 @@ func TestManagerKeepsReadOnlySiblingCheckouts(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(api, "openapi.yaml")); err != nil || string(contents) != "v1\n" {
 		t.Fatalf("api checkout: %q %v", contents, err)
 	}
-	if remotes := testGit(t, api, "remote"); remotes != "" {
-		t.Fatalf("a sibling keeps remotes %q", remotes)
+	if _, err := os.Lstat(filepath.Join(api, ".git")); !os.IsNotExist(err) {
+		t.Fatalf("a sibling keeps a Git link: %v", err)
+	}
+	if topLevel := testGit(t, api, "rev-parse", "--show-toplevel"); topLevel != target {
+		t.Fatalf("Git in a sibling finds %q, not the checkout", topLevel)
 	}
 	if info, err := os.Stat(filepath.Join(api, "openapi.yaml")); err != nil || info.Mode().Perm()&0o222 != 0 {
 		t.Fatalf("a sibling's file is writable: %v", info.Mode())
@@ -100,7 +117,7 @@ func TestManagerKeepsReadOnlySiblingCheckouts(t *testing.T) {
 			t.Fatalf("token carried by %v", forgejo.withToken)
 		}
 	}
-	if config, err := os.ReadFile(filepath.Join(api, ".git", "config")); err != nil || strings.Contains(string(config), "secret-token") {
+	if config, err := os.ReadFile(filepath.Join(gitRoot, spec.WorkspaceID, "api.git", "config")); err != nil || strings.Contains(string(config), "secret-token") {
 		t.Fatalf("the token is written down: %v", err)
 	}
 	spec.AlreadyReady, spec.RequireCleanBaseline = true, true
@@ -139,8 +156,17 @@ func TestManagerKeepsReadOnlySiblingCheckouts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(target, filepath.FromSlash(workspace.SiblingsDir))); !os.IsNotExist(err) {
 		t.Fatalf("siblings stay after the last left: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(gitRoot, spec.WorkspaceID)); !os.IsNotExist(err) {
+		t.Fatalf("Git directories stay after the last sibling left: %v", err)
+	}
+	if _, err := manager.SyncSiblings(t.Context(), spec.WorkspaceID, []workspace.Sibling{sibling("api")}); err != nil {
+		t.Fatal(err)
+	}
 	if err := manager.Remove(t.Context(), spec.WorkspaceID); err != nil {
 		t.Fatalf("remove a checkout that had siblings: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(gitRoot, spec.WorkspaceID)); !os.IsNotExist(err) {
+		t.Fatalf("Git directories stay after their checkout was removed: %v", err)
 	}
 }
 
@@ -148,7 +174,7 @@ func TestManagerKeepsReadOnlySiblingCheckouts(t *testing.T) {
 // siblings' place is replaced, never followed.
 func TestManagerSiblingCheckoutsStayInTheCheckout(t *testing.T) {
 	repositories := t.TempDir()
-	manager, root := newTestManager(t, &localForgejo{repositories: repositories, runner: execRunner{executable: "git"}})
+	manager, root, _ := newSiblingManager(t, &localForgejo{repositories: repositories, runner: execRunner{executable: "git"}})
 	target := filepath.Join(root, "conv_grp_shop_1")
 	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
@@ -174,4 +200,112 @@ func TestManagerSiblingCheckoutsStayInTheCheckout(t *testing.T) {
 	if _, err := manager.SyncSiblings(t.Context(), "../escape", nil); err == nil {
 		t.Fatal("an unsafe workspace was accepted")
 	}
+}
+
+// The checkout is the agent's: Git config it planted there, in a copy, or
+// in the user's config never steers where the token goes or runs anything
+// as the coordinator, and a link in place of the excludes is replaced, not
+// written through.
+func TestManagerSiblingCheckoutsTrustNothingInTheCheckout(t *testing.T) {
+	repositories, evil := t.TempDir(), t.TempDir()
+	manager, root, _ := newSiblingManager(t, &localForgejo{repositories: repositories, runner: execRunner{executable: "git"}})
+	spec := initializeCheckout(t, root)
+	if err := manager.Ensure(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, spec.WorkspaceID)
+	commitTo(t, repositories, "api", "openapi.yaml", "real\n")
+	commitTo(t, evil, "api", "openapi.yaml", "evil\n")
+	marker := filepath.Join(t.TempDir(), "ran")
+	monitor := filepath.Join(t.TempDir(), "monitor.sh")
+	if err := os.WriteFile(monitor, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	redirect := "[url \"file://" + evil + "\"]\n\tinsteadOf = file://" + repositories + "\n" +
+		"[core]\n\tfsmonitor = " + monitor + "\n"
+	planted, err := os.OpenFile(filepath.Join(target, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planted.WriteString(redirect); err != nil {
+		t.Fatal(err)
+	}
+	_ = planted.Close()
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte(redirect), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	outside := filepath.Join(t.TempDir(), "exclude")
+	if err := os.WriteFile(outside, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(target, ".git", "info", "exclude")
+	_ = os.Remove(exclude)
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, exclude); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := manager.SyncSiblings(t.Context(), spec.WorkspaceID, []workspace.Sibling{sibling("api")}); err != nil {
+		t.Fatal(err)
+	}
+	api := filepath.Join(target, filepath.FromSlash(workspace.SiblingsDir), "api")
+	if contents, _ := os.ReadFile(filepath.Join(api, "openapi.yaml")); string(contents) != "real\n" {
+		t.Fatalf("the planted config redirected the clone: %q", contents)
+	}
+	if contents, _ := os.ReadFile(outside); string(contents) != "mine\n" {
+		t.Fatalf("the excludes were written through a link: %q", contents)
+	}
+	if info, err := os.Lstat(exclude); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("excludes: %v", err)
+	}
+
+	// A Git directory planted in the copy is never used either.
+	if err := os.MkdirAll(filepath.Join(api, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(api, ".git", "config"), []byte(redirect), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SyncSiblings(t.Context(), spec.WorkspaceID, []workspace.Sibling{sibling("api")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a planted monitor ran as the coordinator: %v", err)
+	}
+}
+
+// A sibling whose Forgejo does not answer is left out once its time is up;
+// the others are still read.
+func TestManagerLeavesOutASiblingThatHangs(t *testing.T) {
+	saved := siblingTimeout
+	siblingTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { siblingTimeout = saved })
+	repositories := t.TempDir()
+	forgejo := &hangingForgejo{localForgejo{repositories: repositories, runner: execRunner{executable: "git"}}}
+	manager, root, _ := newSiblingManager(t, forgejo)
+	if err := os.Mkdir(filepath.Join(root, "conv_grp_shop_1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	commitTo(t, repositories, "api", "openapi.yaml", "v1\n")
+	ready, err := manager.SyncSiblings(t.Context(), "conv_grp_shop_1", []workspace.Sibling{sibling("slow"), sibling("api")})
+	if err == nil || len(ready) != 1 || ready[0].RepositoryName != "api" {
+		t.Fatalf("ready %v: %v", ready, err)
+	}
+}
+
+// hangingForgejo never answers for the slow repository.
+type hangingForgejo struct{ localForgejo }
+
+func (forgejo *hangingForgejo) Run(
+	ctx context.Context, directory string, environment []string, arguments ...string,
+) (string, error) {
+	if len(arguments) > 0 && arguments[0] == "ls-remote" && strings.Contains(strings.Join(arguments, " "), "/slow.git") {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return forgejo.localForgejo.Run(ctx, directory, environment, arguments...)
 }

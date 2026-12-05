@@ -62,10 +62,11 @@ func Siblings(projects []project.Project, group, except string) []Sibling {
 	siblings := make([]Sibling, 0, len(members))
 	for _, member := range members {
 		repository := member.ForgejoRepository
-		// Two owners may hold a repository of the same name; the first keeps
-		// the directory.
+		// Two owners may hold a repository of the same name, or of names
+		// that differ only in case, which a Mac's disk takes for one; the
+		// first keeps the directory.
 		if len(siblings) == MaxSiblings || slices.ContainsFunc(siblings, func(sibling Sibling) bool {
-			return sibling.RepositoryName == repository.Name
+			return strings.EqualFold(sibling.RepositoryName, repository.Name)
 		}) {
 			continue
 		}

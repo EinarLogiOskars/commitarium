@@ -6,19 +6,35 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
 
 // Sibling checkouts (workspace.Siblings) are shallow clones of each sibling
 // project's default branch in a checkout's workspace.SiblingsDir. They are
-// read-only in practice: the clone keeps no remote, so nothing in them can
-// be pushed, its files are not writable, and Git leaves the directory out
-// of the checkout, so it is never committed with the project's own work.
-// The token clones them from the coordinator and is never written down.
+// read-only in practice: the copy holds no Git directory, so nothing in it
+// can be pushed, its files are not writable, and the checkout's Git leaves
+// the directory out, so it is never committed with the project's own work.
+//
+// The checkout is the agent's to write, so the coordinator never runs Git
+// in it or reads any Git config an agent could have written: each clone's
+// Git directory is kept in the coordinator's own SiblingGitRoot, which no
+// worker mounts, and Git runs from there, without the system's or the
+// user's config, with the work tree named outright. The token reaches Git
+// only through its environment and is never written down.
+
+// siblingTimeout bounds one sibling's refresh, and siblingsTimeout all of a
+// turn's, so a Forgejo that hangs cannot hold up the turn: a sibling that
+// runs out of time is left out.
+var (
+	siblingTimeout  = 45 * time.Second
+	siblingsTimeout = 2 * time.Minute
+)
 
 // SyncSiblings brings a checkout's sibling checkouts to siblings: those no
 // longer wanted are removed, and each wanted one is cloned again when its
@@ -30,34 +46,50 @@ func (manager *Manager) SyncSiblings(
 	if !safeWorkspaceID.MatchString(workspaceID) {
 		return nil, fmt.Errorf("%w: workspace identity is unsafe", workspace.ErrCheckoutConflict)
 	}
+	gitRoot := ""
+	if manager.siblingGitRoot != "" {
+		gitRoot = filepath.Join(manager.siblingGitRoot, workspaceID)
+	}
 	target := filepath.Join(manager.root, workspaceID)
 	info, err := os.Lstat(target)
 	if len(siblings) == 0 && errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, removeGitRoot(gitRoot)
 	}
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return nil, fmt.Errorf("%w: checkout directory is missing", workspace.ErrCheckoutUnavailable)
 	}
-	directory := filepath.Join(target, filepath.FromSlash(workspace.SiblingsDir))
-	if len(siblings) == 0 {
-		return nil, removeOrdinary(target, directory)
-	}
-	if err := ordinaryDirectory(target, directory); err != nil {
-		return nil, err
-	}
-	if err := excludeSiblings(target); err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(directory)
+	checkout, err := os.OpenRoot(target)
 	if err != nil {
-		return nil, fmt.Errorf("%w: sibling checkouts cannot be listed", workspace.ErrCheckoutUnavailable)
+		return nil, fmt.Errorf("%w: checkout directory cannot be opened", workspace.ErrCheckoutUnavailable)
 	}
-	for _, entry := range entries {
-		if !slices.ContainsFunc(siblings, func(sibling workspace.Sibling) bool {
-			return sibling.RepositoryName == entry.Name()
-		}) {
-			if err := os.RemoveAll(filepath.Join(directory, entry.Name())); err != nil {
-				return nil, fmt.Errorf("%w: a former sibling checkout cannot be removed", workspace.ErrCheckoutUnavailable)
+	defer func() { _ = checkout.Close() }()
+	if len(siblings) == 0 {
+		return nil, errors.Join(removeSiblingsDir(checkout), removeGitRoot(gitRoot))
+	}
+	if gitRoot == "" {
+		return nil, fmt.Errorf("%w: sibling checkouts have no private Git root", workspace.ErrCheckoutUnavailable)
+	}
+	if err := ordinaryDirectories(checkout, workspace.SiblingsDir); err != nil {
+		return nil, err
+	}
+	if err := excludeSiblings(checkout); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(gitRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("%w: sibling Git directories cannot be made", workspace.ErrCheckoutUnavailable)
+	}
+	wanted := func(name string) bool {
+		return slices.ContainsFunc(siblings, func(sibling workspace.Sibling) bool {
+			return sibling.RepositoryName == name
+		})
+	}
+	if err := removeUnwanted(checkout, workspace.SiblingsDir, wanted); err != nil {
+		return nil, err
+	}
+	if entries, err := os.ReadDir(gitRoot); err == nil {
+		for _, entry := range entries {
+			if !wanted(strings.TrimSuffix(entry.Name(), ".git")) {
+				_ = os.RemoveAll(filepath.Join(gitRoot, entry.Name()))
 			}
 		}
 	}
@@ -65,6 +97,8 @@ func (manager *Manager) SyncSiblings(
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, siblingsTimeout)
+	defer cancel()
 	ready := make([]workspace.Sibling, 0, len(siblings))
 	var failed []error
 	for _, sibling := range siblings {
@@ -73,10 +107,14 @@ func (manager *Manager) SyncSiblings(
 			failed = append(failed, fmt.Errorf("sibling %s: repository identity is unsafe", sibling.ProjectID))
 			continue
 		}
-		if err := manager.syncSibling(ctx, token, directory, sibling); err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ready, ctxErr
-			}
+		if err := ctx.Err(); err != nil {
+			failed = append(failed, fmt.Errorf("sibling %s: %w", sibling.ProjectID, err))
+			continue
+		}
+		siblingCtx, cancelSibling := context.WithTimeout(ctx, siblingTimeout)
+		err := manager.syncSibling(siblingCtx, token, checkout, gitRoot, sibling)
+		cancelSibling()
+		if err != nil {
 			failed = append(failed, fmt.Errorf("sibling %s: %w", sibling.ProjectID, err))
 			continue
 		}
@@ -85,11 +123,13 @@ func (manager *Manager) SyncSiblings(
 	return ready, errors.Join(failed...)
 }
 
-// syncSibling keeps a sibling checkout that is still at its branch's head,
-// untouched and without a remote, and clones it again otherwise.
-func (manager *Manager) syncSibling(ctx context.Context, token, directory string, sibling workspace.Sibling) error {
+// syncSibling keeps a sibling checkout that is still at its branch's head
+// and untouched, and clones it again otherwise.
+func (manager *Manager) syncSibling(
+	ctx context.Context, token string, checkout *os.Root, gitRoot string, sibling workspace.Sibling,
+) error {
 	url := repositoryURL(manager.internalBaseURL, sibling.RepositoryOwner, sibling.RepositoryName)
-	head, err := manager.runner.Run(ctx, directory, gitEnvironment(token),
+	head, err := manager.runner.Run(ctx, gitRoot, siblingEnvironment(gitRoot, token),
 		"ls-remote", "--", url, "refs/heads/"+sibling.Branch)
 	if err != nil {
 		return errors.New("Git could not read its default branch")
@@ -98,50 +138,82 @@ func (manager *Manager) syncSibling(ctx context.Context, token, directory string
 	if !workspace.ValidCommitID(latest) {
 		return errors.New("its default branch was not found")
 	}
-	path := filepath.Join(directory, sibling.RepositoryName)
-	if manager.siblingCurrent(ctx, path, latest) {
+	relative := path.Join(workspace.SiblingsDir, sibling.RepositoryName)
+	work := filepath.Join(checkout.Name(), filepath.FromSlash(relative))
+	gitDirectory := filepath.Join(gitRoot, sibling.RepositoryName+".git")
+	if manager.siblingCurrent(ctx, checkout, relative, work, gitRoot, gitDirectory, latest) {
 		return nil
 	}
-	if err := os.RemoveAll(path); err != nil {
+	if err := checkout.RemoveAll(relative); err != nil {
 		return errors.New("its former checkout cannot be removed")
 	}
-	if _, err := manager.runner.Run(ctx, directory, gitEnvironment(token),
-		"clone", "--depth", "1", "--branch", sibling.Branch, "--single-branch", "--no-tags",
-		"--", url, path); err != nil {
-		_ = os.RemoveAll(path)
+	if err := os.RemoveAll(gitDirectory); err != nil {
+		return errors.New("its former Git directory cannot be removed")
+	}
+	if _, err := manager.runner.Run(ctx, gitRoot, siblingEnvironment(gitRoot, token),
+		"clone", "--separate-git-dir="+gitDirectory, "--depth", "1", "--branch", sibling.Branch,
+		"--single-branch", "--no-tags", "--", url, work); err != nil {
+		_ = checkout.RemoveAll(relative)
+		_ = os.RemoveAll(gitDirectory)
 		return errors.New("Git could not clone it")
 	}
-	if _, err := manager.runner.Run(ctx, path, gitEnvironment(""), "remote", "remove", "origin"); err != nil {
-		_ = os.RemoveAll(path)
-		return errors.New("Git could not drop its remote")
+	// The copy keeps no link to its Git directory: an agent's Git in it
+	// finds only the enclosing checkout, which leaves it out.
+	if err := checkout.Remove(path.Join(relative, ".git")); err != nil {
+		_ = checkout.RemoveAll(relative)
+		_ = os.RemoveAll(gitDirectory)
+		return errors.New("its Git link cannot be removed")
 	}
-	return readOnlyFiles(path)
+	return readOnlyFiles(checkout, relative)
 }
 
-// siblingCurrent reports whether path is a sibling checkout as it was
-// cloned at latest: no remote and no change.
-func (manager *Manager) siblingCurrent(ctx context.Context, path, latest string) bool {
-	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+// siblingCurrent reports whether the sibling's copy is as it was cloned at
+// latest. Git reads only the Git directory the coordinator keeps, and no
+// hook or monitor runs.
+func (manager *Manager) siblingCurrent(
+	ctx context.Context, checkout *os.Root, relative, work, gitRoot, gitDirectory, latest string,
+) bool {
+	if info, err := checkout.Lstat(relative); err != nil || !info.IsDir() {
 		return false
 	}
-	// An agent may have changed the clone's own config: no hook or monitor
-	// it names runs here.
+	if info, err := os.Lstat(gitDirectory); err != nil || !info.IsDir() {
+		return false
+	}
 	run := func(arguments ...string) (string, error) {
-		return manager.runner.Run(ctx, path, gitEnvironment(""),
-			append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, arguments...)...)
-	}
-	topLevel, err := run("rev-parse", "--show-toplevel")
-	if canonical, canonicalErr := canonicalDirectory(path); err != nil || canonicalErr != nil || topLevel != canonical {
-		return false
+		return manager.runner.Run(ctx, gitRoot, siblingEnvironment(gitRoot, ""), append([]string{
+			"--git-dir=" + gitDirectory, "--work-tree=" + work,
+			"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+		}, arguments...)...)
 	}
 	if head, err := run("rev-parse", "HEAD"); err != nil || head != latest {
 		return false
 	}
-	if remotes, err := run("remote"); err != nil || remotes != "" {
-		return false
-	}
 	status, err := run("status", "--porcelain=v1", "--untracked-files=all")
 	return err == nil && status == ""
+}
+
+// siblingEnvironment is Git's environment for sibling checkouts: none of
+// the process's own Git settings, no system or user config, no looking for
+// a repository above directory, and the token, when given, as a header.
+func siblingEnvironment(directory, token string) []string {
+	environment := make([]string, 0, len(os.Environ())+8)
+	for _, variable := range os.Environ() {
+		if !strings.HasPrefix(variable, "GIT_") {
+			environment = append(environment, variable)
+		}
+	}
+	environment = append(environment,
+		"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CEILING_DIRECTORIES="+directory,
+	)
+	if token != "" {
+		environment = append(environment,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http.extraHeader",
+			"GIT_CONFIG_VALUE_0=Authorization: token "+token,
+		)
+	}
+	return environment
 }
 
 func (manager *Manager) token() (string, error) {
@@ -156,19 +228,13 @@ func (manager *Manager) token() (string, error) {
 	return token, nil
 }
 
-// readOnlyFiles takes write permission off a checkout's files, outside its
-// .git. Directories stay writable, so the checkout can still be removed,
-// and links are left alone, as chmod would follow them out of the checkout.
-func readOnlyFiles(path string) error {
-	return filepath.WalkDir(path, func(file string, entry fs.DirEntry, err error) error {
+// readOnlyFiles takes write permission off the files below relative. The
+// checkout's root keeps it from following a link out of the checkout;
+// directories stay writable, so the copy can still be removed.
+func readOnlyFiles(checkout *os.Root, relative string) error {
+	return fs.WalkDir(checkout.FS(), relative, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if entry.IsDir() {
-			if entry.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
 		}
 		if !entry.Type().IsRegular() {
 			return nil
@@ -177,70 +243,87 @@ func readOnlyFiles(path string) error {
 		if err != nil {
 			return err
 		}
-		return os.Chmod(file, info.Mode().Perm()&^0o222)
+		return checkout.Chmod(file, info.Mode().Perm()&^0o222)
 	})
 }
 
-// ordinaryDirectory makes path, below target, a directory of its own: a
-// link or file an agent left on the way is removed first, so nothing
-// written there lands outside the checkout.
-func ordinaryDirectory(target, path string) error {
-	relative, err := filepath.Rel(target, path)
-	if err != nil || !filepath.IsLocal(relative) {
-		return fmt.Errorf("%w: sibling checkouts are outside the checkout", workspace.ErrCheckoutConflict)
-	}
-	current := target
-	for _, part := range strings.Split(relative, string(filepath.Separator)) {
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if err == nil && !info.IsDir() {
-			if err := os.Remove(current); err != nil {
+// ordinaryDirectories makes relative a directory of its own in checkout:
+// a link or file an agent left on the way is removed first, so nothing
+// written there lands elsewhere.
+func ordinaryDirectories(checkout *os.Root, relative string) error {
+	current := ""
+	for _, part := range strings.Split(relative, "/") {
+		current = path.Join(current, part)
+		info, err := checkout.Lstat(current)
+		if err == nil && info.IsDir() {
+			continue
+		}
+		if err == nil {
+			if err := checkout.Remove(current); err != nil {
 				return fmt.Errorf("%w: sibling checkouts' directory cannot be made", workspace.ErrCheckoutUnavailable)
 			}
-		} else if err == nil {
-			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: sibling checkouts' directory cannot be inspected", workspace.ErrCheckoutUnavailable)
 		}
-		if err := os.Mkdir(current, 0o755); err != nil {
+		if err := checkout.Mkdir(current, 0o755); err != nil {
 			return fmt.Errorf("%w: sibling checkouts' directory cannot be made", workspace.ErrCheckoutUnavailable)
 		}
 	}
 	return nil
 }
 
-// removeOrdinary removes path, below target, unless a link stands on the
-// way to it: then there is no directory of Commitarium's to remove.
-func removeOrdinary(target, path string) error {
-	relative, err := filepath.Rel(target, path)
-	if err != nil || !filepath.IsLocal(relative) {
-		return fmt.Errorf("%w: sibling checkouts are outside the checkout", workspace.ErrCheckoutConflict)
+// removeUnwanted removes what directory holds but the wanted names.
+func removeUnwanted(checkout *os.Root, directory string, wanted func(string) bool) error {
+	entries, err := fs.ReadDir(checkout.FS(), directory)
+	if err != nil {
+		return fmt.Errorf("%w: sibling checkouts cannot be listed", workspace.ErrCheckoutUnavailable)
 	}
-	current := target
-	for _, part := range strings.Split(relative, string(filepath.Separator)) {
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
-			return nil
-		} else if err != nil {
-			return fmt.Errorf("%w: sibling checkouts' directory cannot be inspected", workspace.ErrCheckoutUnavailable)
+	for _, entry := range entries {
+		if !wanted(entry.Name()) {
+			if err := checkout.RemoveAll(path.Join(directory, entry.Name())); err != nil {
+				return fmt.Errorf("%w: a former sibling checkout cannot be removed", workspace.ErrCheckoutUnavailable)
+			}
 		}
 	}
-	if err := os.RemoveAll(path); err != nil {
+	return nil
+}
+
+// removeSiblingsDir removes the sibling checkouts, never following a link.
+func removeSiblingsDir(checkout *os.Root) error {
+	if err := checkout.RemoveAll(workspace.SiblingsDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: former sibling checkouts cannot be removed", workspace.ErrCheckoutUnavailable)
 	}
 	return nil
 }
 
-// excludeSiblings leaves the sibling checkouts out of the checkout's Git,
-// when it is one (the assistant's directory for a workspace is not).
-func excludeSiblings(target string) error {
-	if info, err := os.Lstat(filepath.Join(target, ".git")); err != nil || !info.IsDir() {
+func removeGitRoot(gitRoot string) error {
+	if gitRoot == "" {
 		return nil
 	}
-	exclude := filepath.Join(target, ".git", "info", "exclude")
+	if err := os.RemoveAll(gitRoot); err != nil {
+		return fmt.Errorf("%w: former sibling Git directories cannot be removed", workspace.ErrCheckoutUnavailable)
+	}
+	return nil
+}
+
+// excludeSiblings leaves the sibling checkouts out of the checkout's Git,
+// when it is one (the assistant's directory for a workspace is not). A link
+// an agent put in the way is replaced, never written through.
+func excludeSiblings(checkout *os.Root) error {
+	if info, err := checkout.Lstat(".git"); err != nil || !info.IsDir() {
+		return nil
+	}
+	if err := ordinaryDirectories(checkout, ".git/info"); err != nil {
+		return err
+	}
+	const exclude = ".git/info/exclude"
+	if info, err := checkout.Lstat(exclude); err == nil && !info.Mode().IsRegular() {
+		if err := checkout.Remove(exclude); err != nil {
+			return fmt.Errorf("%w: the checkout's excludes cannot be written", workspace.ErrCheckoutUnavailable)
+		}
+	}
 	line := "/" + workspace.SiblingsDir + "/"
-	current, err := os.ReadFile(exclude)
+	current, err := checkout.ReadFile(exclude)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: the checkout's excludes cannot be read", workspace.ErrCheckoutUnavailable)
 	}
@@ -249,13 +332,15 @@ func excludeSiblings(target string) error {
 			return nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+	file, err := checkout.OpenFile(exclude, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
 		return fmt.Errorf("%w: the checkout's excludes cannot be written", workspace.ErrCheckoutUnavailable)
 	}
+	defer func() { _ = file.Close() }()
 	if len(current) > 0 && !strings.HasSuffix(string(current), "\n") {
-		current = append(current, '\n')
+		line = "\n" + line
 	}
-	if err := os.WriteFile(exclude, append(current, []byte(line+"\n")...), 0o644); err != nil {
+	if _, err := file.WriteString(line + "\n"); err != nil {
 		return fmt.Errorf("%w: the checkout's excludes cannot be written", workspace.ErrCheckoutUnavailable)
 	}
 	return nil

@@ -69,3 +69,15 @@ func TestSiblingsNoteIsReplacedNotDoubled(t *testing.T) {
 		t.Fatalf("without a note: %q", got)
 	}
 }
+
+// Repositories whose names differ only in case share no directory: a Mac's
+// disk takes them for one.
+func TestSiblingsDirectoriesDifferBeyondCase(t *testing.T) {
+	upper := memberProject("prj_upper", "A", "grp_a")
+	upper.ForgejoRepository.Name = "App"
+	lower := memberProject("prj_lower", "B", "grp_a")
+	lower.ForgejoRepository.Name = "app"
+	if got := Siblings([]project.Project{upper, lower}, "grp_a", ""); len(got) != 1 || got[0].ProjectID != "prj_upper" {
+		t.Fatalf("siblings: %+v", got)
+	}
+}
