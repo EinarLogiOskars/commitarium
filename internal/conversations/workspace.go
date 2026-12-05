@@ -10,6 +10,7 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
+	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
 
 // A workspace's chat sees and acts on its projects (ONE_MAYKA_PLAN.md,
@@ -173,4 +174,71 @@ func (service *Service) lookActions(ctx context.Context, scope string, stored re
 		}
 	}
 	return kept
+}
+
+// siblingsOf are the projects a scope's turns read (workspace.Siblings): a
+// workspace's chat reads all of its projects, a project's chat the others
+// in its workspace, any other chat none.
+func (service *Service) siblingsOf(ctx context.Context, scope string) ([]workspace.Sibling, error) {
+	group, except := "", ""
+	switch {
+	case IsGroup(scope):
+		group = scope
+	case inProject(scope):
+		stored, err := service.config.Projects.GetByID(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		group, except = stored.GroupID, scope
+	}
+	if group == "" {
+		return nil, nil
+	}
+	projects, err := service.config.Projects.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return workspace.Siblings(projects, group, except), nil
+}
+
+// syncSiblings brings the turn's sibling checkouts up to date at its start,
+// and answers those that are ready. A project moved out of the workspace
+// is removed here. A sibling that cannot be read costs only itself.
+func (service *Service) syncSiblings(ctx context.Context, scope, workspaceID string) []workspace.Sibling {
+	if service.config.Siblings == nil {
+		return nil
+	}
+	siblings, err := service.siblingsOf(ctx, scope)
+	if err != nil {
+		// Unknown now: keep what is there for the next turn to settle.
+		log.Printf("sibling projects of %s: %v", scope, err)
+		return nil
+	}
+	ready, err := service.config.Siblings.SyncSiblings(ctx, workspaceID, siblings)
+	if err != nil {
+		log.Printf("sibling checkouts of %s: %v", scope, err)
+	}
+	return ready
+}
+
+// siblingsInstructions tell her where the turn's sibling checkouts are.
+func siblingsInstructions(scope string, siblings []workspace.Sibling) string {
+	if len(siblings) == 0 {
+		return ""
+	}
+	var builder strings.Builder
+	if IsGroup(scope) {
+		builder.WriteString("\n\nRead-only checkouts of this workspace's projects' default branches, refreshed " +
+			"at the start of each turn, are in your working directory:")
+	} else {
+		builder.WriteString("\n\nThis project is in a workspace. Read-only checkouts of its other projects' " +
+			"default branches, refreshed at the start of each turn, are in your working directory:")
+	}
+	for _, sibling := range siblings {
+		builder.WriteString(fmt.Sprintf("\n- %s/: %s (%s)", sibling.Path(), sibling.ProjectName, sibling.ProjectID))
+	}
+	builder.WriteString("\nRead them to answer how the projects fit together; they are references only, never " +
+		"edited there. The published OpenAPI contract stays the stable interface between the projects: work " +
+		"orders rely on it over another project's internals.")
+	return builder.String()
 }

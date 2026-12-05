@@ -333,6 +333,8 @@ type RemoteLeadStarter struct {
 	// attachments copies the files a turn's instructions name into its
 	// checkout (attachments.go).
 	attachments AttachmentDelivery
+	// siblings keeps a turn's sibling checkouts (siblings.go).
+	siblings SiblingDelivery
 
 	activeMu sync.Mutex
 	active   map[string]struct{}
@@ -4137,6 +4139,7 @@ func (starter *RemoteLeadStarter) launchAdmitted(request remoteLeadRequest) {
 		request.request.WorkspaceAccess = workerhttp.WorkspaceAccessReadWrite
 	}
 	starter.withAttachments(ctx, &request.request)
+	starter.withSiblings(ctx, &request.request)
 	starter.withEarlyPlanningNote(ctx, &request)
 	starter.withRoundCapGuidance(&request)
 	if starter.sessionStopped(ctx, request) {

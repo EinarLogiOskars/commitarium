@@ -243,13 +243,9 @@ func (manager *Manager) clone(
 	spec workspace.CheckoutSpec,
 	target string,
 ) error {
-	tokenBytes, err := os.ReadFile(manager.tokenFile)
+	token, err := manager.token()
 	if err != nil {
-		return fmt.Errorf("%w: Forgejo token file cannot be read", workspace.ErrCheckoutUnavailable)
-	}
-	token := strings.TrimSpace(string(tokenBytes))
-	if token == "" {
-		return fmt.Errorf("%w: Forgejo token file is empty", workspace.ErrCheckoutUnavailable)
+		return err
 	}
 	internalURL := repositoryURL(
 		manager.internalBaseURL, spec.RepositoryOwner, spec.RepositoryName,

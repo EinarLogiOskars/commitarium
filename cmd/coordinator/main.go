@@ -507,7 +507,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 				}
 				return ""
 			},
-			Checkouts: checkoutManager, Branches: forgejoClient,
+			Checkouts: checkoutManager, Branches: forgejoClient, Siblings: checkoutManager,
 			Visions: visions, Features: featureService,
 			Guide: modelGuide, Models: models, ChatUsage: executionStore,
 			SignIns: agentSignIns, Attachments: documentStore, Outputs: outputStore,
@@ -664,6 +664,29 @@ func run(ctx context.Context, coordinatorConfig config) error {
 				root = coordinatorConfig.reviewerWorkspaceRoot
 			}
 			return documentStore.Deliver(ctx, projectID, names, filepath.Join(root, workspaceID))
+		})
+		// A project in a workspace has its agents read the workspace's other
+		// projects, in each role's own checkout.
+		remoteStarter.DeliverSiblings(func(
+			ctx context.Context, projectID string, role worker.Role, workspaceID string,
+		) ([]workspace.Sibling, error) {
+			stored, err := projectService.GetByID(ctx, projectID)
+			if err != nil {
+				return nil, err
+			}
+			var siblings []workspace.Sibling
+			if stored.GroupID != "" {
+				projects, err := projectService.List(ctx)
+				if err != nil {
+					return nil, err
+				}
+				siblings = workspace.Siblings(projects, stored.GroupID, projectID)
+			}
+			checkouts := checkoutManager
+			if role == worker.RoleReviewer {
+				checkouts = reviewerCheckoutManager
+			}
+			return checkouts.SyncSiblings(ctx, workspaceID, siblings)
 		})
 		if projectConversations != nil {
 			assistant := projectConversations

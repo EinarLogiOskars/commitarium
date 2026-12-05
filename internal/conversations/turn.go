@@ -177,6 +177,7 @@ func (service *Service) launchTurn(
 			return Conversation{}, err
 		}
 	}
+	siblings := service.syncSiblings(ctx, scope, workspaceID)
 	images, err := service.deliverAttachments(ctx, scope, workspaceID, attached)
 	if err != nil {
 		return Conversation{}, err
@@ -191,6 +192,7 @@ func (service *Service) launchTurn(
 		// A workspace's chat carries its projects' work too.
 		instructions += workInstructions
 	}
+	instructions += siblingsInstructions(scope, siblings)
 	if service.isApp(ctx, scope) {
 		instructions += appInstructions
 	}

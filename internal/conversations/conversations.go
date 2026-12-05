@@ -364,6 +364,12 @@ type Checkouts interface {
 	Ensure(ctx context.Context, spec workspace.CheckoutSpec) error
 }
 
+// SiblingCheckouts keeps the read-only checkouts of sibling projects in a
+// turn's working directory (gitworkspace.Manager.SyncSiblings).
+type SiblingCheckouts interface {
+	SyncSiblings(ctx context.Context, workspaceID string, siblings []workspace.Sibling) ([]workspace.Sibling, error)
+}
+
 type Branches interface {
 	GetBranch(ctx context.Context, owner, repository, branch string) (workspace.Branch, error)
 }
@@ -383,6 +389,9 @@ type Config struct {
 	DefaultModel func(ctx context.Context, provider project.AgentProvider) string
 	Checkouts    Checkouts
 	Branches     Branches
+	// Siblings, when set, gives a workspace's chats read-only checkouts of
+	// its projects (workspace.Siblings).
+	Siblings SiblingCheckouts
 	// Visions and Features, when set, let the user hand the assistant an
 	// autopilot goal.
 	Visions  VisionReader
