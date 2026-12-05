@@ -341,28 +341,62 @@ func priorityItems(plan featureartifact.VisionPlan, level int) []GoalItem {
 // Mayka and returns them: those she took (ADR-041), and the actions for an
 // active goal's items, unless a hard limit stops them (HardLimit). One a
 // hard limit stops is left for the user, with the reason on its card. Work
-// that follows other work, or past the safety cap, waits.
+// that follows other work, or past the safety cap, waits. A project's look
+// takes in the actions its workspace's chats name it in too, as its own
+// chats' (ONE_MAYKA_PLAN.md, W2); each returned action knows the scope of
+// the chat that holds it.
 func (service *Service) autopilotActions(ctx context.Context, scope string) ([]Action, error) {
-	look := autopilotLook{builds: service.buildsEverything(ctx, scope), planBuilt: service.planBuilt(ctx, scope)}
+	look := autopilotLook{scope: scope, builds: service.buildsEverything(ctx, scope), planBuilt: service.planBuilt(ctx, scope)}
 	look.ours, look.titles, look.states = service.workOrders(ctx, scope)
 	chats, err := service.chatsOf(scope)
 	if err != nil {
 		return nil, err
 	}
-	apply := make([]Action, 0)
+	type place struct{ scope, chat string }
+	places := make([]place, 0, len(chats))
 	for _, chat := range chats {
-		found, err := service.autopilotChat(ctx, scope, chat.ID, &look)
+		places = append(places, place{scope, chat.ID})
+	}
+	if group := service.groupOf(ctx, scope); group != "" {
+		groupChats, err := service.chatsOf(group)
+		if err != nil {
+			return nil, err
+		}
+		for _, chat := range groupChats {
+			places = append(places, place{group, chat.ID})
+		}
+	}
+	apply := make([]Action, 0)
+	for _, at := range places {
+		found, err := service.autopilotChat(ctx, at.scope, at.chat, &look)
 		if err != nil {
 			return apply, err
+		}
+		for index := range found {
+			found[index].scope = at.scope
 		}
 		apply = append(apply, found...)
 	}
 	return apply, nil
 }
 
-// autopilotLook is one look at a project's actions, across its chats: what
-// one chat's actions claim, close, or start counts for the next.
+// groupOf is the workspace a project is in whose chats exist, or "".
+func (service *Service) groupOf(ctx context.Context, scope string) string {
+	if !inProject(scope) {
+		return ""
+	}
+	stored, err := service.config.Projects.GetByID(ctx, scope)
+	if err != nil || stored.GroupID == "" || !slices.Contains(service.groupScopes(), stored.GroupID) {
+		return ""
+	}
+	return stored.GroupID
+}
+
+// autopilotLook is one look at a scope's actions, across its chats: what
+// one chat's actions claim, close, or start counts for the next. A
+// project's look covers the actions its workspace's chats name it in.
 type autopilotLook struct {
+	scope            string
 	builds           bool
 	planBuilt        bool
 	ours             map[string]bool
@@ -379,6 +413,9 @@ type autopilotLook struct {
 // returns those it may apply.
 func (service *Service) autopilotChat(ctx context.Context, scope, chat string, look *autopilotLook) ([]Action, error) {
 	builds, ours, titles, states := look.builds, look.ours, look.titles, look.states
+	// The look's own actions: in a workspace's chat, those on the look's
+	// project, or those on none for the workspace's own look.
+	mine := func(action Action) bool { return projectOf(scope, action.AssistantAction) == look.scope }
 	stored, done, err := service.open(scope, chat)
 	if err != nil {
 		return nil, err
@@ -388,11 +425,11 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 	now := service.now()
 	// A card whose work order already got where it leads settles itself, in
 	// every mode.
-	settled := stored.settleStale(titles, states, func(workOrderID string) bool {
+	settled := stored.settleStale(mine, titles, states, func(workOrderID string) bool {
 		return service.config.Blocked != nil && service.config.Blocked(ctx, workOrderID)
 	}, service.config.Blocked != nil, look.planBuilt, now)
 	takes := slices.ContainsFunc(stored.Actions, func(action Action) bool {
-		return taken(action) && action.Status == ActionProposed && !action.AutoTried
+		return mine(action) && taken(action) && action.Status == ActionProposed && !action.AutoTried
 	})
 	if !stored.Goal.active() && !takes {
 		if settled {
@@ -434,7 +471,14 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 				}
 			}
 		}
-		look.running, look.ceiling = service.running(ctx, scope, stored.earlyPlanners()), SafetyCap
+		early := stored.earlyPlanners()
+		if inProject(look.scope) {
+			// Early planners started from the workspace's chats too.
+			if every, err := service.readProject(ctx, look.scope); err == nil {
+				early = every.earlyPlanners()
+			}
+		}
+		look.running, look.ceiling = service.running(ctx, look.scope, early), SafetyCap
 	}
 	claims, created, closing := look.claims, look.created, look.closing
 	claimed := func(itemID string) bool {
@@ -464,14 +508,14 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 	running, ceiling := &look.running, look.ceiling
 	planned := func(action Action) bool {
 		if look.steps == nil {
-			look.steps = service.workSteps(ctx, scope)
+			look.steps = service.workSteps(ctx, look.scope)
 		}
 		return plansFirst(action, look.steps)
 	}
 	apply, noted := make([]Action, 0), settled
 	for _, index := range order {
 		action := &stored.Actions[index]
-		if action.Status != ActionProposed || action.AutoTried {
+		if action.Status != ActionProposed || action.AutoTried || !mine(*action) {
 			continue
 		}
 		// target is the existing work order the action acts on, if any.
@@ -715,7 +759,7 @@ func (service *Service) workSteps(ctx context.Context, scope string) map[string]
 // follows has not merged, or as many work orders as may run at once already
 // do (ADR-037). Any other work order is not held.
 func (service *Service) ImplementationHold(ctx context.Context, scope, workOrderID string) (string, bool) {
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil {
 		return "", false
 	}
@@ -789,7 +833,7 @@ func (stored record) waitsFor(
 // orders waits for before autopilot starts it: a queued start action. The
 // user may still start one; it then no longer waits.
 func (service *Service) QueuedStarts(ctx context.Context, scope string) (map[string]string, error) {
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil {
 		return nil, err
 	}

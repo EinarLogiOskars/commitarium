@@ -30,7 +30,7 @@ func deckHelper(t *testing.T, finish bool) (*Service, *workerStub, *outputs.Stor
 	if err := service.write(stored); err != nil {
 		t.Fatal(err)
 	}
-	helper, err := service.StartTask(t.Context(), "prj_test", "act_deck", "Deck", "A five-slide deck about bread.", false)
+	helper, err := service.StartTask(t.Context(), "prj_test", "", "act_deck", "Deck", "A five-slide deck about bread.", false)
 	if err != nil {
 		t.Fatal(err)
 	}

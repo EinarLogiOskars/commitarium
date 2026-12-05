@@ -48,8 +48,8 @@ const (
 	NodeModules  = "/usr/local/lib/node_modules"
 )
 
-// requestTestPreview asks for the helper's test preview; the helper starts
-// once it runs (awaitTestPreview).
+// requestTestPreview asks for the helper's test preview of a project's app;
+// the helper starts once it runs (awaitTestPreview).
 func (service *Service) requestTestPreview(ctx context.Context, scope string, helper Helper, model, brief string) (Helper, error) {
 	if !inProject(scope) {
 		return Helper{}, fmt.Errorf("%w: only a project's app can be tested", ErrUnavailable)
@@ -86,7 +86,7 @@ func (service *Service) awaitTestPreview(ctx context.Context, scope string, help
 		return state, nil
 	}
 	directory := filepath.Join(service.config.WorkspaceRoot, helper.ID)
-	accounts := service.writeTestAccounts(ctx, scope, directory)
+	accounts := service.writeTestAccounts(ctx, helper.projectOr(scope), directory)
 	instructions := taskInstructions(helper.Brief, service.deliverDocuments(ctx, scope, directory),
 		testingInstructions(preview.Address, accounts))
 	if err := service.startTaskAttempt(ctx, scope, helper, helper.Model, instructions); err != nil {

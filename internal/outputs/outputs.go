@@ -52,7 +52,8 @@ var (
 const TopLevel = "commitarium"
 
 var (
-	ownerPattern = regexp.MustCompile(`^(prj_[A-Za-z0-9]{1,64}|` + TopLevel + `)$`)
+	// An owner is a project, a workspace (grp_…), or the top level.
+	ownerPattern = regexp.MustCompile(`^(prj_[A-Za-z0-9]{1,64}|grp_[A-Za-z0-9]{1,64}|` + TopLevel + `)$`)
 	namePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$`)
 	unsafeChars  = regexp.MustCompile(`[^A-Za-z0-9 ._()-]+`)
 )

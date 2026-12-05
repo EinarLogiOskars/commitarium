@@ -2884,6 +2884,17 @@ optional `chat_title`.
   premium action; `409 action_not_pending` once resolved. The coordinator's
   own approval of a taken action answers `409 left_for_user` with the
   reason when a hard limit stops it.
+  In a workspace's chat (`grp_…`; ONE_MAYKA_PLAN.md W2) every action on a
+  project carries `project_id`, one of the workspace's projects, and is
+  applied on that project exactly as its own chat's card would be: its hard
+  limits, queues, safety cap and apply lock. `409 not_in_workspace` when it
+  names none or a project outside the workspace (one moved out since);
+  `409 action_needs_project` for a goal (`start_autopilot`,
+  `drop_goal_item`) or plan mode, which stay in a project's own chat.
+  Research, `answer_helper`, `revise`, a `delegate` that does not test an
+  app, and the server's cards name none; `create_app` and `plan_project`
+  make the new project inside the workspace, and the chat stays there. In a
+  project's own chat `project_id` is empty or names that project.
 - `POST .../{scope}/actions/{actionID}/dismiss` dismisses it.
 - `POST .../{scope}/autopilot` with `{"level"}` turns autopilot on for the open
   items of that vision priority (ADR-023); the user's approval of a
@@ -3032,8 +3043,10 @@ The assistant's state lists them.
 
 Screenshots and files the user pastes, drops, or picks in a composer (the
 assistant, an intervention, a session) are stored as their owner's
-documents: a project's, or, for the top-level conversation, those of the
-owner `commitarium`, which has no project. The top level keeps at most 30 as
+documents: a project's, a workspace's (owner `grp_…`, which must exist;
+deleting the workspace removes them and what its helpers made), or, for the
+top-level conversation, those of the owner `commitarium`, which has no
+project. The top level keeps at most 30 as
 well; its oldest makes room for a new one, since it has no page to remove
 them from.
 

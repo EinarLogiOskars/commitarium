@@ -38,8 +38,9 @@ func (api *API) registerDocumentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/projects/{id}/documents", api.addDocumentHandler)
 	mux.HandleFunc("GET /api/v1/projects/{id}/documents/{name}", api.previewDocumentHandler)
 	mux.HandleFunc("DELETE /api/v1/projects/{id}/documents/{name}", api.deleteDocumentHandler)
-	// A message's files are its owner's documents: a project's, or those of
-	// the top-level conversation ("commitarium").
+	// A message's files are its owner's documents: a project's, a
+	// workspace's (grp_…), or those of the top-level conversation
+	// ("commitarium").
 	mux.HandleFunc("POST /api/v1/attachments/{owner}", api.addAttachmentHandler)
 	mux.HandleFunc("GET /api/v1/attachments/{owner}/{name}", api.readAttachmentHandler)
 }
@@ -102,9 +103,21 @@ func (api *API) readAttachmentHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(contents)
 }
 
-// attachmentOwner checks that a message's files have an owner: the
-// top-level conversation, or a project that exists.
+// attachmentOwner checks that a message's files, and what helpers made,
+// have an owner: the top-level conversation, a workspace (grp_…), or a
+// project that exists.
 func (api *API) attachmentOwner(w http.ResponseWriter, r *http.Request, owner string) bool {
+	if conversations.IsGroup(owner) {
+		if api.groups == nil {
+			writeError(w, http.StatusNotFound, "group_not_found", "workspace not found")
+			return false
+		}
+		if _, err := api.groups.GetGroup(r.Context(), owner); err != nil {
+			writeGroupError(w, err, "find the workspace "+owner)
+			return false
+		}
+		return true
+	}
 	return owner == documents.TopLevel || api.documentProject(w, r, owner)
 }
 

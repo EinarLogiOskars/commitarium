@@ -36,7 +36,7 @@ func TestAGeneralHelperHandsItsFilesBack(t *testing.T) {
 	if actions, err := service.autopilotActions(t.Context(), TopLevel); err != nil || len(actions) != 1 {
 		t.Fatalf("autopilot = %+v, %v", actions, err)
 	}
-	helper, err := service.StartTask(t.Context(), TopLevel, "act_deck", "Pitch deck",
+	helper, err := service.StartTask(t.Context(), TopLevel, "", "act_deck", "Pitch deck",
 		"A ten-slide pitch deck for a bakery app, in English.", false)
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestAGeneralHelperThatFailsKeepsWhatItMade(t *testing.T) {
 	service, worker := newTestService(t)
 	store, _ := outputs.NewStore(t.TempDir())
 	service.config.Outputs = store
-	helper, err := service.StartTask(t.Context(), "prj_test", "act_1", "Report", "Write a report.", false)
+	helper, err := service.StartTask(t.Context(), "prj_test", "", "act_1", "Report", "Write a report.", false)
 	if err != nil {
 		t.Fatal(err)
 	}

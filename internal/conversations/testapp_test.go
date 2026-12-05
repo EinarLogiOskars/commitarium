@@ -55,7 +55,7 @@ func newTestAppService(t *testing.T) (*Service, *workerStub, *testpreviews.Store
 // preview ends, so the host removes it.
 func TestAHelperThatTestsTheAppStartsOnceItsPreviewRuns(t *testing.T) {
 	service, worker, previews := newTestAppService(t)
-	helper, err := service.StartTask(t.Context(), "prj_test", "act_try", "Try sign-in", "Sign in as the admin and add a meal.", true)
+	helper, err := service.StartTask(t.Context(), "prj_test", "", "act_try", "Try sign-in", "Sign in as the admin and add a meal.", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestAHelperThatTestsTheAppStartsOnceItsPreviewRuns(t *testing.T) {
 // with the host's reason, and ends.
 func TestAHelperWhosePreviewFailsStopsWithTheReason(t *testing.T) {
 	service, worker, previews := newTestAppService(t)
-	helper, err := service.StartTask(t.Context(), "prj_test", "act_try", "Try sign-in", "Sign in.", true)
+	helper, err := service.StartTask(t.Context(), "prj_test", "", "act_try", "Try sign-in", "Sign in.", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,15 +147,15 @@ func TestAHelperWhosePreviewFailsStopsWithTheReason(t *testing.T) {
 // Only a project's app is tested, and only so many at once.
 func TestTestingTheAppNeedsAProjectAndRoom(t *testing.T) {
 	service, _, _ := newTestAppService(t)
-	if _, err := service.StartTask(t.Context(), TopLevel, "act_1", "Try", "Try it.", true); !errors.Is(err, ErrUnavailable) {
+	if _, err := service.StartTask(t.Context(), TopLevel, "", "act_1", "Try", "Try it.", true); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("at the top level = %v, want ErrUnavailable", err)
 	}
 	for index := range testpreviews.MaxActive {
-		if _, err := service.StartTask(t.Context(), "prj_test", "act_"+string(rune('a'+index)), "Try", "Try it.", true); err != nil {
+		if _, err := service.StartTask(t.Context(), "prj_test", "", "act_"+string(rune('a'+index)), "Try", "Try it.", true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := service.StartTask(t.Context(), "prj_test", "act_z", "Try", "Try it.", true); !errors.Is(err, ErrUnavailable) ||
+	if _, err := service.StartTask(t.Context(), "prj_test", "", "act_z", "Try", "Try it.", true); !errors.Is(err, ErrUnavailable) ||
 		!strings.Contains(err.Error(), "other helpers are testing") {
 		t.Fatalf("one too many = %v", err)
 	}

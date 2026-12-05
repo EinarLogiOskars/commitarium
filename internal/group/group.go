@@ -62,6 +62,9 @@ type ChatRemover interface {
 type Service struct {
 	store Store
 	chats ChatRemover
+	// files remove what the group's chats kept: its documents and what its
+	// helpers made.
+	files []ChatRemover
 	now   func() time.Time
 	newID func() string
 }
@@ -77,6 +80,14 @@ func NewService(store Store) *Service {
 // WithChats has deleting a group forget its chats too.
 func (s *Service) WithChats(chats ChatRemover) *Service {
 	s.chats = chats
+	return s
+}
+
+// WithFiles has deleting a group remove its files too: the documents
+// attached in its chats and what its helpers made. Each removes a scope's
+// files as a project's deletion does.
+func (s *Service) WithFiles(files ...ChatRemover) *Service {
+	s.files = append(s.files, files...)
 	return s
 }
 
@@ -123,7 +134,7 @@ func (s *Service) RenameGroup(ctx context.Context, id, name string) (Group, erro
 }
 
 // DeleteGroup deletes a workspace: its projects stay, moved out, and only
-// its own chats go. The group goes first, so a failure leaves no group
+// its own chats and files go. The group goes first, so a failure leaves no group
 // without its chats; chats left behind by a failure, or brought back by a
 // write in flight, are forgotten by the assistant's watcher as a deleted
 // project's are.
@@ -134,6 +145,11 @@ func (s *Service) DeleteGroup(ctx context.Context, id string) error {
 	if s.chats != nil {
 		if err := s.chats.DeleteProject(ctx, id); err != nil {
 			log.Printf("forget the chats of deleted workspace %s: %v", id, err)
+		}
+	}
+	for _, files := range s.files {
+		if err := files.DeleteProject(ctx, id); err != nil {
+			log.Printf("remove the files of deleted workspace %s: %v", id, err)
 		}
 	}
 	return nil

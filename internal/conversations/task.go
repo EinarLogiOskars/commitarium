@@ -39,8 +39,10 @@ type documentLister interface {
 
 // StartTask starts a general helper on brief for the action, on the
 // assistant's agent and model. title names it in a few words. A helper that
-// tests the app (testApp) first waits for its test preview (testapp.go).
-func (service *Service) StartTask(ctx context.Context, scope, actionID, title, brief string, testApp bool) (Helper, error) {
+// tests the app (testApp) first waits for its test preview (testapp.go);
+// from a workspace's chat it tests projectID's, one of the workspace's
+// projects. Its files are the scope's either way.
+func (service *Service) StartTask(ctx context.Context, scope, projectID, actionID, title, brief string, testApp bool) (Helper, error) {
 	settings, err := service.Readiness(ctx)
 	if err != nil {
 		return Helper{}, err
@@ -62,7 +64,10 @@ func (service *Service) StartTask(ctx context.Context, scope, actionID, title, b
 		helper.Model, helper.Brief = settings.Model, brief
 	}
 	if testApp {
-		return service.requestTestPreview(ctx, scope, helper, settings.Model, brief)
+		if IsGroup(scope) {
+			helper.ProjectID = projectID
+		}
+		return service.requestTestPreview(ctx, helper.projectOr(scope), helper, settings.Model, brief)
 	}
 	if err := service.startTaskAttempt(ctx, scope, helper, settings.Model, taskInstructions(brief,
 		service.deliverDocuments(ctx, scope, directory), "")); err != nil {

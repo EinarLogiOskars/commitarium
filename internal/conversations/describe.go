@@ -108,14 +108,19 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		if err != nil {
 			return "", err
 		}
-		describer.writeProject(ctx, &builder, current)
+		describer.writeProject(ctx, &builder, current, "This project", maxWorkOrders)
+	}
+	if IsGroup(scope) {
+		describer.writeMembers(&builder, ctx, scope, projects)
 	}
 	builder.WriteString("\n## Projects\n")
 	if inProject(scope) {
 		builder.WriteString("Other projects, to read from and reuse; you act only in this one.\n")
+	} else if IsGroup(scope) {
+		builder.WriteString("Projects outside this workspace, to read from and reuse; you act only in the workspace's.\n")
 	}
 	for _, other := range projects {
-		if other.ID == scope {
+		if other.ID == scope || (IsGroup(scope) && other.GroupID == scope) {
 			continue
 		}
 		statement := ""
@@ -222,8 +227,45 @@ func usageNote(agentID string, usage []agent.Usage, now time.Time) string {
 
 const usageTime = "Jan 2 15:04 UTC"
 
-func (describer StateDescriber) writeProject(ctx context.Context, builder *strings.Builder, current project.Project) {
-	builder.WriteString(fmt.Sprintf("\n## This project: %s (%s)\n", current.Name, current.ID))
+// maxMembersInFull bounds the projects a workspace's chat sees in full;
+// the rest are named only.
+const maxMembersInFull = 8
+
+// writeMembers describes a workspace's projects, each in full as a
+// project's chat sees its own (ONE_MAYKA_PLAN.md, Decision 3), with fewer
+// work orders each the more there are.
+func (describer StateDescriber) writeMembers(builder *strings.Builder, ctx context.Context, scope string, projects []project.Project) {
+	members := make([]project.Project, 0)
+	for _, candidate := range projects {
+		if candidate.GroupID == scope {
+			members = append(members, candidate)
+		}
+	}
+	builder.WriteString("\n## This workspace's projects\n")
+	if len(members) == 0 {
+		builder.WriteString("None yet: the user moves projects in from the sidebar or a project's settings, " +
+			"or you create one here.\n")
+		return
+	}
+	builder.WriteString("Every action on one of them names it in project_id.\n")
+	limit := max(maxWorkOrders/len(members), 10)
+	for index, member := range members {
+		if index == maxMembersInFull {
+			builder.WriteString("\nMore projects in this workspace, not described here:\n")
+		}
+		if index >= maxMembersInFull {
+			builder.WriteString(fmt.Sprintf("- %s (%s)\n", member.Name, member.ID))
+			continue
+		}
+		describer.writeProject(ctx, builder, member, "Project", limit)
+	}
+}
+
+// writeProject describes a project in full under heading, listing at most
+// limit work orders.
+func (describer StateDescriber) writeProject(ctx context.Context, builder *strings.Builder, current project.Project,
+	heading string, limit int) {
+	builder.WriteString(fmt.Sprintf("\n## %s: %s (%s)\n", heading, current.Name, current.ID))
 	builder.WriteString(fmt.Sprintf("Defaults: merge %s; autonomy %s.\n",
 		current.MergePolicy, current.AutonomyPolicy))
 	// Her say (ADR-041): the level the user sees, and her own words.
@@ -306,7 +348,7 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 		if item.Background && !item.PreviewCheck {
 			continue
 		}
-		if listed == maxWorkOrders {
+		if listed == limit {
 			builder.WriteString("- …and older ones.\n")
 			break
 		}

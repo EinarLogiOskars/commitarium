@@ -278,6 +278,10 @@ func (api *API) applyAnswerHelper(
 		writeConversationError(w, err)
 		return "", false
 	}
+	// A helper a workspace's chat started works for one of its projects.
+	if helper.ProjectID != "" {
+		projectID = helper.ProjectID
+	}
 	if err := api.callOwn(ctx, http.MethodPost, helperPath(projectID, helper)+"/messages", "assistant-"+action.ID,
 		map[string]string{"message": action.Guidance}, nil); err != nil {
 		writeError(w, http.StatusConflict, "helper_not_answered", "the helper could not be answered: "+err.Error())
@@ -311,7 +315,7 @@ func (api *API) applyResearch(
 
 // delegator briefs a general helper for the assistant.
 type delegator interface {
-	StartTask(ctx context.Context, scope, actionID, title, brief string, testApp bool) (conversations.Helper, error)
+	StartTask(ctx context.Context, scope, projectID, actionID, title, brief string, testApp bool) (conversations.Helper, error)
 }
 
 // applyDelegate starts a general helper on the action's brief, on the
@@ -325,7 +329,7 @@ func (api *API) applyDelegate(
 		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "a helper needs real agents")
 		return "", nil, false
 	}
-	helper, err := starter.StartTask(r.Context(), scope, action.ID, action.Title, action.Description, action.TestApp)
+	helper, err := starter.StartTask(r.Context(), scope, action.ProjectID, action.ID, action.Title, action.Description, action.TestApp)
 	if err != nil {
 		writeError(w, http.StatusConflict, "helper_not_started", "the helper could not be started: "+err.Error())
 		return "", nil, false

@@ -730,6 +730,8 @@ func run(ctx context.Context, coordinatorConfig config) error {
 	}
 	projectDeletionService.WithDocuments(documentStore).WithOutputs(outputStore).WithTestAccounts(testAccountStore).
 		WithTestPreviews(testPreviewStore)
+	// Deleting a workspace removes the files of its chats too.
+	groupService.WithFiles(documentStore, outputStore)
 	var marketplaceService httpapi.MarketplaceService
 	var releaseService httpapi.ReleaseService
 	var installService httpapi.InstallService
