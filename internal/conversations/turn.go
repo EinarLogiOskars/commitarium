@@ -117,6 +117,9 @@ func (service *Service) startTurn(
 ) (Conversation, error) {
 	now := service.now()
 	stored.Retry, stored.Failure, stored.TurnStartedAt = nil, nil, &now
+	// A new prompt: what her tool did for the last one is done with.
+	stored.linkActedToLast()
+	stored.Acted = nil
 	return service.launchTurn(ctx, stored, settings, key, promptRole, prompt, prompt)
 }
 
@@ -288,9 +291,11 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		// The turn waits for its agent's login, its prompt kept.
 		logFailedTurn(stored.AttemptID, attempt.Result)
 		service.waitForSignIn(ctx, &stored, attempt.Result, now)
+		stored.linkActedToLast()
 	case usageLimited(attempt.Result):
 		logFailedTurn(stored.AttemptID, attempt.Result)
 		note(failureText(attempt.Result))
+		stored.linkActedToLast()
 		// The next turn starts a fresh provider session from the state.
 		stored.ProviderSessionID = ""
 		stored.Retry = nil
@@ -316,6 +321,7 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 			reply.Questions = asked(turn.Questions)
 		}
 		stored.Messages = append(stored.Messages, reply)
+		stored.linkActed(reply.ID)
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			for index, proposed := range turn.Actions {
 				if stored.actedOn(proposed) {
@@ -325,7 +331,6 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 				service.admit(ctx, &stored, proposed,
 					fmt.Sprintf("act_%s_%d_%d", stored.idPart(), stored.Turn, index+1), reply.ID, now)
 			}
-			stored.linkActed(reply.ID)
 			if turn.Notes != "" {
 				stored.Notes = turn.Notes
 			}

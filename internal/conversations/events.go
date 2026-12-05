@@ -247,6 +247,9 @@ func (watcher Watcher) autopilot(ctx context.Context, scope string) {
 	if watcher.Apply == nil {
 		return
 	}
+	lock := watcher.Service.autopilotLock(scope)
+	lock.Lock()
+	defer lock.Unlock()
 	actions, err := watcher.Service.autopilotActions(ctx, scope)
 	if err != nil {
 		log.Printf("autopilot for %s: %v", scope, err)

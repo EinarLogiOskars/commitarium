@@ -407,10 +407,19 @@ type Service struct {
 	// applyNow runs a watcher look's apply for a scope at once, for an
 	// action Mayka took with her tool (act.go); the watcher sets it.
 	applyNow atomic.Pointer[func(context.Context, string)]
+	// autopilotLocks keeps one apply at a time per scope: the watcher's look
+	// and her tool's calls count running work against the same cap.
+	autopilotLocks sync.Map
 }
 
 // SetApplyNow has an action Mayka takes with her tool applied at once by
 // the watcher's apply (Watcher.ApplyTaken).
+// autopilotLock is the scope's apply lock.
+func (service *Service) autopilotLock(scope string) *sync.Mutex {
+	lock, _ := service.autopilotLocks.LoadOrStore(scope, &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
+
 func (service *Service) SetApplyNow(apply func(ctx context.Context, scope string)) {
 	service.applyNow.Store(&apply)
 }

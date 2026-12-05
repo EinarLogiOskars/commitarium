@@ -88,8 +88,45 @@ func TestMaykasToolActsAtOnceAndOnce(t *testing.T) {
 			t.Fatalf("action %s is not under the turn's reply: %q", action.ID, action.MessageID)
 		}
 	}
-	if stored.Acted != nil {
-		t.Fatal("the turn's keys outlived it")
+}
+
+// A retry of the prompt keeps what her tool did: the same action again is a
+// repeat, the retry's brief says what was done, and the cards show while the
+// retry waits.
+func TestMaykasToolActionsSurviveARetry(t *testing.T) {
+	service, _ := newTestService(t)
+	runningTurn(t, service, "prj_test", "att_1")
+	applied := 0
+	service.SetApplyNow(applyAs(t, service, &applied))
+	create := featureartifact.AssistantAction{Type: featureartifact.AssistantCreateWorkOrder, Title: "Dark mode", Take: true}
+	if _, err := service.Act(t.Context(), "att_1", create); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, done, err := service.open("prj_test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.Messages = append(stored.Messages, Message{ID: "msg_user", Role: "user", Text: "Add dark mode."})
+	service.failTurn(&stored, failureTransient, "the worker restarted", service.now())
+	if stored.Status != StatusRunning || stored.Actions[0].MessageID != "msg_user" {
+		t.Fatalf("status %s, card under %q", stored.Status, stored.Actions[0].MessageID)
+	}
+	if note := stored.alreadyActed(); !strings.Contains(note, "Applied:") {
+		t.Fatalf("retry note = %q", note)
+	}
+	stored.AttemptID = "att_2"
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+	done()
+
+	create.Take = false
+	if _, err := service.Act(t.Context(), "att_2", create); err != nil || applied != 1 {
+		t.Fatalf("the retry acted again: %v (applied %d)", err, applied)
+	}
+	if stored, err = service.read("prj_test"); err != nil || len(stored.Actions) != 1 {
+		t.Fatalf("actions = %+v, %v", stored.Actions, err)
 	}
 }
 

@@ -217,11 +217,13 @@ changes; only when it happens.
   coordinator directly with a turn token, the way `commitarium-artifact`
   calls it with a run token (COORDINATOR_ACCESS_PLAN, built after this note
   first chose a relay through the worker): an HMAC of the owner token and
-  the turn's attempt, good only for `POST /api/v1/assistant/turns/{attempt}/actions`
+  the turn's attempt, good only for `POST /api/v1/assistant/act`
   and only while that attempt is the running turn of a chat. The worker's
   event stream and commands stay as they are.
-- **Guards.** A repeated call with the same action in the same turn
-  answers what the first got, without applying again; at most 20 calls a
+- **Guards.** A repeated call with the same action (its reason and
+  take/asked aside) while she answers one prompt, retries included,
+  answers what the first got, without applying again; a retry's brief
+  lists what she already did; one apply runs at a time per scope; at most 20 calls a
   turn; the call answers within 60 seconds (an apply still running then is
   reported as running). Actions she also lists at the end of the turn that
   match one she already acted on are dropped.
