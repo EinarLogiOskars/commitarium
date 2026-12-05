@@ -21,6 +21,8 @@ export interface WorkItem {
   key: string;
   title: string;
   workOrderId?: string;
+  /** In a workspace's chat, the project it is in. */
+  projectId?: string;
   /** "started", "waiting on “Sorting”", "couldn't start", … */
   state: string;
   /** Where the summary counts it. */
@@ -107,6 +109,7 @@ export function workItems(actions: AssistantAction[]): WorkItem[] {
       key,
       title: known?.title ?? title,
       workOrderId: action.work_order_id || known?.workOrderId,
+      projectId: action.project_id || known?.projectId,
       state,
       bucket,
     });

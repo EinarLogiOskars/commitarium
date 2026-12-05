@@ -11,9 +11,11 @@ import {
 } from "../api/projects";
 import { ApiError } from "../api/client";
 import { getConversation } from "../api/assistant";
-import type { AutonomyPolicy, MergePolicy, Project } from "../api/types";
+import { getGroup, listGroups, moveProjectToGroup, type Group } from "../api/groups";
+import type { AssistantMode, AutonomyPolicy, MergePolicy, Project } from "../api/types";
 import { ASSISTANT_CHANGED } from "./AssistantDrawer";
-import { SAY_LEVELS, sayLevel } from "./maykaSay";
+import { WORK_CHANGED } from "./chatEvents";
+import { SAY_LEVELS, ownSayChoice, sayLevel, sayLevelInWords } from "./maykaSay";
 import { TestAccounts } from "./TestAccounts";
 
 // Project preferences. Agents and models are not among them (ADR-027): each
@@ -31,6 +33,7 @@ export function ProjectSettings({
   return (
     <>
       <Name project={project} onUpdated={onUpdated} />
+      <InWorkspace project={project} onUpdated={onUpdated} />
       <UseAsApp project={project} onUpdated={onUpdated} />
       <HowTheAssistantWorks project={project} onUpdated={onUpdated} />
       <Autonomy project={project} onUpdated={onUpdated} />
@@ -329,7 +332,22 @@ function HowTheAssistantWorks({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [words, setWords] = useState("");
-  const current = sayLevel(project);
+  // In a workspace, the project may follow the workspace's level: the
+  // choice is then "Same as workspace", with the level that holds.
+  const [workspace, setWorkspace] = useState<Group | null>(null);
+  useEffect(() => {
+    setWorkspace(null);
+    if (!project.group_id) return;
+    let live = true;
+    getGroup(project.group_id)
+      .then((group) => live && setWorkspace(group))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [project.group_id]);
+  const current = project.group_id ? ownSayChoice(project) : sayLevel(project);
+  const workspaceLevel = workspace?.assistant_mode ?? (current === null ? sayLevel(project) : null);
   useEffect(() => {
     let live = true;
     getConversation(project.id)
@@ -339,7 +357,7 @@ function HowTheAssistantWorks({
       live = false;
     };
   }, [project.id]);
-  const change = async (mode: (typeof SAY_LEVELS)[number]["value"]) => {
+  const change = async (mode: AssistantMode | null) => {
     setBusy(true);
     setError(null);
     try {
@@ -355,6 +373,25 @@ function HowTheAssistantWorks({
     <section className="panel">
       <h2>How much Mayka does</h2>
       {error && <div className="banner banner--error">{error}</div>}
+      {project.group_id && (
+        <label className="toggle assistant-mode">
+          <input
+            type="radio"
+            name={`assistant-mode-${project.id}`}
+            checked={current === null}
+            onChange={() => void change(null)}
+            disabled={busy}
+          />
+          <span>
+            Same as workspace
+            {workspaceLevel && ` (${sayLevelInWords(workspaceLevel).label})`}
+            <span className="muted assistant-mode__note">
+              Mayka follows the level set in{" "}
+              {workspace ? `the ${workspace.name} workspace's` : "its workspace's"} settings.
+            </span>
+          </span>
+        </label>
+      )}
       {SAY_LEVELS.map(({ value, label, description }) => (
         <label key={value} className="toggle assistant-mode">
           <input
@@ -381,6 +418,73 @@ function HowTheAssistantWorks({
         change"; she keeps it in her words. Work orders you create yourself stay yours: she acts on
         one only when you ask her to.
       </p>
+    </section>
+  );
+}
+
+// The workspace the project is in (ONE_MAYKA_PLAN.md, Decision 3), moved in
+// or out at once. Its chats stay its own either way.
+function InWorkspace({
+  project,
+  onUpdated,
+}: {
+  project: Project;
+  onUpdated: (p: Project) => void;
+}) {
+  const [groups, setGroups] = useState<Group[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    listGroups()
+      .then((listed) => live && setGroups(listed))
+      .catch(() => live && setGroups([]));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const move = async (groupId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      onUpdated(await moveProjectToGroup(project.id, groupId || null));
+      // Its say may follow another workspace now, and the sidebar moves it.
+      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+      window.dispatchEvent(new Event(WORK_CHANGED));
+    } catch (e) {
+      setError(describe(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Without workspaces there is nothing to choose; New workspace is in the
+  // sidebar.
+  if (!groups || (groups.length === 0 && !project.group_id)) return null;
+  return (
+    <section className="panel">
+      <h2>Workspace</h2>
+      {error && <div className="banner banner--error">{error}</div>}
+      <p className="muted">
+        A workspace groups related projects, with chats of its own that see and act on each of them.
+        Moving the project changes none of its chats.
+      </p>
+      <div className="settings-row">
+        <label>
+          In workspace
+          <select
+            value={project.group_id ?? ""}
+            onChange={(e) => void move(e.target.value)}
+            disabled={busy}
+          >
+            <option value="">None</option>
+            {groups.map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
     </section>
   );
 }

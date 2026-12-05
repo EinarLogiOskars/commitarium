@@ -88,6 +88,20 @@ export function useProjectPages(
     window.addEventListener(WORK_CHANGED, bump);
     return () => window.removeEventListener(WORK_CHANGED, bump);
   }, [bump]);
+  // So does a change to the project made elsewhere, such as a move into or
+  // out of a workspace from the sidebar, which also changes its say.
+  useEffect(() => {
+    let live = true;
+    const reread = () =>
+      void getProject(id)
+        .then((p) => live && setProject(p))
+        .catch(() => undefined);
+    window.addEventListener(WORK_CHANGED, reread);
+    return () => {
+      live = false;
+      window.removeEventListener(WORK_CHANGED, reread);
+    };
+  }, [id]);
   useEffect(() => {
     const showVision = () => setPage({ mode: "vision" });
     window.addEventListener(OPEN_VISION, showVision);

@@ -14,6 +14,32 @@ export interface WorkSignals {
   waiting: Set<string>;
 }
 
+/** The projects a workspace's chat follows live work orders in: those its
+ * applied work order cards name, once each. */
+export function liveOrderProjects(actions: AssistantAction[]): string[] {
+  return [
+    ...new Set(
+      actions.filter((a) => isLiveOrder(a) && !!a.project_id).map((a) => a.project_id as string),
+    ),
+  ];
+}
+
+/** A workspace chat's live work orders, each looked up among the work
+ * orders of the project its card names, so one project's list never
+ * answers for another's. */
+export function workspaceOrders(
+  actions: AssistantAction[],
+  byProject: Map<string, Feature[]>,
+): Map<string, Feature> {
+  const orders = new Map<string, Feature>();
+  for (const action of actions) {
+    if (!isLiveOrder(action) || !action.project_id) continue;
+    const found = byProject.get(action.project_id)?.find((f) => f.id === action.work_order_id);
+    if (found) orders.set(action.work_order_id, found);
+  }
+  return orders;
+}
+
 /** What a chat started and asks, as read from its conversation. */
 export interface ChatWork {
   /** The work orders its cards created or started that it still follows. */

@@ -7,6 +7,7 @@ import {
   type Conversation,
 } from "../api/assistant";
 import { serverFacts } from "../attention/serverFacts";
+import { isGroupScope } from "../api/groups";
 import { connectedServer } from "../connection";
 import {
   addDomain,
@@ -190,6 +191,16 @@ export function deployAddress(action: Pick<AssistantAction, "domain" | "name" | 
     .join(" and ");
 }
 
+/** In a workspace's chat, the project a card acts on. */
+export function ProjectPill({ name }: { name?: string }) {
+  if (!name) return null;
+  return (
+    <span className="pill assistant-action__project" title="The project it acts on">
+      {name}
+    </span>
+  );
+}
+
 /** What the host answered, as the card's result. */
 type Answer = { outcome: string; failed?: boolean };
 
@@ -260,7 +271,11 @@ async function changeAccess(action: AssistantAction, project: string | null): Pr
  * keeps it.
  */
 async function deployIt(project: string | null, action: AssistantAction): Promise<Answer> {
-  if (!project) return { outcome: "Deploying needs a project's chat.", failed: true };
+  if (!project)
+    return {
+      outcome: "Deploying needs a project: its chat, or in a workspace's chat its project_id.",
+      failed: true,
+    };
   await deploy(project);
   const app = (await publishing()).apps.find((found) => found.project_id === project);
   if (!action.domain) {
@@ -298,11 +313,25 @@ async function appsPage(action: AssistantAction): Promise<Answer> {
 }
 
 async function listIt(project: string | null, action: AssistantAction): Promise<Answer> {
-  if (!project) return { outcome: "That needs a project's chat.", failed: true };
+  if (!project)
+    return {
+      outcome: "That needs a project: its chat, or in a workspace's chat its project_id.",
+      failed: true,
+    };
   await setListed(project, action.how !== "hide");
   return {
     outcome: action.how === "hide" ? "Hidden on the apps page." : "Listed on the apps page.",
   };
+}
+
+/** The project a server card acts on: the one it names, as a workspace's
+ * chat's cards do, else the project whose chat it is in; null outside any. */
+export function cardProject(
+  scope: string,
+  action: Pick<AssistantAction, "project_id">,
+): string | null {
+  if (action.project_id) return action.project_id;
+  return scope === TOP_LEVEL || isGroupScope(scope) ? null : scope;
 }
 
 /** Cards applied by themselves in this window, so a re-render or a second
@@ -335,11 +364,14 @@ export function ServerCard({
   scope,
   action,
   held,
+  project: projectName,
   onChanged,
 }: {
   scope: ChatTarget;
   action: AssistantAction;
   held?: string;
+  /** In a workspace's chat, the name of the project the card names. */
+  project?: string;
   onChanged: (conversation: Conversation) => void;
 }) {
   const [overview, setOverview] = useState<PublishingOverview | null>(null);
@@ -361,9 +393,9 @@ export function ServerCard({
     };
   }, [server]);
 
-  // A chat outside any project has no app of its own.
-  const scopeName = typeof scope === "string" ? scope : scope.scope;
-  const project = scopeName === TOP_LEVEL ? null : scopeName;
+  // A chat outside any project has no app of its own; a workspace's chat
+  // acts on the project its card names.
+  const project = cardProject(typeof scope === "string" ? scope : scope.scope, action);
   const app = overview?.apps.find((found) => found.project_id === project);
   const [question, label] = serverCardQuestion(action, overview?.authentik.installed ?? false, app);
   // What the server reports after the change goes with it, so Mayka's next
@@ -488,7 +520,10 @@ export function ServerCard({
       className={`assistant-action assistant-action--proposed ${held ? "assistant-action--held" : ""}`}
       title={`Why: ${action.reason}`}
     >
-      <p className="assistant-action__desc">{homelab ? null : question}</p>
+      <p className="assistant-action__desc">
+        <ProjectPill name={projectName} />
+        {homelab ? null : question}
+      </p>
       {homelab && !stranded && (
         <p className="assistant-action__desc">
           <HomelabWarning

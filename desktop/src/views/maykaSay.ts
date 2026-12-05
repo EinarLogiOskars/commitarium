@@ -25,6 +25,16 @@ export function sayLevel(project: Pick<Project, "app" | "assistant_mode">): Assi
   return project.assistant_mode ?? (project.app ? "builds" : "assists");
 }
 
+/** The level a project in a workspace chose for itself, or null when it
+ * follows the workspace ("Same as workspace"). An older coordinator sends
+ * no own level: the level that holds is then its own. */
+export function ownSayChoice(
+  project: Pick<Project, "app" | "assistant_mode" | "own_assistant_mode">,
+): AssistantMode | null {
+  if (project.own_assistant_mode === undefined) return sayLevel(project);
+  return project.own_assistant_mode;
+}
+
 /** A level as Project settings names it, and what it means. */
 export function sayLevelInWords(level: AssistantMode): { label: string; description: string } {
   return SAY_LEVELS.find((option) => option.value === level) ?? SAY_LEVELS[1];

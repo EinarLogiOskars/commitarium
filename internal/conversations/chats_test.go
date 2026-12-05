@@ -485,3 +485,22 @@ func TestADeletedChatIsGone(t *testing.T) {
 		t.Fatalf("an unused new chat was written: %+v", every)
 	}
 }
+
+// A scope is busy while one of its chats still answers, as deleting a
+// workspace checks, and not once the turn has finished.
+func TestAScopeIsBusyWhileAChatAnswers(t *testing.T) {
+	service, worker := newTestService(t)
+	if busy, err := service.ScopeBusy(t.Context(), "prj_test"); err != nil || busy {
+		t.Fatalf("a scope with no chats: busy=%v err=%v", busy, err)
+	}
+	if _, err := service.Send(t.Context(), "prj_test", "Hi", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	if busy, err := service.ScopeBusy(t.Context(), "prj_test"); err != nil || !busy {
+		t.Fatalf("while a chat answers: busy=%v err=%v", busy, err)
+	}
+	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Hello."})
+	if busy, err := service.ScopeBusy(t.Context(), "prj_test"); err != nil || busy {
+		t.Fatalf("once it has answered: busy=%v err=%v", busy, err)
+	}
+}

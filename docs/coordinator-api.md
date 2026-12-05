@@ -88,7 +88,7 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `GET` | `/api/v1/groups/{id}` | Read a workspace |
 | `PUT` | `/api/v1/groups/{id}/name` | Rename a workspace (`{"name"}`) |
 | `PUT` | `/api/v1/groups/{id}/say` | Set the workspace's say (W3): `{"assistant_mode": "builds"\|"assists", "words": "…"}`, either or both (`words` at most 2000 bytes; `""` clears them). Its projects that set no level of their own follow its level, and every member's chat reads its words beside the project's own. Answers the workspace |
-| `DELETE` | `/api/v1/groups/{id}` | Delete a workspace: its projects stay, moved out, and only its own chats go |
+| `DELETE` | `/api/v1/groups/{id}` | Delete a workspace: its projects stay, moved out, and only its own chats go; `409 assistant_busy` while one of its chats still answers |
 | `PUT` | `/api/v1/projects/{id}/group` | Move a project into a workspace (`{"group_id"}`), out of any other it was in; answers the project, whose `group_id` names its workspace (absent when in none). Its chats stay its own. A level the project set stays; one it did not set follows the new workspace's |
 | `DELETE` | `/api/v1/projects/{id}/group` | Move a project out of its workspace; answers the project |
 | `POST` | `/api/v1/runs/{runID}/interventions` | Queue a user message for the lead or reviewer and stop at the next safe boundary |

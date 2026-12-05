@@ -92,6 +92,8 @@ func writeGroupError(w http.ResponseWriter, err error, doing string) {
 		writeError(w, http.StatusNotFound, "group_not_found", "workspace not found")
 	case errors.Is(err, project.ErrNotFound):
 		writeError(w, http.StatusNotFound, "project_not_found", "project not found")
+	case errors.Is(err, group.ErrBusy):
+		writeError(w, http.StatusConflict, "assistant_busy", "Mayka is still answering in one of the workspace's chats")
 	case errors.Is(err, group.ErrNameRequired):
 		writeError(w, http.StatusBadRequest, "invalid_name", "a name is required (at most 120 characters)")
 	default:
