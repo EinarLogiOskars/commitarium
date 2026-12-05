@@ -231,8 +231,5 @@ func (service *Service) RetryTurn(ctx context.Context, scope string) (Conversati
 		prompt = eventsPrompt(stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
-	if done := stored.alreadyActed(); done != "" {
-		prompt += "\n\n" + done
-	}
-	return service.startTurn(ctx, stored, settings, fmt.Sprintf("retry-turn:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
+	return service.rerunTurn(ctx, stored, settings, fmt.Sprintf("retry-turn:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
 }

@@ -123,6 +123,21 @@ func (service *Service) startTurn(
 	return service.launchTurn(ctx, stored, settings, key, promptRole, prompt, prompt)
 }
 
+// rerunTurn runs the last prompt again, as asked or after a sign-in. What
+// her tool already did for it still counts, and she is told of it.
+func (service *Service) rerunTurn(
+	ctx context.Context, stored record, settings Settings, key, promptRole, prompt string,
+) (Conversation, error) {
+	now := service.now()
+	stored.Retry, stored.Failure, stored.TurnStartedAt = nil, nil, &now
+	stored.linkActedToLast()
+	told := prompt
+	if done := stored.alreadyActed(); done != "" {
+		told += "\n\n" + done
+	}
+	return service.launchTurn(ctx, stored, settings, key, promptRole, prompt, told)
+}
+
 // launchTurn runs a turn on prompt, a new one or a retry (retry.go).
 // lastPrompt is what the turn is kept as, to run it again; prompt may add a
 // correction to it.
