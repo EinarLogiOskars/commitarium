@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   appliesAtOnce,
+  cardProject,
   deployAddress,
   deployChange,
   findApp,
@@ -133,5 +134,18 @@ describe("appliesAtOnce", () => {
     expect(appliesAtOnce(card({ type: "list_on_apps_page", how: "hide" }))).toBe(false);
     expect(appliesAtOnce(card({ type: "set_homelab", how: "on" }))).toBe(false);
     expect(appliesAtOnce(card({ type: "create_work_order" }))).toBe(false);
+  });
+});
+
+describe("cardProject", () => {
+  it("acts on the project a workspace's card names", () => {
+    expect(cardProject("grp_team", { project_id: "prj_api" })).toBe("prj_api");
+  });
+  it("acts on no project for a workspace's card that names none", () => {
+    expect(cardProject("grp_team", {})).toBeNull();
+  });
+  it("acts on the project whose chat it is in, and none at the top", () => {
+    expect(cardProject("prj_shop", {})).toBe("prj_shop");
+    expect(cardProject("commitarium", {})).toBeNull();
   });
 });

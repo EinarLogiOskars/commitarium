@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantAction } from "../api/assistant";
-import { appliesItself, offersAutopilot, sayLevel, sayLevelInWords, saysApplied } from "./maykaSay";
+import {
+  appliesItself,
+  offersAutopilot,
+  ownSayChoice,
+  sayLevel,
+  sayLevelInWords,
+  saysApplied,
+} from "./maykaSay";
 
 const action = (overrides: Partial<AssistantAction>): AssistantAction =>
   ({
@@ -74,5 +81,19 @@ describe("the Vision page's autopilot", () => {
   it("is offered only where Mayka does not build everything already", () => {
     expect(offersAutopilot("assists")).toBe(true);
     expect(offersAutopilot("builds")).toBe(false);
+  });
+});
+
+describe("ownSayChoice", () => {
+  it("is null while a project follows its workspace", () => {
+    expect(ownSayChoice({ assistant_mode: "builds", own_assistant_mode: null })).toBeNull();
+  });
+  it("is the project's own level once it sets one", () => {
+    expect(ownSayChoice({ assistant_mode: "assists", own_assistant_mode: "assists" })).toBe(
+      "assists",
+    );
+  });
+  it("is the level that holds from an older coordinator", () => {
+    expect(ownSayChoice({ assistant_mode: "builds" })).toBe("builds");
   });
 });

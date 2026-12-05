@@ -11,12 +11,15 @@ export function AppliedGroup({
   tone,
   pulse,
   onOpenOrder,
+  projectNameOf,
 }: {
   summary: string;
   items: WorkItem[];
   tone: QuietTone;
   pulse?: boolean;
-  onOpenOrder?: (featureId: string) => void;
+  onOpenOrder?: (featureId: string, projectId?: string) => void;
+  /** In a workspace's chat, each item's project by name. */
+  projectNameOf?: (projectId: string) => string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -40,11 +43,17 @@ export function AppliedGroup({
           {items.map((item) => (
             <li key={item.key} className={item.bucket === "failed" ? "quiet--failed" : undefined}>
               {item.workOrderId && onOpenOrder ? (
-                <button className="quiet__link" onClick={() => onOpenOrder(item.workOrderId!)}>
+                <button
+                  className="quiet__link"
+                  onClick={() => onOpenOrder(item.workOrderId!, item.projectId)}
+                >
                   {item.title}
                 </button>
               ) : (
                 item.title
+              )}
+              {item.projectId && projectNameOf && (
+                <span className="muted"> · {projectNameOf(item.projectId) ?? item.projectId}</span>
               )}
               : {item.state}
             </li>

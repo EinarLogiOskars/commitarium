@@ -78,8 +78,12 @@ export const renameProject = (id: string, name: string): Promise<Project> =>
 export const setProjectApp = (id: string, app: boolean): Promise<Project> =>
   request(`${projectPath(id)}/app`, { method: "PUT", body: { app } });
 
-/** How the assistant works in the project: it builds everything or assists. */
-export const setAssistantMode = (id: string, assistant_mode: AssistantMode): Promise<Project> =>
+/** How the assistant works in the project: it builds everything or assists,
+ * or null to follow its workspace ("Same as workspace"; Ask first outside one). */
+export const setAssistantMode = (
+  id: string,
+  assistant_mode: AssistantMode | null,
+): Promise<Project> =>
   request(`${projectPath(id)}/assistant-mode`, { method: "PUT", body: { assistant_mode } });
 
 // Optional project validation: when configured, this ordered, non-empty list

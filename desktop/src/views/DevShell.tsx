@@ -17,8 +17,23 @@ import type { AssistantFocus } from "../api/assistant";
 import { NEW_CHAT_ON, openAssistantOn } from "../attention/askAssistant";
 import { listFeatures } from "../api/features";
 import { listProjects } from "../api/projects";
+import {
+  createGroup,
+  deleteGroup,
+  isGroupScope,
+  listGroups,
+  moveProjectToGroup,
+  renameGroup,
+  type Group,
+} from "../api/groups";
 import type { AttentionItem, Feature, Project, RunningWorkOrder } from "../api/types";
-import { ChatView, OPEN_ASSISTANT, OPEN_PROJECT, WORK_CHANGED } from "./ChatView";
+import {
+  ASSISTANT_CHANGED,
+  ChatView,
+  OPEN_ASSISTANT,
+  OPEN_PROJECT,
+  WORK_CHANGED,
+} from "./ChatView";
 import { PlaceSwitch } from "./PlaceSwitch";
 import {
   ActivityDot,
@@ -43,6 +58,7 @@ import { ProjectCost } from "./usage";
 import { BrandMark } from "./BrandMark";
 import { ContextMenu, type MenuAt } from "./ContextMenu";
 import { Overlay } from "./Overlay";
+import { WorkspaceCard, WorkspaceSettings } from "./WorkspaceViews";
 
 const TOP = "commitarium";
 /** The chat on screen, kept per place: a chat of one server is not
@@ -52,6 +68,8 @@ const EXPANDED_KEY = "commitarium.chats.expanded";
 const ALL_PROJECTS_KEY = "commitarium.chats.allProjects";
 const ORDERS_HIDDEN_KEY = "commitarium.chats.ordersHidden";
 const SYSTEM_OPEN_KEY = "commitarium.chats.systemOpen";
+/** Workspaces whose projects are unfolded under their chats. */
+const MEMBERS_OPEN_KEY = "commitarium.chats.membersOpen";
 const POLL_MS = 10_000;
 
 /** The chat on screen: a scope's chat, or its most recently used one. */
@@ -108,8 +126,9 @@ type ShellPage = PageTarget & { scope: string };
 
 // Developer mode's chat shell (ADR-038): chats in a sidebar, grouped under
 // their projects, the chat in the centre, and the project's cards on the
-// right. A dot on a project or chat pulses while its work runs and turns
-// amber when something waits for the user. A project's pages (a work order,
+// right. Workspaces (ONE_MAYKA_PLAN.md, Decision 3) list their own chats,
+// then their projects folded below. A dot on a project or chat pulses while
+// its work runs and turns amber when something waits for the user. A project's pages (a work order,
 // the vision, settings) open in the centre with a way back to the chat.
 export function DevShell({
   reachable,
@@ -147,6 +166,8 @@ export function DevShell({
   // The chat the scope's own routes answered, for a selection without one.
   const [shownChat, setShownChat] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [groups, setGroups] = useState<Group[] | null>(null);
+  const [membersOpen, setMembersOpen] = useState<Set<string>>(() => readExpanded(MEMBERS_OPEN_KEY));
   const [chats, setChats] = useState<Record<string, ChatSummary[]>>({});
   // What each chat started and asks, read again when it changes.
   const [chatWorks, setChatWorks] = useState<Record<string, ChatWork>>({});
@@ -213,6 +234,9 @@ export function DevShell({
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [renaming, setRenaming] = useState<{ chat: ChatSummary; title: string } | null>(null);
   const [deleting, setDeleting] = useState<ChatSummary | null>(null);
+  // A workspace being named (a new one without an id) or deleted.
+  const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -266,7 +290,9 @@ export function DevShell({
     expand(focusProject);
   }, [focusProject, expand]);
   useEffect(() => {
-    onProjectChange(selection.scope === TOP ? null : selection.scope);
+    onProjectChange(
+      selection.scope === TOP || isGroupScope(selection.scope) ? null : selection.scope,
+    );
   }, [selection.scope, onProjectChange]);
 
   // A work order from the Inbox opens in its project, over the chat.
@@ -327,23 +353,31 @@ export function DevShell({
         if (asked === projectsAsked.current) setProjects(listed);
       })
       .catch(() => undefined);
+    listGroups()
+      .then((listed) => {
+        if (asked === projectsAsked.current) setGroups(listed);
+      })
+      // A coordinator before workspaces has none.
+      .catch(() => asked === projectsAsked.current && setGroups((current) => current ?? []));
   }, [reachable]);
   // By value, so a fresh project list with the same projects doesn't load
   // everything again.
   const projectKey = (projects ?? []).map((p) => p.id).join(" ");
   const projectIds = useMemo(() => projectKey.split(" ").filter(Boolean), [projectKey]);
+  const groupKey = (groups ?? []).map((g) => g.id).join(" ");
+  const groupIds = useMemo(() => groupKey.split(" ").filter(Boolean), [groupKey]);
   const loadChats = useCallback(async () => {
     if (!reachable) return;
     // Every project's chats are listed, for the order of the projects; only
     // the shown ones' conversations are read.
     const listed = await Promise.all(
-      [...new Set([...scopes, ...projectIds])].map((scope) =>
+      [...new Set([...scopes, ...projectIds, ...groupIds])].map((scope) =>
         listChats(scope)
           .then((list) => [scope, list] as const)
           .catch(() => null),
       ),
     );
-    if (selection.scope !== TOP) {
+    if (selection.scope !== TOP && !isGroupScope(selection.scope)) {
       const scope = selection.scope;
       void listFeatures(scope)
         .then((list) => setFeatures({ scope, list }))
@@ -367,7 +401,7 @@ export function DevShell({
           .catch(() => undefined),
       ),
     );
-  }, [reachable, scopes, projectIds, selection.scope]);
+  }, [reachable, scopes, projectIds, groupIds, selection.scope]);
   useEffect(() => {
     loadProjects();
     void loadChats();
@@ -391,12 +425,34 @@ export function DevShell({
   // created waits for the list to catch up.
   useEffect(() => {
     if (!projects || selection.scope === TOP) return;
+    if (isGroupScope(selection.scope)) {
+      if (!groups) return;
+      if (groups.some((g) => g.id === selection.scope)) {
+        if (created.current === selection.scope) created.current = null;
+      } else if (created.current !== selection.scope) {
+        select({ scope: TOP });
+      }
+      return;
+    }
     if (projects.some((p) => p.id === selection.scope)) {
       if (created.current === selection.scope) created.current = null;
     } else if (created.current !== selection.scope) {
       select({ scope: TOP });
     }
-  }, [projects, selection.scope, select]);
+  }, [projects, groups, selection.scope, select]);
+
+  // A project on screen that is in a workspace shows there, unfolded.
+  const shownGroup = projects?.find((p) => p.id === selection.scope)?.group_id;
+  useEffect(() => {
+    if (!shownGroup) return;
+    expand(shownGroup);
+    setMembersOpen((current) => {
+      if (current.has(shownGroup)) return current;
+      const next = new Set(current).add(shownGroup);
+      remember(MEMBERS_OPEN_KEY, [...next]);
+      return next;
+    });
+  }, [shownGroup, selection.scope, expand]);
 
   const signals = useMemo(
     () => workSignals(attention.items, attention.running),
@@ -415,7 +471,9 @@ export function DevShell({
   );
   const currentChat = selection.chat ?? shownChat ?? undefined;
   const loose = selection.scope === TOP;
-  // A page belongs to the project it was opened in.
+  const inGroup = isGroupScope(selection.scope);
+  const group = inGroup ? groups?.find((g) => g.id === selection.scope) : undefined;
+  // A page belongs to the project (or workspace) it was opened in.
   const shownPage = page && page.scope === selection.scope && !loose ? page : null;
   const scope = selection.scope;
   const setScopePage = useCallback(
@@ -423,7 +481,9 @@ export function DevShell({
     [scope],
   );
   const pageOpen = !!shownPage && !showProjects;
-  const project = projects?.find((p) => p.id === selection.scope);
+  const project = inGroup ? undefined : projects?.find((p) => p.id === selection.scope);
+  const membersOf = (id: string) => (projects ?? []).filter((p) => p.group_id === id);
+  const projectName = (id: string) => projects?.find((p) => p.id === id)?.name;
   const chatTitle = chats[selection.scope]?.find((c) => c.id === currentChat)?.title;
 
   const newChat = async (scope: string) => {
@@ -522,18 +582,115 @@ export function DevShell({
       },
     },
   ];
+  // A project's page, over its most recently used chat, or that chat alone.
+  const openProject = (id: string, target?: PageTarget) => {
+    const top = chats[id]?.[0];
+    expand(id);
+    select(top ? { scope: id, chat: top.id } : { scope: id });
+    if (target) setPage({ ...target, scope: id });
+  };
   const projectMenu = (p: Project): MenuAt["items"] => {
-    const openPage = (mode: "vision" | "settings") => {
-      const top = chats[p.id]?.[0];
-      expand(p.id);
-      select(top ? { scope: p.id, chat: top.id } : { scope: p.id });
-      setPage({ mode, scope: p.id });
-    };
+    const current = groups?.find((g) => g.id === p.group_id);
     return [
       { label: "New chat here", onSelect: () => void newChat(p.id) },
-      { label: "Open the vision", onSelect: () => openPage("vision") },
-      { label: "Project settings", onSelect: () => openPage("settings") },
+      { label: "Open the vision", onSelect: () => openProject(p.id, { mode: "vision" }) },
+      { label: "Project settings", onSelect: () => openProject(p.id, { mode: "settings" }) },
+      ...(groups ?? [])
+        .filter((g) => g.id !== p.group_id)
+        .map((g) => ({ label: `Move to ${g.name}`, onSelect: () => void moveProject(p, g.id) })),
+      ...(current
+        ? [{ label: `Move out of ${current.name}`, onSelect: () => void moveProject(p, null) }]
+        : []),
     ];
+  };
+  const groupMenu = (g: Group): MenuAt["items"] => [
+    { label: "New chat here", onSelect: () => void newChat(g.id) },
+    { label: "Workspace settings", onSelect: () => openGroupSettings(g.id) },
+    {
+      label: "Rename",
+      onSelect: () => {
+        setDialogError(null);
+        setNaming({ id: g.id, name: g.name });
+      },
+    },
+    {
+      label: "Delete",
+      danger: true,
+      onSelect: () => {
+        setDialogError(null);
+        setDeletingGroup(g);
+      },
+    },
+  ];
+  const openGroupSettings = (id: string) => {
+    expand(id);
+    if (selection.scope !== id) {
+      const top = chats[id]?.[0];
+      select(top ? { scope: id, chat: top.id } : { scope: id });
+    }
+    setPage({ mode: "settings", scope: id });
+  };
+  // Moving changes no chats: the project keeps its own.
+  const moveProject = async (p: Project, groupId: string | null) => {
+    setError(null);
+    try {
+      await moveProjectToGroup(p.id, groupId);
+      loadProjects();
+      // Its say may now follow another workspace.
+      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+    } catch (e) {
+      setError(describe(e));
+    }
+  };
+  const nameGroup = async () => {
+    if (!naming) return;
+    setDialogBusy(true);
+    setDialogError(null);
+    try {
+      if (naming.id) {
+        await renameGroup(naming.id, naming.name.trim());
+      } else {
+        const made = await createGroup(naming.name.trim());
+        created.current = made.id;
+        setGroups((current) => [...(current ?? []), made]);
+        expand(made.id);
+        select({ scope: made.id });
+      }
+      setNaming(null);
+      loadProjects();
+    } catch (e) {
+      setDialogError(describe(e));
+    } finally {
+      setDialogBusy(false);
+    }
+  };
+  const removeGroup = async () => {
+    if (!deletingGroup) return;
+    const gone = deletingGroup;
+    setDialogBusy(true);
+    setDialogError(null);
+    try {
+      await deleteGroup(gone.id);
+      setDeletingGroup(null);
+      if (selection.scope === gone.id) select({ scope: TOP });
+      setGroups((current) => (current ?? []).filter((g) => g.id !== gone.id));
+      setChats((current) => {
+        const next = { ...current };
+        delete next[gone.id];
+        return next;
+      });
+      expand(gone.id, false);
+      loadProjects();
+      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+    } catch (e) {
+      setDialogError(
+        e instanceof ApiError && e.status === 409
+          ? "Mayka is still answering in one of its chats. Delete it once she has finished."
+          : describe(e),
+      );
+    } finally {
+      setDialogBusy(false);
+    }
   };
   const rename = async () => {
     if (!renaming) return;
@@ -756,14 +913,25 @@ export function DevShell({
       .filter((p) => p.id === selection.scope || activities[p.id] !== "idle")
       .map((p) => p.id),
   );
+  // Projects in a workspace show under it; the rest as before.
+  const grouped = (p: Project) => !!p.group_id && !!groups?.some((g) => g.id === p.group_id);
+  const ungrouped = (projects ?? []).filter((p) => !grouped(p));
   const listed = sidebarProjects(
-    projects ?? [],
+    ungrouped,
     recent,
     keep,
     query.trim() || allProjects ? Infinity : RECENT_PROJECTS,
     pinned,
   );
-  const folded = sidebarProjects(projects ?? [], recent, keep, RECENT_PROJECTS, pinned).hidden;
+  const folded = sidebarProjects(ungrouped, recent, keep, RECENT_PROJECTS, pinned).hidden;
+  // A workspace's dot: its chats' and its projects'.
+  const groupActivity = (g: Group): ReturnType<typeof activityOf> => {
+    const all = [
+      ...(chats[g.id] ?? []).map(activityOf),
+      ...membersOf(g.id).map((p) => activities[p.id]),
+    ];
+    return all.includes("waiting") ? "waiting" : all.includes("running") ? "running" : "idle";
+  };
   const togglePin = (id: string) =>
     setPinned((current) => {
       const next = flip(current, id);
@@ -771,18 +939,163 @@ export function DevShell({
       return next;
     });
   const nameOf = (scope: string) =>
-    scope === TOP ? "Chats" : projects?.find((p) => p.id === scope)?.name;
+    scope === TOP
+      ? "Chats"
+      : isGroupScope(scope)
+        ? groups?.find((g) => g.id === scope)?.name
+        : projects?.find((p) => p.id === scope)?.name;
   const openMatch = (match: ChatMatch) => {
     if (match.scope !== TOP) expand(match.scope);
     select({ scope: match.scope, chat: match.chat });
     setReveal(match.message_id);
   };
-  const visibleProjects = listed.shown.filter(
-    (p) => match(p.name) || (chats[p.id] ?? []).some((c) => match(c.title || "New chat")),
-  );
+  const projectShows = (p: Project) =>
+    match(p.name) || (chats[p.id] ?? []).some((c) => match(c.title || "New chat"));
+  const visibleProjects = listed.shown.filter(projectShows);
+  const flipMembers = (id: string) =>
+    setMembersOpen((current) => {
+      const next = flip(current, id);
+      remember(MEMBERS_OPEN_KEY, [...next]);
+      return next;
+    });
   const showAll = (on: boolean) => {
     setAllProjects(on);
     remember(ALL_PROJECTS_KEY, on);
+  };
+
+  // A project's line, and its chats under it while it is open.
+  const projectRow = (p: Project) => {
+    const open = expanded.has(p.id) || !!query.trim();
+    return (
+      <div key={p.id} className="chat-side__group">
+        <button
+          className={`chat-side__item ${
+            selection.scope === p.id && !open ? "chat-side__item--on" : ""
+          }`}
+          onClick={() => {
+            const opening = !expanded.has(p.id);
+            expand(p.id, opening);
+            // Opening a project opens its top chat, unless one of
+            // its chats is already on screen.
+            if (opening && selection.scope !== p.id) {
+              const top = chats[p.id]?.[0];
+              select(top ? { scope: p.id, chat: top.id } : { scope: p.id });
+            }
+          }}
+          aria-expanded={open}
+          onContextMenu={(e) => openMenu(e, projectMenu(p))}
+          title={p.name}
+        >
+          <Chevron open={open} />
+          <span className="chat-side__name">{p.name}</span>
+          <span
+            role="button"
+            tabIndex={0}
+            className={`chat-side__pin ${pinned.has(p.id) ? "chat-side__pin--on" : ""}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePin(p.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              e.stopPropagation();
+              togglePin(p.id);
+            }}
+            aria-pressed={pinned.has(p.id)}
+            aria-label={pinned.has(p.id) ? `Unpin ${p.name}` : `Pin ${p.name}`}
+            title={pinned.has(p.id) ? "Unpin" : "Pin to the top"}
+          >
+            <PinIcon />
+          </span>
+          <ActivityDot activity={activities[p.id]} />
+        </button>
+        {open && (
+          <>
+            {(chats[p.id] ?? []).map((chat) => chatWithOrders(chat, match(p.name)))}
+            <button
+              className="chat-side__item chat-side__item--sub chat-side__item--quiet"
+              onClick={() => void newChat(p.id)}
+            >
+              + New chat here
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
+  // A workspace's line; open, its chats, then its projects folded below.
+  const groupRow = (g: Group) => {
+    const members = sidebarProjects(membersOf(g.id), recent, keep, Infinity, pinned).shown;
+    const searching = !!query.trim();
+    const shownMembers = searching ? members.filter(projectShows) : members;
+    const named = match(g.name);
+    const groupChats = chats[g.id] ?? [];
+    if (
+      searching &&
+      !named &&
+      shownMembers.length === 0 &&
+      !groupChats.some((c) => match(c.title || "New chat"))
+    ) {
+      return null;
+    }
+    const open = expanded.has(g.id) || searching;
+    const membersShown = membersOpen.has(g.id) || searching;
+    return (
+      <div key={g.id} className="chat-side__group">
+        <button
+          className={`chat-side__item ${selection.scope === g.id && !open ? "chat-side__item--on" : ""}`}
+          onClick={() => {
+            const opening = !expanded.has(g.id);
+            expand(g.id, opening);
+            if (opening && selection.scope !== g.id) {
+              const top = groupChats[0];
+              select(top ? { scope: g.id, chat: top.id } : { scope: g.id });
+            }
+          }}
+          aria-expanded={open}
+          onContextMenu={(e) => openMenu(e, groupMenu(g))}
+          title={`${g.name} (workspace)`}
+        >
+          <Chevron open={open} />
+          <WorkspaceIcon />
+          <span className="chat-side__name">{g.name}</span>
+          <ActivityDot activity={groupActivity(g)} />
+        </button>
+        {open && (
+          <>
+            {groupChats.map((chat) => chatButton(chat, true, named))}
+            <button
+              className="chat-side__item chat-side__item--sub chat-side__item--quiet"
+              onClick={() => void newChat(g.id)}
+            >
+              + New chat here
+            </button>
+            {members.length === 0 ? (
+              <p className="muted chat-side__note chat-side__note--sub">
+                No projects yet: move one in from its menu.
+              </p>
+            ) : (
+              <>
+                <button
+                  className="chat-side__item chat-side__item--sub chat-side__item--quiet"
+                  onClick={() => flipMembers(g.id)}
+                  aria-expanded={membersShown}
+                >
+                  <span className="chat-side__name">
+                    {members.length} project{members.length === 1 ? "" : "s"}
+                  </span>
+                  <Chevron open={membersShown} />
+                </button>
+                {membersShown && (
+                  <div className="chat-side__members">{shownMembers.map(projectRow)}</div>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -851,6 +1164,22 @@ export function DevShell({
             </>
           )}
           <div className="chat-side__label">
+            Workspaces
+            <button
+              className="ghost chat-side__all"
+              onClick={() => {
+                setDialogError(null);
+                setNaming({ name: "" });
+              }}
+              title="New workspace"
+              aria-label="New workspace"
+            >
+              <PlusIcon />
+            </button>
+          </div>
+          {(groups ?? []).map(groupRow)}
+
+          <div className="chat-side__label">
             Projects
             <button
               className="ghost chat-side__all"
@@ -864,69 +1193,10 @@ export function DevShell({
             </button>
           </div>
           {projects === null && <p className="muted chat-side__note">Loading…</p>}
-          {projects?.length === 0 && (
+          {projects?.length === 0 && (groups ?? []).length === 0 && (
             <p className="muted chat-side__note">None yet. Start a chat and make it a project.</p>
           )}
-          {visibleProjects.map((p) => {
-            const open = expanded.has(p.id) || !!query.trim();
-            return (
-              <div key={p.id} className="chat-side__group">
-                <button
-                  className={`chat-side__item ${
-                    selection.scope === p.id && !open ? "chat-side__item--on" : ""
-                  }`}
-                  onClick={() => {
-                    const opening = !expanded.has(p.id);
-                    expand(p.id, opening);
-                    // Opening a project opens its top chat, unless one of
-                    // its chats is already on screen.
-                    if (opening && selection.scope !== p.id) {
-                      const top = chats[p.id]?.[0];
-                      select(top ? { scope: p.id, chat: top.id } : { scope: p.id });
-                    }
-                  }}
-                  aria-expanded={open}
-                  onContextMenu={(e) => openMenu(e, projectMenu(p))}
-                  title={p.name}
-                >
-                  <Chevron open={open} />
-                  <span className="chat-side__name">{p.name}</span>
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    className={`chat-side__pin ${pinned.has(p.id) ? "chat-side__pin--on" : ""}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      togglePin(p.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter" && e.key !== " ") return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      togglePin(p.id);
-                    }}
-                    aria-pressed={pinned.has(p.id)}
-                    aria-label={pinned.has(p.id) ? `Unpin ${p.name}` : `Pin ${p.name}`}
-                    title={pinned.has(p.id) ? "Unpin" : "Pin to the top"}
-                  >
-                    <PinIcon />
-                  </span>
-                  <ActivityDot activity={activities[p.id]} />
-                </button>
-                {open && (
-                  <>
-                    {(chats[p.id] ?? []).map((chat) => chatWithOrders(chat, match(p.name)))}
-                    <button
-                      className="chat-side__item chat-side__item--sub chat-side__item--quiet"
-                      onClick={() => void newChat(p.id)}
-                    >
-                      + New chat here
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })}
+          {visibleProjects.map(projectRow)}
           {folded > 0 && !query.trim() && (
             <button
               className="chat-side__item chat-side__item--quiet"
@@ -996,7 +1266,29 @@ export function DevShell({
             />
           </div>
         )}
-        {!loose && (
+        {inGroup && group && shownPage?.mode === "settings" && !showProjects && (
+          <div className="dev-shell__page">
+            <button className="ghost dev-shell__back" onClick={() => setPage(null)}>
+              ← Back to chat
+            </button>
+            <div className="main__inner">
+              <WorkspaceSettings
+                key={group.id}
+                group={group}
+                onUpdated={(updated) =>
+                  setGroups((current) =>
+                    (current ?? []).map((g) => (g.id === updated.id ? updated : g)),
+                  )
+                }
+                onDelete={() => {
+                  setDialogError(null);
+                  setDeletingGroup(group);
+                }}
+              />
+            </div>
+          </div>
+        )}
+        {!loose && !inGroup && (
           <ProjectCentre
             key={selection.scope}
             projectId={selection.scope}
@@ -1028,15 +1320,28 @@ export function DevShell({
             }}
             onOpenChat={(chat) => select({ scope: selection.scope, chat })}
             planSwitch={false}
-            projectName={loose ? undefined : project?.name}
+            projectName={project?.name}
+            projectNameOf={projectName}
             chatName={(chat) => {
               const found = chats[selection.scope]?.find((c) => c.id === chat);
               return found ? found.title || "New chat" : undefined;
             }}
-            onOpenOrder={loose ? undefined : (id) => setScopePage({ mode: "order", orderId: id })}
+            onOpenOrder={
+              loose
+                ? undefined
+                : inGroup
+                  ? (id, projectId) =>
+                      projectId && openProject(projectId, { mode: "order", orderId: id })
+                  : (id) => setScopePage({ mode: "order", orderId: id })
+            }
             chips={
               loose ? (
                 <span className="pill chat-view__chip">No project</span>
+              ) : inGroup ? (
+                <span className="pill chat-view__chip" title="Workspace">
+                  <WorkspaceIcon />
+                  {group?.name ?? "…"}
+                </span>
               ) : (
                 <span className="pill chat-view__chip">{project?.name ?? "…"}</span>
               )
@@ -1061,7 +1366,7 @@ export function DevShell({
 
       <aside
         className={`dev-shell__cards ${cards.hidden ? "dev-shell__cards--folded" : ""}`}
-        aria-label={loose ? "No project yet" : "Project"}
+        aria-label={loose ? "No project yet" : inGroup ? "Workspace" : "Project"}
       >
         {loose ? (
           <section className="shell-card">
@@ -1082,7 +1387,15 @@ export function DevShell({
         ) : null}
         {loose && <LooseAgentsCard />}
         {loose && <OutputsCard owner={TOP} />}
-        {loose ? null : (
+        {inGroup && (
+          <WorkspaceCard
+            members={membersOf(selection.scope)}
+            onOpenProject={(id) => openProject(id)}
+            onOpenSettings={() => openGroupSettings(selection.scope)}
+          />
+        )}
+        {inGroup && <OutputsCard owner={selection.scope} />}
+        {loose || inGroup ? null : (
           <ProjectCards
             key={selection.scope}
             projectId={selection.scope}
@@ -1135,7 +1448,10 @@ export function DevShell({
           <div className="chat-dialog">
             <p>
               “{deleting.title || "New chat"}” and its messages are deleted for good.
-              {deleting.scope !== TOP && " The project’s notes, vision and work orders stay."}
+              {deleting.scope !== TOP &&
+                (isGroupScope(deleting.scope)
+                  ? " The workspace’s notes and its projects stay."
+                  : " The project’s notes, vision and work orders stay.")}
             </p>
             {dialogError && <p className="chat-view__error">{dialogError}</p>}
             <div className="chat-dialog__actions">
@@ -1143,6 +1459,73 @@ export function DevShell({
                 Cancel
               </button>
               <button className="danger" disabled={dialogBusy} onClick={() => void remove()}>
+                {dialogBusy ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </Overlay>
+      )}
+      {naming && (
+        <Overlay
+          title={naming.id ? "Rename workspace" : "New workspace"}
+          onClose={() => !dialogBusy && setNaming(null)}
+        >
+          <form
+            className="chat-dialog"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void nameGroup();
+            }}
+          >
+            {!naming.id && (
+              <p className="muted">
+                A workspace groups related projects, such as an app&apos;s API and its UI, with
+                chats of its own that see and act on each of them.
+              </p>
+            )}
+            <input
+              autoFocus
+              value={naming.name}
+              maxLength={120}
+              placeholder="Name"
+              aria-label="Workspace name"
+              onChange={(e) => setNaming({ ...naming, name: e.target.value })}
+            />
+            {dialogError && <p className="chat-view__error">{dialogError}</p>}
+            <div className="chat-dialog__actions">
+              <button type="button" className="ghost" onClick={() => setNaming(null)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="primary"
+                disabled={dialogBusy || !naming.name.trim()}
+              >
+                {dialogBusy
+                  ? naming.id
+                    ? "Renaming…"
+                    : "Creating…"
+                  : naming.id
+                    ? "Rename"
+                    : "Create"}
+              </button>
+            </div>
+          </form>
+        </Overlay>
+      )}
+      {deletingGroup && (
+        <Overlay title="Delete workspace?" onClose={() => !dialogBusy && setDeletingGroup(null)}>
+          <div className="chat-dialog">
+            <p>
+              “{deletingGroup.name}” and its own chats are deleted for good. Its projects stay,
+              moved out of it, with their chats.
+            </p>
+            {dialogError && <p className="chat-view__error">{dialogError}</p>}
+            <div className="chat-dialog__actions">
+              <button type="button" className="ghost" onClick={() => setDeletingGroup(null)}>
+                Cancel
+              </button>
+              <button className="danger" disabled={dialogBusy} onClick={() => void removeGroup()}>
                 {dialogBusy ? "Deleting…" : "Delete"}
               </button>
             </div>
@@ -1265,6 +1648,53 @@ function PinIcon() {
         strokeWidth="1.4"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function WorkspaceIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden className="chat-side__workspace">
+      <rect
+        x="2"
+        y="2"
+        width="5"
+        height="5"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <rect
+        x="9"
+        y="2"
+        width="5"
+        height="5"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <rect
+        x="2"
+        y="9"
+        width="5"
+        height="5"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <rect
+        x="9"
+        y="9"
+        width="5"
+        height="5"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
       />
     </svg>
   );

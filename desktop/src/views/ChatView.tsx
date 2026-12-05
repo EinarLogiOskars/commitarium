@@ -46,6 +46,7 @@ import { openAppWindow, webviewSnapshot, webviewSnapshotSupported } from "../ipc
 import { getVision } from "../api/vision";
 import { developerModeOn } from "../devMode";
 import { getProject } from "../api/projects";
+import { getGroup, isGroupScope } from "../api/groups";
 import { listFeatures } from "../api/features";
 import type {
   AssistantMode,
@@ -76,6 +77,7 @@ import {
   deployAddress,
   SERVER_CARDS,
   applyingHere,
+  ProjectPill,
   ServerCard,
   serverCardQuestion,
 } from "./serverCards";
@@ -140,6 +142,7 @@ export function ChatView({
   onOpenChange,
   docked = false,
   onOpenOrder,
+  projectNameOf,
   onGoalChange,
   onLaunchChange,
   onConversation,
@@ -171,7 +174,11 @@ export function ChatView({
   onOpenChange?: (open: boolean) => void;
   /** Beside the page rather than over it. */
   docked?: boolean;
-  onOpenOrder?: (featureId: string) => void;
+  /** Opens a work order; in a workspace's chat, in the project its card
+   * names. */
+  onOpenOrder?: (featureId: string, projectId?: string) => void;
+  /** A project's name, for a workspace chat's cards, which name theirs. */
+  projectNameOf?: (projectId: string) => string | undefined;
   /** The conversation's autopilot goal while it is on, else null. */
   onGoalChange?: (goal: AutopilotGoal | null) => void;
   /** A new app's launch stage while it is planned or set up, else null. */
@@ -203,6 +210,14 @@ export function ChatView({
   work?: WorkSignals;
 }) {
   const target: ChatTarget = useMemo(() => (chat ? { scope, chat } : scope), [scope, chat]);
+  // A workspace's chat (grp_…) has no project of its own: each of its cards
+  // names the project it acts on.
+  const inGroup = isGroupScope(scope);
+  const inProject = scope !== "commitarium" && !inGroup;
+  const projectOf = (action: AssistantAction) =>
+    inGroup && action.project_id
+      ? (projectNameOf?.(action.project_id) ?? action.project_id)
+      : undefined;
   const page = variant === "page";
   // A slow answer for a chat the user has since left is dropped.
   const targetKey = chat ? `${scope}/${chat}` : scope;
@@ -359,6 +374,12 @@ export function ChatView({
       setLevel(null);
       return;
     }
+    if (isGroupScope(scope)) {
+      getGroup(scope)
+        .then((group) => setLevel(group.assistant_mode))
+        .catch(() => undefined);
+      return;
+    }
     getProject(scope)
       .then((project) => setLevel(sayLevel(project)))
       .catch(() => undefined);
@@ -401,7 +422,7 @@ export function ChatView({
     } catch (e) {
       if (shown.current === targetKey) setError(describe(e));
     }
-    if (scope !== "commitarium") {
+    if (inProject) {
       getVision(scope)
         .then(showVision)
         .catch(() => {
@@ -416,7 +437,7 @@ export function ChatView({
     } else {
       setPlanned(null);
     }
-  }, [scope, target, targetKey, live, setConversation, showVision]);
+  }, [scope, inProject, target, targetKey, live, setConversation, showVision]);
 
   // In Developer mode, planning is a switch on the chat (ADR-039): it
   // starts, resumes, or moves here, and stops with the plan kept as it is.
@@ -430,7 +451,7 @@ export function ChatView({
   // The composer's + menu and /plan switch plan mode in a Developer mode
   // project's chat, as the cards' Plan mode button does.
   const planInComposer =
-    scope !== "commitarium" && developerModeOn() && (planning.kind !== "none" || !!projectName);
+    inProject && developerModeOn() && (planning.kind !== "none" || !!projectName);
 
   useEffect(() => {
     const reload = () => void load();
@@ -764,6 +785,7 @@ export function ChatView({
                 tone={working > 0 ? "busy" : line.tone}
                 pulse={working > 0}
                 onOpenOrder={onOpenOrder}
+                projectNameOf={inGroup ? projectNameOf : undefined}
               />
             ),
           };
@@ -792,12 +814,16 @@ export function ChatView({
                 title={action.reason ? `Why: ${action.reason}` : undefined}
               >
                 {onOpenOrder ? (
-                  <button className="quiet__order" onClick={() => onOpenOrder(id)}>
+                  <button
+                    className="quiet__order"
+                    onClick={() => onOpenOrder(id, action.project_id || undefined)}
+                  >
                     {line.text} ›
                   </button>
                 ) : (
                   line.text
                 )}
+                <ProjectTag name={projectOf(action)} />
               </QuietRow>
             ),
           };
@@ -819,6 +845,7 @@ export function ChatView({
               line={line}
               change={change}
               running={running}
+              project={projectOf(action)}
             />
           ),
         };
@@ -835,6 +862,7 @@ export function ChatView({
       onMoved={onMoved}
       onOpenOrder={onOpenOrder}
       visionLabel={visionItems.get(action.vision_item_id)}
+      project={projectOf(action)}
       plain={buildsEverything}
       held={held.get(action.id)}
     />
@@ -924,7 +952,7 @@ export function ChatView({
     chatEntries.push(...turnEntries(message.id));
     if (firstLookPending && message.role === "assistant") {
       firstLookPending = false;
-      if (level === "assists" && scope !== "commitarium") {
+      if (level === "assists" && inProject) {
         chatEntries.push({
           block: <BuildEverythingCard key={`${message.id}:build-everything`} projectId={scope} />,
         });
@@ -979,7 +1007,7 @@ export function ChatView({
       {level && (
         <span
           className="pill assistant-drawer__mode"
-          title={`${sayLevelInWords(level).description} Change it in Project settings, or tell her.`}
+          title={`${sayLevelInWords(level).description} Change it in ${inGroup ? "Workspace" : "Project"} settings, or tell her.`}
         >
           {sayLevelInWords(level).label}
         </span>
@@ -1070,7 +1098,9 @@ export function ChatView({
               ? page
                 ? "Hi, I'm Mayka. Talk it through with me: research, sketch, or explain. When it turns into something to build, make it a project."
                 : "Hi, I'm Mayka. Ask about your projects. Open a project to have me draft work there."
-              : "Hi, I'm Mayka. Ask about the project or for a change. How much I do on my own is up to you: tell me, or change it in Project settings."}
+              : inGroup
+                ? "Hi, I'm Mayka. Ask about this workspace's projects, or for a change in one of them. How much I do on my own is up to you: tell me, or change it in Workspace settings."
+                : "Hi, I'm Mayka. Ask about the project or for a change. How much I do on my own is up to you: tell me, or change it in Project settings."}
           </p>
         )}
         {chatRows}
@@ -1312,11 +1342,14 @@ function ActionCard({
   onMoved,
   onOpenOrder,
   visionLabel,
+  project,
   plain,
   held,
 }: {
   scope: ChatTarget;
   action: AssistantAction;
+  /** In a workspace's chat, the name of the project the card acts on. */
+  project?: string;
   /** Why it cannot be acted on now, in place of its buttons. */
   held?: string;
   /** "P0.2 Title" for the vision item a new work order delivers. */
@@ -1326,9 +1359,13 @@ function ActionCard({
   plain?: boolean;
   onChanged: (conversation: Conversation) => void;
   onMoved?: (scope: string, chat: string) => void;
-  onOpenOrder?: (featureId: string) => void;
+  onOpenOrder?: (featureId: string, projectId?: string) => void;
 }) {
   const modelName = useModelName();
+  // In a workspace's chat a work order opens in the project the card names.
+  const openOrder = onOpenOrder
+    ? (id: string) => onOpenOrder(id, action.project_id || undefined)
+    : undefined;
   const agents = useAgents();
   const modelsFor = useCatalogModels();
   const askBefore = useAskBefore();
@@ -1383,9 +1420,14 @@ function ActionCard({
           // Plan mode is on in this chat: the cards and the chat show it.
           window.dispatchEvent(new Event(ASSISTANT_CHANGED));
         } else if (applied?.type === "add_vision_item") {
-          window.dispatchEvent(new Event(OPEN_VISION));
+          // From a workspace's chat, the vision is the named project's.
+          window.dispatchEvent(
+            applied.project_id && isGroupScope(from)
+              ? new CustomEvent(OPEN_PROJECT, { detail: applied.project_id })
+              : new Event(OPEN_VISION),
+          );
         } else if (applied?.work_order_id) {
-          onOpenOrder?.(applied.work_order_id);
+          onOpenOrder?.(applied.work_order_id, applied.project_id || undefined);
         }
       }
     } catch (e) {
@@ -1479,7 +1521,15 @@ function ActionCard({
   // The server's cards apply through its host before they are recorded, so
   // they wait in a card of their own.
   if (pending && SERVER_CARDS.has(action.type)) {
-    return <ServerCard scope={scope} action={action} held={held} onChanged={onChanged} />;
+    return (
+      <ServerCard
+        scope={scope}
+        action={action}
+        held={held}
+        project={project}
+        onChanged={onChanged}
+      />
+    );
   }
 
   if (plain && pending) {
@@ -1521,7 +1571,10 @@ function ActionCard({
         className={`assistant-action assistant-action--proposed ${held ? "assistant-action--held" : ""}`}
         title={[action.description, `Why: ${action.reason}`].filter(Boolean).join("\n\n")}
       >
-        <p className="assistant-action__desc">{question}</p>
+        <p className="assistant-action__desc">
+          <ProjectPill name={project} />
+          {question}
+        </p>
         {error && <div className="banner banner--error">{error}</div>}
         {held && <p className="muted assistant-action__held">{held}</p>}
         <div className="row" hidden={!!held}>
@@ -1563,6 +1616,7 @@ function ActionCard({
     >
       <div className="assistant-action__head">
         <strong>{heading}</strong>
+        <ProjectPill name={project} />
         {!pending && (
           <span className="pill">
             {action.settled ? "No longer needed" : STATUS_LABEL[action.status]}
@@ -1686,8 +1740,8 @@ function ActionCard({
         {action.work_order_id && (
           <li>
             Work order{" "}
-            {onOpenOrder ? (
-              <button className="linkish" onClick={() => onOpenOrder(action.work_order_id)}>
+            {openOrder ? (
+              <button className="linkish" onClick={() => openOrder(action.work_order_id)}>
                 {action.work_order_id}
               </button>
             ) : (
@@ -1774,8 +1828,8 @@ function ActionCard({
               >
                 {busy === "approve" ? "Accepting…" : "Accept"}
               </button>
-              {onOpenOrder && (
-                <button onClick={() => onOpenOrder(action.work_order_id)} disabled={busy !== null}>
+              {openOrder && (
+                <button onClick={() => openOrder(action.work_order_id)} disabled={busy !== null}>
                   Edit
                 </button>
               )}
@@ -1973,9 +2027,12 @@ function AppliedLine({
   line,
   change,
   running,
+  project,
 }: {
   action: AssistantAction;
   line: QuietLine;
+  /** In a workspace's chat, the project it acted on. */
+  project?: string;
   /** For update_plan: what it settled and changed. */
   change?: PlanChange;
   running?: boolean;
@@ -1993,6 +2050,7 @@ function AppliedLine({
       below={change && action.status === "applied" && <PlanChangeLines change={change} />}
     >
       {line.text}
+      <ProjectTag name={project} />
       {line.planDocument && (
         <>
           {" · "}
@@ -2006,6 +2064,12 @@ function AppliedLine({
       )}
     </QuietRow>
   );
+}
+
+/** In a workspace's chat, the project a line or card is for, after it. */
+function ProjectTag({ name }: { name?: string }) {
+  if (!name) return null;
+  return <span className="muted"> · {name}</span>;
 }
 
 // A plan update's decisions and build plan changes (ADR-039), as quiet lines
