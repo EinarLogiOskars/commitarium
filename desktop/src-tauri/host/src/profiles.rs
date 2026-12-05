@@ -1449,7 +1449,10 @@ mod tests {
             parser.browser_url.as_deref(),
             Some("https://claude.ai/oauth/authorize?state=abc")
         );
-        assert_eq!(extract_trusted_url("https://claude.ai/settings", Provider::Claude), None);
+        assert_eq!(
+            extract_trusted_url("https://claude.ai/settings", Provider::Claude),
+            None
+        );
     }
 
     #[test]
