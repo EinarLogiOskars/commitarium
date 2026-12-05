@@ -1,6 +1,6 @@
-- **One Mayka, one say.** Tell Mayka how much to do in a project, Ask first or Build everything, or in your own words ("advise only", "deploy after each change"). She does what you allow and asks with a card for the rest.
-- **Hand her a goal.** Start autopilot on a priority or the whole vision and Mayka drives it to the end, wakes on merges and blockers, and can drop an item you said to skip. Stop really stops her.
-- **She asks before she takes over.** Switching to Build everything, new apps, plans, goals, premium models and your own work orders always wait for your yes, unless you asked for it.
-- **A locked coordinator.** Every call to Commitarium's coordinator now needs its token. Agents only get one for their own work order, so neither they nor a web page on your computer can reach the rest.
-- **Safer outputs and deploys.** A helper's output files can no longer pull in files from outside its folder, and a deployed app is no longer told it runs in a preview, so its sign-in cookies stay secure.
-- **Old acceptance tests are gone.** The leftovers of the retired acceptance tests are removed, along with their old data.
+- **Mayka acts while she talks.** She can now do things during her reply, such as add to the vision, create or start a work order, or close one, and hears straight away what happened. She tells you what's done instead of what will happen after her turn. What needs your approval still waits for you as a card.
+- **Agents check web changes in a browser.** Agents that build or review a web change start the app on its own port and check the change in a real browser before they're done.
+- **Projects keep their own docs.** Agents record decisions, keep the README up to date and maintain an architecture map in your project as they work.
+- **Stuck work orders close.** A work order whose agent run was lost, after a restart for example, now closes or stops cleanly instead of hanging.
+- **Launching builds on what's there.** Starting a project whose repository already has code builds the vision on that code instead of failing to set up a new stack.
+- **Smaller fixes.** Signing in to Claude from the Agents page works again, and agents move to the new version after an update even when no extra system packages are approved.
