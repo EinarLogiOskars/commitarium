@@ -635,8 +635,9 @@ export function DevShell({
     setError(null);
     try {
       await moveProjectToGroup(p.id, groupId);
-      loadProjects();
-      // Its say may now follow another workspace.
+      // Its pages read it again (and the sidebar reloads), and its say may
+      // now follow another workspace.
+      window.dispatchEvent(new Event(WORK_CHANGED));
       window.dispatchEvent(new Event(ASSISTANT_CHANGED));
     } catch (e) {
       setError(describe(e));
@@ -680,7 +681,8 @@ export function DevShell({
         return next;
       });
       expand(gone.id, false);
-      loadProjects();
+      // Its projects moved out: their pages read them again.
+      window.dispatchEvent(new Event(WORK_CHANGED));
       window.dispatchEvent(new Event(ASSISTANT_CHANGED));
     } catch (e) {
       setDialogError(

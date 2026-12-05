@@ -37,6 +37,9 @@ const maxNameLength = 120
 var (
 	ErrNotFound     = errors.New("workspace not found")
 	ErrNameRequired = errors.New("workspace name is required")
+	// ErrBusy is a workspace whose chat still answers: it is deleted once
+	// Mayka has finished.
+	ErrBusy = errors.New("the assistant is still answering in the workspace")
 )
 
 // Store keeps groups and which projects belong to them.
@@ -76,6 +79,12 @@ func NewService(store Store) *Service {
 		now:   func() time.Time { return time.Now().UTC() },
 		newID: func() string { return IDPrefix + rand.Text() },
 	}
+}
+
+// BusyChats says whether a scope's chat still answers; the conversations
+// service does.
+type BusyChats interface {
+	ScopeBusy(ctx context.Context, scope string) (bool, error)
 }
 
 // WithChats has deleting a group forget its chats too.
@@ -143,11 +152,25 @@ func (s *Service) SetAssistantMode(ctx context.Context, id string, mode project.
 }
 
 // DeleteGroup deletes a workspace: its projects stay, moved out, and only
-// its own chats and files go. The group goes first, so a failure leaves no group
+// its own chats and files go. While one of its chats answers it is ErrBusy. The group goes first, so a failure leaves no group
 // without its chats; chats left behind by a failure, or brought back by a
 // write in flight, are forgotten by the assistant's watcher as a deleted
 // project's are.
 func (s *Service) DeleteGroup(ctx context.Context, id string) error {
+	// A chat still answering would write itself back: the user deletes once
+	// it has finished.
+	if busy, ok := s.chats.(BusyChats); ok {
+		if _, err := s.store.GetByID(ctx, id); err != nil {
+			return err
+		}
+		running, err := busy.ScopeBusy(ctx, id)
+		if err != nil {
+			return fmt.Errorf("check the chats of workspace %s: %w", id, err)
+		}
+		if running {
+			return ErrBusy
+		}
+	}
 	if err := s.store.Delete(ctx, id); err != nil {
 		return err
 	}

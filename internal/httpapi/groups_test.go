@@ -220,3 +220,49 @@ func TestWorkspaceRoutes(t *testing.T) {
 		t.Fatalf("delete again = %d", deleted.Code)
 	}
 }
+
+// busyChats is a conversations service with a chat still answering in some
+// scopes.
+type busyChats struct {
+	removedChats
+	busy map[string]bool
+}
+
+func (chats *busyChats) ScopeBusy(_ context.Context, scope string) (bool, error) {
+	return chats.busy[scope], nil
+}
+
+func TestDeletingAWorkspaceWaitsForItsChats(t *testing.T) {
+	store := &memoryGroups{groups: map[string]group.Group{
+		"grp_busy": {ID: "grp_busy", Name: "Busy"},
+	}, projects: map[string]*project.Project{
+		"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_busy"},
+	}}
+	chats := &busyChats{busy: map[string]bool{"grp_busy": true}}
+	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(&groupProjects{store: store}, &recordingFeatureService{},
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, group.NewService(store).WithChats(chats))
+	remove := func(id string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/v1/groups/"+id, nil))
+		return recorder
+	}
+
+	busy := remove("grp_busy")
+	var response testErrorResponse
+	if err := json.NewDecoder(busy.Body).Decode(&response); err != nil || busy.Code != http.StatusConflict ||
+		response.Error.Code != "assistant_busy" {
+		t.Fatalf("delete while a chat answers = %d %+v err=%v", busy.Code, response, err)
+	}
+	if _, kept := store.groups["grp_busy"]; !kept || store.projects["prj_api"].GroupID != "grp_busy" || len(chats.scopes) != 0 {
+		t.Fatalf("a busy workspace changed: kept=%v project in %q, chats removed %v",
+			kept, store.projects["prj_api"].GroupID, chats.scopes)
+	}
+	if missing := remove("grp_missing"); missing.Code != http.StatusNotFound {
+		t.Fatalf("delete a missing workspace = %d", missing.Code)
+	}
+
+	chats.busy["grp_busy"] = false
+	if done := remove("grp_busy"); done.Code != http.StatusNoContent {
+		t.Fatalf("delete once it has finished = %d %s", done.Code, done.Body.String())
+	}
+}

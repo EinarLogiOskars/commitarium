@@ -765,6 +765,39 @@ func (service *Service) ArchiveChat(ctx context.Context, scope, chat string) (Ch
 	return service.changeChat(ctx, scope, chat, func(stored *record) { stored.Archived = true })
 }
 
+// ScopeBusy reports whether a chat of the scope still answers, checked with
+// its agent as DeleteChat checks one, so a workspace is not deleted from
+// under a turn that would write its chat back.
+func (service *Service) ScopeBusy(ctx context.Context, scope string) (bool, error) {
+	if !scopePattern.MatchString(scope) || scope == TopLevel {
+		return false, nil
+	}
+	chats, err := service.chatsOf(scope)
+	if err != nil {
+		return false, err
+	}
+	for _, chat := range chats {
+		if chat.Status != StatusRunning {
+			continue
+		}
+		stored, done, err := service.open(scope, chat.ID)
+		if err != nil {
+			return false, err
+		}
+		if stored.Status == StatusRunning {
+			stored, err = service.refresh(ctx, stored)
+		}
+		done()
+		if err != nil {
+			return false, err
+		}
+		if stored.Status == StatusRunning {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // DeleteChat removes a chat and its history for good. Its project's notes,
 // vision, and work orders stay: they are the project's. Events it had yet to
 // hear go to the scope's most recent other chat, and autopilot reports to

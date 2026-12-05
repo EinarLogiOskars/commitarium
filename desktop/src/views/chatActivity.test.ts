@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantAction, ChatSummary, Conversation } from "../api/assistant";
 import type { AttentionItem, Feature, RunningWorkOrder } from "../api/types";
-import { chatActivity, chatOrders, chatWork, projectActivity, workSignals } from "./chatActivity";
+import {
+  chatActivity,
+  chatOrders,
+  chatWork,
+  liveOrderProjects,
+  projectActivity,
+  workSignals,
+  workspaceOrders,
+} from "./chatActivity";
 
 const waiting = {
   id: "run_wait:run_one:merge_gate:t1",
@@ -110,5 +118,32 @@ describe("chatOrders", () => {
 
   it("lists them all without a limit", () => {
     expect(chatOrders(started, features, signals, Infinity)).toMatchObject({ more: 0 });
+  });
+});
+
+describe("a workspace chat's work orders", () => {
+  const actions = [
+    action({ work_order_id: "fea_api", project_id: "prj_api" }),
+    action({ type: "start_work_order", work_order_id: "fea_api", project_id: "prj_api" }),
+    action({ work_order_id: "fea_ui", project_id: "prj_ui" }),
+    action({ work_order_id: "fea_draft", project_id: "prj_ui", status: "proposed" }),
+    action({ type: "research", project_id: "prj_docs" }),
+  ];
+  const feature = (id: string, project_id: string) => ({ id, project_id }) as Feature;
+
+  it("reads each named project's list once", () => {
+    expect(liveOrderProjects(actions)).toEqual(["prj_api", "prj_ui"]);
+  });
+
+  it("finds each work order in its own project's list only", () => {
+    const orders = workspaceOrders(
+      actions,
+      new Map([
+        ["prj_api", [feature("fea_api", "prj_api"), feature("fea_ui", "prj_api")]],
+        ["prj_ui", [feature("fea_other", "prj_ui")]],
+      ]),
+    );
+    expect([...orders.keys()]).toEqual(["fea_api"]);
+    expect(orders.get("fea_api")?.project_id).toBe("prj_api");
   });
 });

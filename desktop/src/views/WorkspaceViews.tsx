@@ -62,8 +62,10 @@ export function WorkspaceSettings({
   return (
     <>
       <h1 className="workspace-settings__title">{group.name}</h1>
-      <WorkspaceName group={group} onUpdated={onUpdated} />
-      <WorkspaceSay group={group} onUpdated={onUpdated} />
+      {/* Each field starts from what is stored, again once it changes
+          elsewhere: a rename from the sidebar, or words Mayka kept. */}
+      <WorkspaceName key={group.name} group={group} onUpdated={onUpdated} />
+      <WorkspaceSay key={group.say_words ?? ""} group={group} onUpdated={onUpdated} />
       <section className="panel">
         <h2>Delete workspace</h2>
         <p className="muted">

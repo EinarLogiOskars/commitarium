@@ -110,7 +110,13 @@ import {
 import { usePlanSwitch } from "./usePlanSwitch";
 import { StopPlanDialog } from "./StopPlanDialog";
 import { QuestionCards } from "./QuestionCards";
-import { isLiveOrder, ORDER_STATE_LABEL, type WorkSignals } from "./chatActivity";
+import {
+  isLiveOrder,
+  liveOrderProjects,
+  ORDER_STATE_LABEL,
+  workspaceOrders,
+  type WorkSignals,
+} from "./chatActivity";
 
 const IDLE_POLL_MS = 20_000;
 const POLL_MS = 2000;
@@ -414,13 +420,30 @@ export function ChatView({
     getAssistantSettings()
       .then(setSettings)
       .catch(() => undefined);
+    let next: Conversation | null = null;
     try {
-      const next = await getConversation(target);
+      next = await getConversation(target);
       if (shown.current !== targetKey) return;
       setConversation(next);
       setError(null);
     } catch (e) {
       if (shown.current === targetKey) setError(describe(e));
+    }
+    if (inGroup && live && next) {
+      // A workspace's chat follows work orders in several projects: each
+      // project's list is read for the cards that name it.
+      const actions = next.actions;
+      const lists = await Promise.all(
+        liveOrderProjects(actions).map((projectId) =>
+          listFeatures(projectId)
+            .then((features) => [projectId, features] as const)
+            .catch(() => null),
+        ),
+      );
+      if (shown.current === targetKey) {
+        const byProject = new Map(lists.filter((entry) => entry !== null));
+        setOrders(workspaceOrders(actions, byProject));
+      }
     }
     if (inProject) {
       getVision(scope)
@@ -437,7 +460,7 @@ export function ChatView({
     } else {
       setPlanned(null);
     }
-  }, [scope, inProject, target, targetKey, live, setConversation, showVision]);
+  }, [scope, inProject, inGroup, target, targetKey, live, setConversation, showVision]);
 
   // In Developer mode, planning is a switch on the chat (ADR-039): it
   // starts, resumes, or moves here, and stops with the plan kept as it is.
