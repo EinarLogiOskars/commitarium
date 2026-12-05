@@ -1012,22 +1012,25 @@ impl LoginOutputParser {
 fn extract_trusted_url(output: &str, provider: Provider) -> Option<String> {
     for (start, _) in output.match_indices("https://") {
         let tail = &output[start..];
-        let end = tail
-            .char_indices()
-            .find_map(|(index, character)| {
-                (index > 0
-                    && (character.is_ascii_whitespace()
-                        || character.is_ascii_control()
-                        || matches!(character, '\x1b' | '"' | '\'' | '<' | '>')))
-                .then_some(index)
-            })
-            .unwrap_or(tail.len());
+        // A link the output has not finished yet may be cut off mid-read;
+        // it is taken only once something follows it.
+        let Some(end) = tail.char_indices().find_map(|(index, character)| {
+            (index > 0
+                && (character.is_ascii_whitespace()
+                    || character.is_ascii_control()
+                    || matches!(character, '\x1b' | '"' | '\'' | '<' | '>')))
+            .then_some(index)
+        }) else {
+            continue;
+        };
         let candidate = &tail[..end];
         let trusted = match provider {
             Provider::Codex => candidate.starts_with("https://auth.openai.com/"),
             Provider::Claude => {
+                // Claude Code 2.1.337 moved its sign-in page to claude.ai.
                 candidate.starts_with("https://claude.com/")
                     || candidate.starts_with("https://platform.claude.com/")
+                    || candidate.starts_with("https://claude.ai/oauth/")
             }
         };
         if trusted {
@@ -1435,6 +1438,34 @@ mod tests {
         parser.waiting_for_paste_changed = false;
         parser.ingest(b"more output");
         assert!(!parser.waiting_for_paste_changed);
+    }
+
+    #[test]
+    fn claude_ai_sign_in_link_is_exposed() {
+        let mut parser = LoginOutputParser::new(Provider::Claude);
+        parser.ingest(
+            b"Opening browser to sign in\xe2\x80\xa6\r\nIf the browser didn't open, visit:\r\n\x1b]8;;https://claude.ai/oauth/authorize?state=abc\x07https://claude.ai/oauth/authorize?state=abc\x1b]8;;\x07\r\nPaste code here if prompted > ",
+        );
+        assert_eq!(
+            parser.browser_url.as_deref(),
+            Some("https://claude.ai/oauth/authorize?state=abc")
+        );
+        assert_eq!(
+            extract_trusted_url("https://claude.ai/settings", Provider::Claude),
+            None
+        );
+    }
+
+    #[test]
+    fn a_link_split_across_reads_is_taken_whole() {
+        let mut parser = LoginOutputParser::new(Provider::Claude);
+        parser.ingest(b"visit:\r\nhttps://claude.ai/oauth/authorize?sta");
+        assert_eq!(parser.browser_url, None);
+        parser.ingest(b"te=abc\r\nPaste code here if prompted > ");
+        assert_eq!(
+            parser.browser_url.as_deref(),
+            Some("https://claude.ai/oauth/authorize?state=abc")
+        );
     }
 
     #[test]
