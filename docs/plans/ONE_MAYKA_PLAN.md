@@ -194,6 +194,48 @@ notes and say. Projects stay as they are.
 - Moving a project out while a cross-project `after` points at it: the link
   stays and the user is told.
 
+**Claude trial, 2026-12-05.** Claude Code 2.1.337 passes too: in plan mode
+with `--mcp-config`, `--strict-mcp-config` and `--json-schema`, tools marked
+`readOnlyHint` run with or without `--allowedTools`; a tool without the
+hint is refused by Claude Code itself ("Cannot call … while in plan mode");
+structured output holds; a "waiting for the user's approval" result is
+understood. One catch: in plan mode the model holds acting tools back by
+itself unless her brief says the tools are how she acts and are allowed.
+
+**Design (2026-12-05).** One tool, `act`, takes one action in the shape
+her turn's `actions` already use, and Commitarium answers with what became
+of it: applied (with the work order's ID), queued and why, left for the
+user and why, or waiting as a card. Behind it, the coordinator records the
+action exactly as it records a finished turn's action (the same rules: the
+user's turn or not, app cards, premium models) and runs the same apply a
+watcher look does (`autopilotChat`'s hard limits, queues, the safety cap,
+then `Apply`), for that one action, at once. Nothing about what she may do
+changes; only when it happens.
+
+- **Reaching the coordinator.** The tool server is a small Go binary in the
+  worker images, started by her provider CLI over stdio. It calls the
+  coordinator directly with a turn token, the way `commitarium-artifact`
+  calls it with a run token (COORDINATOR_ACCESS_PLAN, built after this note
+  first chose a relay through the worker): an HMAC of the owner token and
+  the turn's attempt, good only for `POST /api/v1/assistant/act`
+  and only while that attempt is the running turn of a chat. The worker's
+  event stream and commands stay as they are.
+- **Guards.** A repeated call with the same action (its reason and
+  take/asked aside) while she answers one prompt, retries included,
+  answers what the first got, without applying again; a retry's brief
+  lists what she already did; one apply runs at a time per scope; at most 20 calls a
+  turn; the call answers within 60 seconds (an apply still running then is
+  reported as running). Actions she also lists at the end of the turn that
+  match one she already acted on are dropped.
+- **Both providers.** Claude gets `--mcp-config` and `--strict-mcp-config`;
+  the tool is marked `readOnlyHint` (it never edits the checkout).
+  Codex gets the server in its config with tool approval set to approve.
+  Her brief says the tool is how she acts and is allowed in this mode.
+
+Slices for Decision 2: T1 the coordinator's act route, token and
+one-action apply; T2 the tool server and the provider flags; T3 her brief
+and turning tools on for her turns; then a live test on both providers.
+
 ## Slices
 
 **Phase 1: one Mayka (Decision 1)**

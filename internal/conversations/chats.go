@@ -111,6 +111,7 @@ type chatState struct {
 	Keys              map[string]string `json:"keys,omitempty"`
 	LastTurn          *turnInput        `json:"last_turn,omitempty"`
 	Retry             *turnRetry        `json:"retry,omitempty"`
+	Acted             *actedTurn        `json:"acted,omitempty"`
 }
 
 func (chat chatState) summary() Chat {
@@ -136,7 +137,7 @@ func join(shared sharedState, chat chatState) record {
 		Keys: chat.Keys, LastTurn: chat.LastTurn, Watched: shared.Watched,
 		PendingEvents: shared.PendingEvents[chat.ID], AutoContinues: shared.AutoContinues,
 		Refusals: shared.Refusals, BuildEverythingSince: shared.BuildEverythingSince, IdleLook: shared.IdleLook,
-		PreviewFailedAt: shared.PreviewFailedAt, Helpers: shared.Helpers, Retry: chat.Retry,
+		PreviewFailedAt: shared.PreviewFailedAt, Helpers: shared.Helpers, Retry: chat.Retry, Acted: chat.Acted,
 		Archived: chat.Archived, CreatedAt: chat.CreatedAt, UsedAt: chat.UsedAt, TitleBy: chat.TitleBy,
 	}
 	if stored.Status == "" {
@@ -167,7 +168,7 @@ func (stored record) split() (sharedState, chatState) {
 		UpdatedAt: stored.UpdatedAt, ProviderSessionID: stored.ProviderSessionID, Session: stored.Session,
 		SessionTurns: stored.SessionTurns, Turn: stored.Turn, AttemptID: stored.AttemptID,
 		SessionAgent: stored.SessionAgent, SessionModel: stored.SessionModel, Keys: stored.Keys,
-		LastTurn: stored.LastTurn, Retry: stored.Retry,
+		LastTurn: stored.LastTurn, Retry: stored.Retry, Acted: stored.Acted,
 	}
 }
 

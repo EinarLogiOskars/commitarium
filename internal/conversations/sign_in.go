@@ -138,7 +138,7 @@ func (service *Service) retrySignIn(ctx context.Context, where chatRef, force bo
 		prompt = eventsPrompt(stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
-	_, err = service.startTurn(ctx, stored, settings, fmt.Sprintf("sign-in:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
+	_, err = service.rerunTurn(ctx, stored, settings, fmt.Sprintf("sign-in:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
 	return err
 }
 

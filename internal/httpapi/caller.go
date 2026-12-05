@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -40,6 +41,48 @@ func (callers Callers) RunToken(projectID, featureID string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// turnTokenPrefix starts a turn token, which names its attempt.
+const turnTokenPrefix = "turn."
+
+// TurnToken is the token Mayka's tool gets for one turn (ONE_MAYKA_PLAN.md,
+// Decision 2): it opens only POST /api/v1/assistant/act, for that attempt,
+// and the coordinator acts on it only while the attempt is a chat's running
+// turn. It carries the attempt, so the tool sends nothing else.
+func (callers Callers) TurnToken(attemptID string) string {
+	return turnTokenPrefix + attemptID + "." + callers.turnMAC(attemptID)
+}
+
+func (callers Callers) turnMAC(attemptID string) string {
+	mac := hmac.New(sha256.New, callers.owner)
+	mac.Write([]byte("commitarium-turn\x00" + attemptID))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// turnAttempt is the attempt a valid turn token names.
+func (callers Callers) turnAttempt(token string) (string, bool) {
+	rest, found := strings.CutPrefix(token, turnTokenPrefix)
+	cut := strings.LastIndex(rest, ".")
+	if !found || cut <= 0 {
+		return "", false
+	}
+	attemptID, mac := rest[:cut], rest[cut+1:]
+	if subtle.ConstantTimeCompare([]byte(mac), []byte(callers.turnMAC(attemptID))) != 1 {
+		return "", false
+	}
+	return attemptID, true
+}
+
+// actRoute is the one route a turn token opens.
+const actRoute = "/api/v1/assistant/act"
+
+type turnAttemptKey struct{}
+
+// turnAttemptOf is the attempt whose turn token let the request in.
+func turnAttemptOf(r *http.Request) (string, bool) {
+	attemptID, ok := r.Context().Value(turnAttemptKey{}).(string)
+	return attemptID, ok && attemptID != ""
+}
+
 // Guard wraps the coordinator's routes.
 func (callers Callers) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +99,12 @@ func (callers Callers) Guard(next http.Handler) http.Handler {
 		if subtle.ConstantTimeCompare([]byte(token), callers.owner) == 1 {
 			next.ServeHTTP(w, r)
 			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == actRoute && r.URL.RawPath == "" {
+			if attemptID, ok := callers.turnAttempt(token); ok {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), turnAttemptKey{}, attemptID)))
+				return
+			}
 		}
 		projectID, featureID, artifactRoute := runRoute(r)
 		if artifactRoute && subtle.ConstantTimeCompare([]byte(token), []byte(callers.RunToken(projectID, featureID))) == 1 {

@@ -793,6 +793,10 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		assistantWatcher.Apply = httpapi.AssistantActionApplier(handler)
 		assistantWatcher.SetUp = httpapi.ProjectSetUpper(handler)
 		assistantWatcher.Helpers = httpapi.HelperReader(handler)
+		watcher := assistantWatcher
+		assistantWatcher.Service.SetApplyNow(func(ctx context.Context, scope string) {
+			watcher.ApplyTaken(ctx, scope)
+		})
 		go assistantWatcher.Run(ctx)
 	}
 

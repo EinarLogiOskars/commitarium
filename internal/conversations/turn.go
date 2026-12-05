@@ -117,7 +117,25 @@ func (service *Service) startTurn(
 ) (Conversation, error) {
 	now := service.now()
 	stored.Retry, stored.Failure, stored.TurnStartedAt = nil, nil, &now
+	// A new prompt: what her tool did for the last one is done with.
+	stored.linkActedToLast()
+	stored.Acted = nil
 	return service.launchTurn(ctx, stored, settings, key, promptRole, prompt, prompt)
+}
+
+// rerunTurn runs the last prompt again, as asked or after a sign-in. What
+// her tool already did for it still counts, and she is told of it.
+func (service *Service) rerunTurn(
+	ctx context.Context, stored record, settings Settings, key, promptRole, prompt string,
+) (Conversation, error) {
+	now := service.now()
+	stored.Retry, stored.Failure, stored.TurnStartedAt = nil, nil, &now
+	stored.linkActedToLast()
+	told := prompt
+	if done := stored.alreadyActed(); done != "" {
+		told += "\n\n" + done
+	}
+	return service.launchTurn(ctx, stored, settings, key, promptRole, prompt, told)
 }
 
 // launchTurn runs a turn on prompt, a new one or a retry (retry.go).
@@ -288,9 +306,11 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		// The turn waits for its agent's login, its prompt kept.
 		logFailedTurn(stored.AttemptID, attempt.Result)
 		service.waitForSignIn(ctx, &stored, attempt.Result, now)
+		stored.linkActedToLast()
 	case usageLimited(attempt.Result):
 		logFailedTurn(stored.AttemptID, attempt.Result)
 		note(failureText(attempt.Result))
+		stored.linkActedToLast()
 		// The next turn starts a fresh provider session from the state.
 		stored.ProviderSessionID = ""
 		stored.Retry = nil
@@ -316,75 +336,15 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 			reply.Questions = asked(turn.Questions)
 		}
 		stored.Messages = append(stored.Messages, reply)
+		stored.linkActed(reply.ID)
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			for index, proposed := range turn.Actions {
-				if proposed.Type == featureartifact.AssistantStartPlanning && !service.maySuggestPlanning(ctx, stored) {
-					// Plan mode is suggested only in a Developer mode
-					// project chat that is not planning already.
+				if stored.actedOn(proposed) {
+					// She already acted on it with her tool during the turn.
 					continue
 				}
-				action := Action{
-					ID: fmt.Sprintf("act_%s_%d_%d", stored.idPart(), stored.Turn, index+1), MessageID: reply.ID,
-					AssistantAction: proposed, Status: ActionProposed, UpdatedAt: now,
-				}
-				switch proposed.Type {
-				case featureartifact.AssistantCreateWorkOrder:
-					proposed = withoutSkippedReviewer(proposed)
-				case featureartifact.AssistantStartWorkOrder:
-					proposed = service.withWorkOrderModels(ctx, stored.Scope, proposed)
-				}
-				switch {
-				case featureartifact.AppliedByTheApp(proposed.Type):
-					// The user's app applies the server's cards, the ones
-					// the user asked for at once: never taken here.
-					proposed.Take = false
-				case sentAtOnce(proposed.Type):
-					// An active goal's actions are not marked here: the
-					// watcher sees the goal when it looks, so stopping the
-					// goal stops them too.
-					proposed.Take = true
-				}
-				userTurn := stored.LastTurn != nil && stored.LastTurn.Role == "user"
-				if !userTurn {
-					// Only the user's message asks for anything: a turn
-					// woken by events, whose text may come from agents or
-					// pages, asks for nothing, so it cannot take over the
-					// user's work order or apply a server card at once
-					// (ADR-041).
-					// A deploy to the app's address is the exception: the
-					// user asks for those in her say ("deploy after each
-					// change"), which only their messages write, and a merge
-					// is what wakes her to do it. The app still refuses one
-					// that moves or drops an address.
-					if proposed.Type != featureartifact.AssistantDeployApp {
-						proposed.Asked = false
-					}
-					if proposed.Type == featureartifact.AssistantSetSay ||
-						proposed.Type == featureartifact.AssistantDropGoalItem {
-						// Her say and the goal the user handed her follow
-						// what the user tells her, never what happened.
-						continue
-					}
-				}
-				if proposed.Type == featureartifact.AssistantSetSay &&
-					proposed.Level == featureartifact.SayBuildEverything && !proposed.Asked {
-					// A raise the user did not plainly ask for is a card
-					// (HardLimit); shown as one from the start.
-					proposed.Take = false
-				}
-				if stored.Scope == TopLevel && (proposed.Type == featureartifact.AssistantSetSay ||
-					proposed.Type == featureartifact.AssistantDropGoalItem) {
-					// A say and a goal belong to a project; outside one
-					// there is nothing to apply them to.
-					continue
-				}
-				action.AssistantAction = proposed
-				for _, model := range []string{proposed.LeadModel, proposed.ReviewerModel, proposed.LeadPlanModel, proposed.ReviewerPlanModel} {
-					if service.RequiresApproval(ctx, model) {
-						action.Premium = append(action.Premium, model)
-					}
-				}
-				stored.Actions = append(stored.Actions, action)
+				service.admit(ctx, &stored, proposed,
+					fmt.Sprintf("act_%s_%d_%d", stored.idPart(), stored.Turn, index+1), reply.ID, now)
 			}
 			if turn.Notes != "" {
 				stored.Notes = turn.Notes
@@ -805,3 +765,77 @@ func planProject(developer bool) string {
 const appInstructions = `
 
 This project is an app the user uses, not develops. Answer in results, not process: for what you take, say what you are changing ("Making the buttons blue…") and that the app reloads when it is done; for what you ask for, say what you suggest and that it starts when they approve it ("I can make the buttons blue; approve it below and the app reloads when it's done"). Mention work orders only when the user asks. Ask the user only about the product, never about steps or models.`
+
+// admit records one action Mayka proposed, at the end of her turn or with her
+// tool during it (act.go), under the rules every proposal follows. It
+// reports whether the action was recorded.
+func (service *Service) admit(ctx context.Context, stored *record, proposed featureartifact.AssistantAction,
+	id, messageID string, now time.Time) bool {
+	if proposed.Type == featureartifact.AssistantStartPlanning && !service.maySuggestPlanning(ctx, *stored) {
+		// Plan mode is suggested only in a Developer mode
+		// project chat that is not planning already.
+		return false
+	}
+	action := Action{
+		ID: id, MessageID: messageID, AssistantAction: proposed, Status: ActionProposed, UpdatedAt: now,
+	}
+	switch proposed.Type {
+	case featureartifact.AssistantCreateWorkOrder:
+		proposed = withoutSkippedReviewer(proposed)
+	case featureartifact.AssistantStartWorkOrder:
+		proposed = service.withWorkOrderModels(ctx, stored.Scope, proposed)
+	}
+	switch {
+	case featureartifact.AppliedByTheApp(proposed.Type):
+		// The user's app applies the server's cards, the ones
+		// the user asked for at once: never taken here.
+		proposed.Take = false
+	case sentAtOnce(proposed.Type):
+		// An active goal's actions are not marked here: the
+		// watcher sees the goal when it looks, so stopping the
+		// goal stops them too.
+		proposed.Take = true
+	}
+	userTurn := stored.LastTurn != nil && stored.LastTurn.Role == "user"
+	if !userTurn {
+		// Only the user's message asks for anything: a turn
+		// woken by events, whose text may come from agents or
+		// pages, asks for nothing, so it cannot take over the
+		// user's work order or apply a server card at once
+		// (ADR-041).
+		// A deploy to the app's address is the exception: the
+		// user asks for those in her say ("deploy after each
+		// change"), which only their messages write, and a merge
+		// is what wakes her to do it. The app still refuses one
+		// that moves or drops an address.
+		if proposed.Type != featureartifact.AssistantDeployApp {
+			proposed.Asked = false
+		}
+		if proposed.Type == featureartifact.AssistantSetSay ||
+			proposed.Type == featureartifact.AssistantDropGoalItem {
+			// Her say and the goal the user handed her follow
+			// what the user tells her, never what happened.
+			return false
+		}
+	}
+	if proposed.Type == featureartifact.AssistantSetSay &&
+		proposed.Level == featureartifact.SayBuildEverything && !proposed.Asked {
+		// A raise the user did not plainly ask for is a card
+		// (HardLimit); shown as one from the start.
+		proposed.Take = false
+	}
+	if stored.Scope == TopLevel && (proposed.Type == featureartifact.AssistantSetSay ||
+		proposed.Type == featureartifact.AssistantDropGoalItem) {
+		// A say and a goal belong to a project; outside one
+		// there is nothing to apply them to.
+		return false
+	}
+	action.AssistantAction = proposed
+	for _, model := range []string{proposed.LeadModel, proposed.ReviewerModel, proposed.LeadPlanModel, proposed.ReviewerPlanModel} {
+		if service.RequiresApproval(ctx, model) {
+			action.Premium = append(action.Premium, model)
+		}
+	}
+	stored.Actions = append(stored.Actions, action)
+	return true
+}

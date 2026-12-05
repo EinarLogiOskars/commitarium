@@ -121,6 +121,8 @@ func (service *Service) failTurn(stored *record, kind failureKind, reason string
 		stored.Retry = retry
 		stored.Status = StatusRunning
 		stored.UpdatedAt = now
+		// Her tool's cards show while the retry waits.
+		stored.linkActedToLast()
 		return
 	}
 	stored.Retry = nil
@@ -129,6 +131,7 @@ func (service *Service) failTurn(stored *record, kind failureKind, reason string
 		Text: "Mayka couldn't finish her reply: " + plainFailure(kind, reason),
 	}
 	stored.Messages = append(stored.Messages, message)
+	stored.linkActed(message.ID)
 	stored.Failure = &TurnFailure{MessageID: message.ID, Detail: reason}
 	stored.Status = StatusIdle
 	stored.UpdatedAt = now
@@ -188,6 +191,9 @@ func (service *Service) retryDue(ctx context.Context, stored record) (record, er
 	if retry.Correction != "" {
 		prompt += "\n\n" + correctionPrompt(retry.Correction)
 	}
+	if done := stored.alreadyActed(); done != "" {
+		prompt += "\n\n" + done
+	}
 	key := fmt.Sprintf("retry:%d:%d", stored.Turn, retry.Count)
 	if _, err := service.launchTurn(ctx, stored, settings, key, stored.LastTurn.Role, stored.LastTurn.Prompt, prompt); err != nil {
 		return stored, err
@@ -225,5 +231,5 @@ func (service *Service) RetryTurn(ctx context.Context, scope string) (Conversati
 		prompt = eventsPrompt(stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
-	return service.startTurn(ctx, stored, settings, fmt.Sprintf("retry-turn:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
+	return service.rerunTurn(ctx, stored, settings, fmt.Sprintf("retry-turn:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
 }

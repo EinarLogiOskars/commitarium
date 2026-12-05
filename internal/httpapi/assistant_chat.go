@@ -27,6 +27,7 @@ import (
 // ConversationService is the assistant (ASSISTANT_PLAN.md): conversations at
 // the top level and per project, its settings, and the actions it proposes.
 type ConversationService interface {
+	Act(ctx context.Context, attemptID string, action featureartifact.AssistantAction) (string, error)
 	Settings(ctx context.Context) (conversations.Settings, error)
 	RequiresApproval(ctx context.Context, model string) bool
 	SaveSettings(ctx context.Context, settings conversations.Settings) (conversations.Settings, error)
@@ -1225,5 +1226,36 @@ func appsPageResult(how string) string {
 		return "Turning the apps page on, behind company sign-in."
 	default:
 		return "Turning the apps page on, behind its password."
+	}
+}
+
+// actHandler is Mayka's tool during her turn (ONE_MAYKA_PLAN.md, Decision
+// 2): one action, applied as a watcher look would, answered with what became
+// of it. Only a turn token reaches it (Callers.TurnToken).
+func (api *API) actHandler(w http.ResponseWriter, r *http.Request) {
+	attemptID, ok := turnAttemptOf(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "this needs a turn's token")
+		return
+	}
+	var action featureartifact.AssistantAction
+	if !decodeSingleJSON(w, r, &action) {
+		return
+	}
+	if strings.TrimSpace(string(action.Type)) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_action", "the action needs a type")
+		return
+	}
+	result, err := api.conversations.Act(r.Context(), attemptID, action)
+	switch {
+	case errors.Is(err, conversations.ErrNotHerTurn):
+		writeError(w, http.StatusConflict, "not_running_turn", "this turn has ended; list what is left at the end of your turn")
+	case errors.Is(err, conversations.ErrInvalid):
+		writeError(w, http.StatusBadRequest, "invalid_action", err.Error())
+	case err != nil:
+		log.Printf("act for attempt %q: %v", attemptID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "the action could not be recorded")
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"result": result}, "act")
 	}
 }
