@@ -930,34 +930,96 @@ func (stored record) everyAction() []Action {
 	return append(slices.Clone(stored.Actions), stored.elsewhere...)
 }
 
-// routeWorkOrder names the chat an event about a work order goes to
-// (ADR-038): the chat whose action created it, or else started it; for
-// work an autopilot goal drives, the chat that started the goal; otherwise
-// "", the most recently used chat. An archived chat gets none.
-func routeWorkOrder(chats []chatState, goal *Goal, workOrderID string) string {
-	open := func(id string) bool {
+// route is where an event goes: a scope's chat, "" for its most recently
+// used one.
+type route struct{ scope, chat string }
+
+// eventsFor is what routing a project's events reads: the project's chats
+// and goal, and, when it is in a workspace whose chats exist, that
+// workspace and its chats.
+type eventsFor struct {
+	project    string
+	chats      []chatState
+	goal       *Goal
+	group      string
+	groupChats []chatState
+}
+
+// routeWorkOrder names the chat an event about a project's work order goes
+// to (ADR-038, ONE_MAYKA_PLAN.md W3): the chat whose action created it, or
+// else started it, in the project's chats or in its workspace's, where an
+// action naming the project started it; for work an autopilot goal drives,
+// the chat that started the goal; otherwise the most recently used chat of
+// the project, or, when the project has no open chat and is in a
+// workspace, of the workspace. An archived chat gets none.
+func routeWorkOrder(at eventsFor, workOrderID string) route {
+	open := func(chats []chatState, id string) bool {
 		return slices.ContainsFunc(chats, func(chat chatState) bool { return chat.ID == id && !chat.Archived })
 	}
 	for _, kind := range []featureartifact.AssistantActionType{
 		featureartifact.AssistantCreateWorkOrder, featureartifact.AssistantStartWorkOrder,
 	} {
-		found, at := "", time.Time{}
-		for _, chat := range chats {
-			for _, action := range chat.Actions {
-				if action.Type == kind && action.Status == ActionApplied && action.WorkOrderID == workOrderID &&
-					!action.UpdatedAt.Before(at) {
-					found, at = chat.ID, action.UpdatedAt
+		found, when := route{}, time.Time{}
+		look := func(scope string, chats []chatState, mine func(Action) bool) {
+			for _, chat := range chats {
+				for _, action := range chat.Actions {
+					if action.Type == kind && action.Status == ActionApplied && action.WorkOrderID == workOrderID &&
+						mine(action) && !action.UpdatedAt.Before(when) {
+						found, when = route{scope, chat.ID}, action.UpdatedAt
+					}
 				}
 			}
 		}
-		if found != "" && open(found) {
+		look(at.project, at.chats, func(Action) bool { return true })
+		look(at.group, at.groupChats, func(action Action) bool { return action.ProjectID == at.project })
+		in := at.chats
+		if found.scope != at.project {
+			in = at.groupChats
+		}
+		if found.chat != "" && open(in, found.chat) {
 			return found
 		}
 	}
-	if goal != nil && goal.Chat != "" && open(goal.Chat) && goal.drives(workOrderID) {
-		return goal.Chat
+	if at.goal != nil && at.goal.Chat != "" && open(at.chats, at.goal.Chat) && at.goal.drives(workOrderID) {
+		return route{at.project, at.goal.Chat}
 	}
-	return ""
+	return at.recent()
+}
+
+// recent is where a project's events with no chat of their own go: its
+// most recently used chat, or its workspace's when it has no open chat of
+// its own and is in one (W3).
+func (at eventsFor) recent() route {
+	if at.group != "" && !slices.ContainsFunc(at.chats, func(chat chatState) bool { return !chat.Archived }) {
+		return route{at.group, ""}
+	}
+	return route{at.project, ""}
+}
+
+// eventsOf reads what routing a project's events needs, but its own chats
+// and goal, which the caller reads under its lock.
+func (service *Service) eventsOf(ctx context.Context, scope string) eventsFor {
+	at := eventsFor{project: scope}
+	if at.group = service.groupOf(ctx, scope); at.group != "" {
+		if chats, err := service.chatsOf(at.group); err == nil {
+			at.groupChats = chats
+		} else {
+			at.group = ""
+		}
+	}
+	return at
+}
+
+// eventsAt reads all of what routing a project's events needs.
+func (service *Service) eventsAt(ctx context.Context, scope string) (eventsFor, error) {
+	at := service.eventsOf(ctx, scope)
+	shared, err := service.sharedOf(scope)
+	if err != nil {
+		return at, err
+	}
+	at.goal = shared.Goal
+	at.chats, err = service.chatsOf(scope)
+	return at, err
 }
 
 // goalChat names the chat autopilot's own events go to: the one that

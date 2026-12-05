@@ -118,7 +118,11 @@ func (api *API) applyPlanProject(w http.ResponseWriter, r *http.Request, scope s
 	}
 	if conversations.IsGroup(scope) {
 		path := "/api/v1/projects/" + url.PathEscape(projectID) + "/group"
-		if err := api.callOwn(r.Context(), http.MethodPut, path, "", projectGroupRequest{GroupID: scope}, nil); err != nil {
+		// Joining is part of creating it, not a raise: it follows the
+		// workspace's level from here, but nothing is built until the user
+		// says so.
+		joining := context.WithValue(r.Context(), ownSetup{}, true)
+		if err := api.callOwn(joining, http.MethodPut, path, "", projectGroupRequest{GroupID: scope}, nil); err != nil {
 			writeError(w, http.StatusBadGateway, "project_not_started",
 				fmt.Sprintf("the project %q was created, but it could not join the workspace: %v", action.Title, err))
 			return "", "", false

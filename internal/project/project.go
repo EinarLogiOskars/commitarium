@@ -16,8 +16,11 @@ type Project struct {
 	AssistantMode AssistantMode
 	// GroupID is the workspace the project belongs to (ONE_MAYKA_PLAN.md,
 	// Decision 3); empty when it is in none.
-	GroupID        string
-	DialogueLimits DialogueLimits
+	GroupID string
+	// GroupAssistantMode is the level of its workspace's say, read with the
+	// project, which an unset AssistantMode follows; empty outside one.
+	GroupAssistantMode AssistantMode
+	DialogueLimits     DialogueLimits
 	// AgentProviders and AgentModels are deprecated (ADR-027): projects no
 	// longer choose agents or models for new work. New projects leave them
 	// zero; older ones keep what they stored, which nothing uses as a default.

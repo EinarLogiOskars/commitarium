@@ -384,19 +384,30 @@ func (stored *record) propose(helper Helper, text string, take bool, now time.Ti
 }
 
 // writing reports whether a helper the assistant started still works on the
-// work order, or waits to start again after a sign-in.
+// work order, or waits to start again after a sign-in: one of the
+// project's, or one its workspace's chat started for it (W3).
 func (stored record) writing(workOrderID string) bool {
-	return slices.ContainsFunc(stored.Helpers, func(helper Helper) bool {
+	return slices.ContainsFunc(stored.everyHelper(), func(helper Helper) bool {
 		return helper.WorkOrderID == workOrderID && (!helper.Done || helper.SignIn != "")
 	})
 }
 
 // designing reports whether the stack designer still works on the stack, or
-// waits to start again after a sign-in.
+// waits to start again after a sign-in, wherever it was started for the
+// project.
 func (stored record) designing() bool {
-	return slices.ContainsFunc(stored.Helpers, func(helper Helper) bool {
+	return slices.ContainsFunc(stored.everyHelper(), func(helper Helper) bool {
 		return helper.Kind == HelperStack && (!helper.Done || helper.SignIn != "")
 	})
+}
+
+// everyHelper are the project's helpers and, when loaded, those its
+// workspace's chats started for it.
+func (stored record) everyHelper() []Helper {
+	if len(stored.groupHelpers) == 0 {
+		return stored.Helpers
+	}
+	return append(slices.Clone(stored.Helpers), stored.groupHelpers...)
 }
 
 func capitalized(text string) string {

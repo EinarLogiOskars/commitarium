@@ -93,6 +93,50 @@ func TestGroupStoreKeepsWorkspacesAndTheirProjects(t *testing.T) {
 	}
 }
 
+// A project that sets no level reads its workspace's with it, and follows a
+// change to it; one that set its own keeps it; outside a workspace an unset
+// level is Ask first (W3).
+func TestAProjectReadsItsWorkspacesLevel(t *testing.T) {
+	projects := newTestProjectStore(t)
+	groups := NewGroupStore(projects.db)
+	ctx := t.Context()
+	now := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
+	newTestProject(t, projects, "prj_api", now)
+	newTestProject(t, projects, "prj_ui", now.Add(time.Second))
+	if err := groups.Create(ctx, group.Group{ID: "grp_shop", Name: "Shop", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projects.UpdateAssistantMode(ctx, "prj_ui", project.AssistantModeAssists); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"prj_api", "prj_ui"} {
+		if err := groups.SetProjectGroup(ctx, id, "grp_shop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := groups.SetAssistantMode(ctx, "grp_shop", project.AssistantModeBuilds, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := groups.SetAssistantMode(ctx, "grp_missing", project.AssistantModeBuilds, now); !errors.Is(err, group.ErrNotFound) {
+		t.Fatalf("a missing workspace's say: %v", err)
+	}
+	api, _ := projects.GetByID(ctx, "prj_api")
+	ui, _ := projects.GetByID(ctx, "prj_ui")
+	if !api.FollowsGroup() || !api.BuildsEverything() || ui.FollowsGroup() || ui.BuildsEverything() {
+		t.Fatalf("api %+v, ui %+v", api, ui)
+	}
+	listed, err := projects.List(ctx)
+	if err != nil || len(listed) != 2 || !listed[0].BuildsEverything() {
+		t.Fatalf("listed = %+v err=%v", listed, err)
+	}
+	if err := groups.SetProjectGroup(ctx, "prj_api", ""); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := projects.GetByID(ctx, "prj_api"); out.FollowsGroup() || out.Assistant() != project.AssistantModeAssists {
+		t.Fatalf("moved out: %+v", out)
+	}
+}
+
 // The foreign key moves projects out too, for a group deleted by hand.
 func TestDeletingAGroupRowMovesItsProjectsOut(t *testing.T) {
 	projects := newTestProjectStore(t)

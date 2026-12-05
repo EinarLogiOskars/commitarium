@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
@@ -25,14 +26,32 @@ type GroupService interface {
 	RenameGroup(ctx context.Context, id, name string) (group.Group, error)
 	DeleteGroup(ctx context.Context, id string) error
 	MoveProject(ctx context.Context, projectID, groupID string) error
+	SetAssistantMode(ctx context.Context, id string, mode project.AssistantMode) (group.Group, error)
 }
 
 type groupResponse struct {
 	ID            string                `json:"id"`
 	Name          string                `json:"name"`
 	AssistantMode project.AssistantMode `json:"assistant_mode"`
-	CreatedAt     time.Time             `json:"created_at"`
-	UpdatedAt     time.Time             `json:"updated_at"`
+	// SayWords are Mayka's own words in the workspace's say, which its
+	// projects read beside their own.
+	SayWords  string    `json:"say_words,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// sayReader reads Mayka's words in a scope's say.
+type sayReader interface {
+	SayOf(scope string) conversations.Say
+}
+
+// groupResponse is a workspace with its say's words, where they can be read.
+func (api *API) groupResponse(stored group.Group) groupResponse {
+	response := newGroupResponse(stored)
+	if reader, ok := api.conversations.(sayReader); ok {
+		response.SayWords = reader.SayOf(stored.ID).Words
+	}
+	return response
 }
 
 func newGroupResponse(stored group.Group) groupResponse {
@@ -58,6 +77,7 @@ func (api *API) registerGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/groups", api.createGroupHandler)
 	mux.HandleFunc("GET /api/v1/groups/{id}", api.getGroupHandler)
 	mux.HandleFunc("PUT /api/v1/groups/{id}/name", api.renameGroupHandler)
+	mux.HandleFunc("PUT /api/v1/groups/{id}/say", api.setGroupSayHandler)
 	mux.HandleFunc("DELETE /api/v1/groups/{id}", api.deleteGroupHandler)
 	// A project's workspace: PUT moves it in (out of any other), DELETE
 	// moves it out. It answers the project.
@@ -88,7 +108,7 @@ func (api *API) listGroupsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	response := make([]groupResponse, 0, len(groups))
 	for _, stored := range groups {
-		response = append(response, newGroupResponse(stored))
+		response = append(response, api.groupResponse(stored))
 	}
 	writeJSON(w, http.StatusOK, response, "workspaces")
 }
@@ -112,7 +132,7 @@ func (api *API) getGroupHandler(w http.ResponseWriter, r *http.Request) {
 		writeGroupError(w, err, "get workspace "+r.PathValue("id"))
 		return
 	}
-	writeJSON(w, http.StatusOK, newGroupResponse(stored), "workspace")
+	writeJSON(w, http.StatusOK, api.groupResponse(stored), "workspace")
 }
 
 func (api *API) renameGroupHandler(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +145,7 @@ func (api *API) renameGroupHandler(w http.ResponseWriter, r *http.Request) {
 		writeGroupError(w, err, "rename workspace "+r.PathValue("id"))
 		return
 	}
-	writeJSON(w, http.StatusOK, newGroupResponse(renamed), "workspace")
+	writeJSON(w, http.StatusOK, api.groupResponse(renamed), "workspace")
 }
 
 // deleteGroupHandler deletes a workspace: its projects stay, moved out, and
@@ -156,8 +176,17 @@ func (api *API) moveProjectOutOfGroupHandler(w http.ResponseWriter, r *http.Requ
 	api.moveProject(w, r, "")
 }
 
+// moveProject moves a project in or out. A project that set its own level
+// keeps it; one that set none follows its new workspace's, and is handed to
+// Mayka when that is Build everything (raised), unless the move is part of
+// Commitarium creating it (ownSetup).
 func (api *API) moveProject(w http.ResponseWriter, r *http.Request, groupID string) {
 	projectID := r.PathValue("id")
+	before, err := api.projects.GetByID(r.Context(), projectID)
+	if err != nil {
+		writeGroupError(w, err, "read project "+projectID)
+		return
+	}
 	if err := api.groups.MoveProject(r.Context(), projectID, groupID); err != nil {
 		writeGroupError(w, err, "move project "+projectID)
 		return
@@ -167,5 +196,99 @@ func (api *API) moveProject(w http.ResponseWriter, r *http.Request, groupID stri
 		writeGroupError(w, err, "read moved project "+projectID)
 		return
 	}
+	if !inOwnSetup(r.Context()) {
+		moved = api.raised(r.Context(), before, moved)
+	}
 	writeJSON(w, http.StatusOK, newProjectResponse(moved), "project")
+}
+
+// handOverMarker records when a workspace's say became Build everything.
+type handOverMarker interface {
+	MarkHandedOver(ctx context.Context, scope string) error
+}
+
+// groupSayRequest sets a workspace's say: its level, her words, or both.
+type groupSayRequest struct {
+	AssistantMode project.AssistantMode `json:"assistant_mode"`
+	Words         *string               `json:"words"`
+}
+
+// setGroupSayHandler sets the workspace's say from its settings: the level
+// its projects without their own follow, and her words, which they read
+// beside their own (W3). Raising the level hands every project that follows
+// it to Mayka, as raising a project's own does.
+func (api *API) setGroupSayHandler(w http.ResponseWriter, r *http.Request) {
+	request := groupSayRequest{}
+	if !decodeSingleJSON(w, r, &request) {
+		return
+	}
+	if request.AssistantMode == "" && request.Words == nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "assistant_mode or words is required")
+		return
+	}
+	if request.AssistantMode != "" && !request.AssistantMode.IsValid() {
+		writeError(w, http.StatusBadRequest, "invalid_assistant_mode", "assistant_mode must be builds or assists")
+		return
+	}
+	stored, err := api.setGroupSay(r.Context(), r.PathValue("id"), request.AssistantMode, request.Words)
+	if err != nil {
+		if errors.Is(err, errAssistantModeUnavailable) {
+			writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "the workspace's say cannot be kept")
+			return
+		}
+		if errors.Is(err, conversations.ErrInvalid) {
+			writeConversationError(w, err)
+			return
+		}
+		writeGroupError(w, err, "set the say of workspace "+r.PathValue("id"))
+		return
+	}
+	writeJSON(w, http.StatusOK, api.groupResponse(stored), "workspace")
+}
+
+// setGroupSay sets a workspace's level (unless mode is empty) and her words
+// (unless nil), from its settings or her set_say in its chat.
+func (api *API) setGroupSay(ctx context.Context, groupID string, mode project.AssistantMode, words *string) (group.Group, error) {
+	stored, err := api.groups.GetGroup(ctx, groupID)
+	if err != nil {
+		return group.Group{}, err
+	}
+	if words != nil {
+		keeper, ok := api.conversations.(sayKeeper)
+		if !ok {
+			return group.Group{}, errAssistantModeUnavailable
+		}
+		if err := keeper.SetSay(ctx, groupID, *words); err != nil {
+			return group.Group{}, err
+		}
+	}
+	if mode == "" || mode == stored.AssistantMode {
+		return stored, nil
+	}
+	// The projects that follow it, as they were, to tell which it raises.
+	projects, err := api.projects.List(ctx)
+	if err != nil {
+		return group.Group{}, err
+	}
+	updated, err := api.groups.SetAssistantMode(ctx, groupID, mode)
+	if err != nil {
+		return group.Group{}, err
+	}
+	if marker, ok := api.conversations.(handOverMarker); ok && mode == project.AssistantModeBuilds {
+		// Cards dismissed in its chats before no longer stand.
+		if err := marker.MarkHandedOver(ctx, groupID); err != nil {
+			log.Printf("mark workspace %s handed over: %v", groupID, err)
+		}
+	}
+	for _, member := range projects {
+		if member.GroupID != groupID || !member.FollowsGroup() {
+			continue
+		}
+		before := member
+		before.GroupAssistantMode = stored.AssistantMode
+		after := member
+		after.GroupAssistantMode = updated.AssistantMode
+		api.raised(ctx, before, after)
+	}
+	return updated, nil
 }

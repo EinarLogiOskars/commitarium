@@ -85,6 +85,25 @@ func (s *GroupStore) Rename(ctx context.Context, id, name string, at time.Time) 
 	return s.GetByID(ctx, id)
 }
 
+// SetAssistantMode sets the level of a group's say, which its projects
+// without their own follow.
+func (s *GroupStore) SetAssistantMode(ctx context.Context, id string, mode project.AssistantMode, at time.Time) (group.Group, error) {
+	if !mode.IsValid() {
+		return group.Group{}, project.ErrInvalidAssistantMode
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE groups SET assistant_mode = ?, updated_at = ? WHERE id = ?`,
+		mode, at.UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return group.Group{}, fmt.Errorf("set the say of workspace %q: %w", id, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return group.Group{}, fmt.Errorf("read say count for workspace %q: %w", id, err)
+	} else if changed == 0 {
+		return group.Group{}, group.ErrNotFound
+	}
+	return s.GetByID(ctx, id)
+}
+
 // Delete removes a group. Its projects move out with it: the foreign key
 // sets their group_id to NULL, and the update here says so plainly too, so
 // the move does not hang on the connection's foreign-key setting.

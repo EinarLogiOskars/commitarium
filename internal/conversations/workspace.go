@@ -133,7 +133,8 @@ func (service *Service) groupTargets(ctx context.Context, group string) []string
 }
 
 // readProject reads a project's actions as readEvery does, with those its
-// workspace's chats name it in among the other chats' (elsewhere).
+// workspace's chats name it in among the other chats' (elsewhere), and the
+// helpers they started for it (groupHelpers).
 func (service *Service) readProject(ctx context.Context, scope string) (record, error) {
 	stored, err := service.readEvery(scope)
 	if err != nil {
@@ -144,6 +145,11 @@ func (service *Service) readProject(ctx context.Context, scope string) (record, 
 			for _, action := range shared.everyAction() {
 				if action.ProjectID == scope {
 					stored.elsewhere = append(stored.elsewhere, action)
+				}
+			}
+			for _, helper := range shared.Helpers {
+				if helper.ProjectID == scope {
+					stored.groupHelpers = append(stored.groupHelpers, helper)
 				}
 			}
 		}

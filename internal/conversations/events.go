@@ -124,10 +124,20 @@ func (watcher Watcher) Tick(ctx context.Context) {
 	watcher.Service.RetryDueSignIns(ctx)
 	// No projects at all means records that are missing, as during a failed
 	// restore, not that every project was deleted: their chats must survive.
-	if projects, err := watcher.Service.config.Projects.List(ctx); err != nil || len(projects) == 0 {
+	projects, err := watcher.Service.config.Projects.List(ctx)
+	if err != nil || len(projects) == 0 {
 		return
 	}
-	for _, scope := range watcher.Service.projectScopes() {
+	groups := watcher.Service.groupScopes()
+	scopes := watcher.Service.projectScopes()
+	// A workspace's project with no chats of its own is watched too: its
+	// events go to the workspace's chats (W3).
+	for _, member := range projects {
+		if member.GroupID != "" && slices.Contains(groups, member.GroupID) && !slices.Contains(scopes, member.ID) {
+			scopes = append(scopes, member.ID)
+		}
+	}
+	for _, scope := range scopes {
 		if watcher.Service.forgetIfDeleted(ctx, scope) {
 			continue
 		}
@@ -144,7 +154,7 @@ func (watcher Watcher) Tick(ctx context.Context) {
 	// A workspace's chats have no project's work of their own, but like the
 	// top level's they hear their helpers and queued messages, and what they
 	// take on their projects applies in those projects' looks.
-	for _, scope := range watcher.Service.groupScopes() {
+	for _, scope := range groups {
 		if watcher.Service.forgetIfDeleted(ctx, scope) {
 			continue
 		}
@@ -408,6 +418,11 @@ func (watcher Watcher) snapshot(ctx context.Context, projectID string) (view, er
 			seen.Plan = &current.Plan
 		}
 	}
+	if watcher.Features == nil {
+		// A watcher that cannot read work orders sees none.
+		seen.Work = map[string]work{}
+		return seen, nil
+	}
 	features, err := watcher.Features.List(ctx, projectID)
 	if err != nil {
 		return view{}, err
@@ -642,7 +657,10 @@ func (service *Service) observe(
 	}
 	current := seen.Work
 	driving := service.buildsEverything(ctx, scope)
-	routed := map[string][]Event{}
+	// Its workspace's chats are read first: the service lock below is not
+	// taken twice.
+	at := service.eventsOf(ctx, scope)
+	routed := map[route][]Event{}
 	// before keeps the signatures the events replaced, so a chat that could
 	// not be told hears of them on the next look instead of never.
 	before := map[string]string{}
@@ -661,9 +679,10 @@ func (service *Service) observe(
 		if err != nil {
 			return changed
 		}
+		at.chats, at.goal = chats, shared.Goal
 		for _, event := range events {
-			chat := routeWorkOrder(chats, shared.Goal, event.WorkOrderID)
-			routed[chat] = append(routed[chat], event)
+			where := routeWorkOrder(at, event.WorkOrderID)
+			routed[where] = append(routed[where], event)
 		}
 		driving = driving || shared.Goal.active()
 		if shared.Goal.active() && seen.Plan != nil {
@@ -677,7 +696,8 @@ func (service *Service) observe(
 				}) {
 					chat = shared.Goal.Chat
 				}
-				routed[chat] = append(routed[chat], Event{Text: "Autopilot finished: " + shared.Goal.Title + " is done.", Wake: true})
+				where := route{scope, chat}
+				routed[where] = append(routed[where], Event{Text: "Autopilot finished: " + shared.Goal.Title + " is done.", Wake: true})
 			}
 			changed = changed || before != fmt.Sprint(shared.Goal.Items) || !shared.Goal.active()
 		}
@@ -686,18 +706,49 @@ func (service *Service) observe(
 	if err != nil {
 		return err
 	}
-	chats := make([]string, 0, len(routed))
-	for chat := range routed {
-		chats = append(chats, chat)
+	wheres := make([]route, 0, len(routed))
+	for where := range routed {
+		wheres = append(wheres, where)
 	}
-	slices.Sort(chats)
-	for _, chat := range chats {
-		if err := service.tell(scope, chat, routed[chat], driving); err != nil {
-			service.forgetSeen(scope, routed[chat], before)
+	slices.SortFunc(wheres, func(a, b route) int {
+		return strings.Compare(a.scope+"/"+a.chat, b.scope+"/"+b.chat)
+	})
+	toGroup := false
+	for _, where := range wheres {
+		events := routed[where]
+		if where.scope != scope {
+			// A workspace's chat hears of many projects: each line names
+			// its own.
+			toGroup = true
+			events = slices.Clone(events)
+			for index := range events {
+				events[index].Text = service.aboutProject(ctx, scope, events[index].Text)
+				if events[index].Driven != "" {
+					events[index].Driven = service.aboutProject(ctx, scope, events[index].Driven)
+				}
+			}
+		}
+		if err := service.tell(where.scope, where.chat, events, driving); err != nil {
+			service.forgetSeen(scope, routed[where], before)
+			return err
+		}
+	}
+	if toGroup {
+		if err := service.wakeChats(ctx, at.group); err != nil {
 			return err
 		}
 	}
 	return service.wakeChats(ctx, scope)
+}
+
+// aboutProject has a line told in a workspace's chat name the project it is
+// about (W3).
+func (service *Service) aboutProject(ctx context.Context, projectID, text string) string {
+	name := projectID
+	if stored, err := service.config.Projects.GetByID(ctx, projectID); err == nil {
+		name = fmt.Sprintf("“%s” (%s)", stored.Name, projectID)
+	}
+	return "In " + name + ": " + text
 }
 
 // forgetSeen puts back what the watcher saw of work orders whose events a
@@ -748,7 +799,7 @@ func (service *Service) startWaitingTurn(ctx context.Context, stored record, set
 	if len(stored.Queued) == 0 {
 		// What happened and how things stand, never what to do: her rules
 		// and her say decide that (ADR-041).
-		prompt := eventsPrompt(stored.PendingEvents)
+		prompt := eventsPrompt(stored.Scope, stored.PendingEvents)
 		stored.PendingEvents = nil
 		_, err := service.startTurn(ctx, stored, settings, key, "event", prompt)
 		return err
@@ -765,7 +816,7 @@ func (service *Service) startWaitingTurn(ctx context.Context, stored record, set
 	stored.Queued = nil
 	prompt := "The user says:\n" + strings.Join(texts, "\n\n")
 	if len(stored.PendingEvents) > 0 {
-		prompt = eventsPrompt(stored.PendingEvents) + "\n\n" + prompt
+		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
 	_, err := service.startTurn(ctx, stored, settings, "queued:"+key, "user", prompt)
@@ -786,40 +837,55 @@ func sameSignatures(a, b map[string]string) bool {
 
 // Report tells a project's assistant about something Commitarium saw outside
 // the project's work, such as an app that failed to start, and wakes it. A
-// project whose conversation was never started has nobody to tell.
-func (service *Service) Report(_ context.Context, scope, text string) error {
+// project whose conversation was never started has nobody to tell, unless
+// it is in a workspace, whose chat hears it, naming the project (W3).
+func (service *Service) Report(ctx context.Context, scope, text string) error {
 	text = strings.TrimSpace(text)
 	if !inProject(scope) || text == "" {
 		return ErrNotFound
 	}
-	if chats, err := service.chatsOf(scope); err != nil || len(chats) == 0 {
-		return err
-	}
-	stored, done, err := service.open(scope, "")
-	if err != nil {
+	at, err := service.eventsAt(ctx, scope)
+	if err != nil || (len(at.chats) == 0 && at.group == "") {
 		return err
 	}
 	// A new app's preview fails until its setup creates the stack; the launch
 	// moves along by itself, so the assistant is not woken over it.
-	if strings.HasPrefix(text, PreviewFailure) && stored.launching() {
-		done()
+	if shared, err := service.sharedOf(scope); err != nil {
+		return err
+	} else if strings.HasPrefix(text, PreviewFailure) && shared.Launch != nil && shared.Launch.Stage != LaunchBuilding {
 		return nil
+	}
+	where, heard := at.recent(), text
+	if where.scope != scope {
+		heard = service.aboutProject(ctx, scope, text)
+	}
+	stored, done, err := service.open(where.scope, where.chat)
+	if err != nil {
+		return err
 	}
 	// The same report from two windows is told once.
 	if count := len(stored.Messages); count > 0 && stored.Messages[count-1].Role == "event" &&
-		stored.Messages[count-1].Text == text {
+		stored.Messages[count-1].Text == heard {
 		done()
 		return nil
 	}
 	now := service.now()
-	stored.addEvent(text, now)
-	stored.PendingEvents = append(stored.PendingEvents, text)
-	if strings.HasPrefix(text, PreviewFailure) {
+	stored.addEvent(heard, now)
+	stored.PendingEvents = append(stored.PendingEvents, heard)
+	failed := strings.HasPrefix(text, PreviewFailure)
+	if failed && where.scope == scope {
 		stored.PreviewFailedAt = &now
 	}
 	stored.UpdatedAt = now
 	err = service.write(stored)
 	done()
+	if err == nil && failed && where.scope != scope {
+		// The project's facts read it from its own state.
+		err = service.updateShared(scope, func(shared *sharedState) bool {
+			shared.PreviewFailedAt = &now
+			return true
+		})
+	}
 	if err == nil {
 		service.nudgeWatcher()
 	}
@@ -889,11 +955,32 @@ func (service *Service) wakeQuietly(ctx context.Context, scope, chat, note, text
 			return err
 		}
 	}
-	stored, done, err := service.open(scope, chat)
+	where := route{scope, chat}
+	if chat == "" && inProject(scope) {
+		// A project with no chat of its own in a workspace is told in the
+		// workspace's chat, which hears whose it is (W3).
+		if at, err := service.eventsAt(ctx, scope); err == nil {
+			where = at.recent()
+		}
+	}
+	now := service.now()
+	if where.scope != scope {
+		note, text = service.aboutProject(ctx, scope, note), service.aboutProject(ctx, scope, text)
+		if handOver {
+			// Who owns the project is the project's own state.
+			if err := service.updateShared(scope, func(shared *sharedState) bool {
+				shared.BuildEverythingSince, shared.IdleLook = &now, ""
+				return true
+			}); err != nil {
+				return err
+			}
+			handOver = false
+		}
+	}
+	stored, done, err := service.open(where.scope, where.chat)
 	if err != nil {
 		return err
 	}
-	now := service.now()
 	if handOver {
 		stored.BuildEverythingSince = &now
 		// What is open is told afresh to the new owner.
@@ -910,6 +997,11 @@ func (service *Service) wakeQuietly(ctx context.Context, scope, chat, note, text
 	return err
 }
 
-func eventsPrompt(events []string) string {
-	return "Commitarium reports what happened in the project since your last turn:\n- " + strings.Join(events, "\n- ")
+func eventsPrompt(scope string, events []string) string {
+	where := "the project"
+	if IsGroup(scope) {
+		// Each line names its project (aboutProject).
+		where = "the workspace's projects"
+	}
+	return "Commitarium reports what happened in " + where + " since your last turn:\n- " + strings.Join(events, "\n- ")
 }

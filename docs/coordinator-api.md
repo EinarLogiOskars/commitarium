@@ -82,13 +82,14 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `POST` | `/api/v1/projects/{projectID}/features/{featureID}/close` | Close a work order without merging it, keeping its history |
 | `PUT` | `/api/v1/projects/{id}/name` | Rename a project or app (`{"name"}`, at most 120 characters); its repository keeps its own name |
 | `PUT` | `/api/v1/projects/{id}/app` | Mark a project as an app (`{"app": true}`) or a project only; projects answer `app`. A project that changes kind takes that kind's level of the assistant's say |
-| `PUT` | `/api/v1/projects/{id}/assistant-mode` | Set the level of the assistant's say (`{"assistant_mode": "builds"}` for Build everything or `"assists"` for Ask first, ADR-041; the path and field keep ADR-027's name); projects answer `assistant_mode`, `builds` for apps and `assists` for projects by default. Raising it to Build everything also runs the project's work to completion, merges it after its gates, and hands the project over |
-| `GET` | `/api/v1/groups` | List the workspaces (groups, `grp_…`; ONE_MAYKA_PLAN.md Decision 3), each with `id`, `name`, `assistant_mode`, `created_at`, `updated_at` |
+| `PUT` | `/api/v1/projects/{id}/assistant-mode` | Set the level of the assistant's say (`{"assistant_mode": "builds"}` for Build everything or `"assists"` for Ask first, ADR-041; the path and field keep ADR-027's name), or clear it with `null` or `"inherit"` ("Same as workspace", W3). Projects answer `assistant_mode`, the level that holds (their own, else their workspace's, else `assists`), and `own_assistant_mode`, their own or `null`. A new project sets none (apps from a sentence and Build it set `builds`), so in a workspace it follows the workspace's. Whenever the level that holds rises to Build everything (this route, the workspace's say, or a move into a workspace that builds), the project's work runs to completion, merges after its gates, and the project is handed over |
+| `GET` | `/api/v1/groups` | List the workspaces (groups, `grp_…`; ONE_MAYKA_PLAN.md Decision 3), each with `id`, `name`, `assistant_mode`, `say_words` (absent when none), `created_at`, `updated_at` |
 | `POST` | `/api/v1/groups` | Create a workspace (`{"name"}`, at most 120 characters) |
 | `GET` | `/api/v1/groups/{id}` | Read a workspace |
 | `PUT` | `/api/v1/groups/{id}/name` | Rename a workspace (`{"name"}`) |
+| `PUT` | `/api/v1/groups/{id}/say` | Set the workspace's say (W3): `{"assistant_mode": "builds"\|"assists", "words": "…"}`, either or both (`words` at most 2000 bytes; `""` clears them). Its projects that set no level of their own follow its level, and every member's chat reads its words beside the project's own. Answers the workspace |
 | `DELETE` | `/api/v1/groups/{id}` | Delete a workspace: its projects stay, moved out, and only its own chats go |
-| `PUT` | `/api/v1/projects/{id}/group` | Move a project into a workspace (`{"group_id"}`), out of any other it was in; answers the project, whose `group_id` names its workspace (absent when in none). Its chats stay its own |
+| `PUT` | `/api/v1/projects/{id}/group` | Move a project into a workspace (`{"group_id"}`), out of any other it was in; answers the project, whose `group_id` names its workspace (absent when in none). Its chats stay its own. A level the project set stays; one it did not set follows the new workspace's |
 | `DELETE` | `/api/v1/projects/{id}/group` | Move a project out of its workspace; answers the project |
 | `POST` | `/api/v1/runs/{runID}/interventions` | Queue a user message for the lead or reviewer and stop at the next safe boundary |
 | `POST` | `/api/v1/attachments/{owner}` | Store a file attached to a message (see [Message attachments](#message-attachments)) |
@@ -2640,9 +2641,14 @@ optional `chat_title`.
 - Chats answer side by side: each runs its own turns, and a turn's
   instructions add a line for each other open chat that changed since this
   chat last answered. An event about a work order goes to the chat whose
-  action created it, or else started it; one about work an autopilot goal
-  drives, and the goal's own events, to the chat that started the goal;
-  anything else to the most recently used chat. A helper's questions and
+  action created it, or else started it, a workspace's chat included when
+  its action named the project; one about work an autopilot goal drives,
+  and the goal's own events, to the chat that started the goal; anything
+  else to the project's most recently used chat, or, when the project has
+  no open chat and is in a workspace, to the workspace's (W3). There each
+  line names its project (`In “UI” (prj_ui): …`), and so do reports, wakes
+  and idle looks for such a project. A project's chat in a workspace reads
+  the workspace's notes and say in its state. A helper's questions and
   results go to the chat whose action started it.
 - A scope's single conversation from before chats becomes its `main` chat
   on first read, named after its first message, with its messages and
@@ -2808,7 +2814,11 @@ optional `chat_title`.
   `assistant_mode` as `PUT .../assistant-mode` does (`assists` is Ask first,
   `builds` Build everything), and `words` (at most 2000 bytes, empty keeps
   them) replace its own words, answered as the conversation's
-  `say: {"words", "updated_at"}`. `drop_goal_item` drops `vision_item_id`
+  `say: {"words", "updated_at"}`. In a workspace's chat, `set_say` with
+  `project_id` sets that project's say, and without it the workspace's, as
+  `PUT /api/v1/groups/{id}/say` does, under the same hard limit: raising
+  the level waits for the user unless asked or the workspace builds
+  everything already. `drop_goal_item` drops `vision_item_id`
   from the active goal, with `reason` why the user skips it: it moves to the
   goal's `dropped` and no longer counts, so the goal finishes once the rest
   is done (`400` without an active goal or when the item is not one of its). `write_vision` has the vision written, or

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -380,6 +381,41 @@ func (service *Service) autopilotActions(ctx context.Context, scope string) ([]A
 	return apply, nil
 }
 
+// continuedEnough reports whether autopilot already continued a project's
+// work order maxAutoContinues times, and counts one more continue when it
+// has not. The count is the project's wherever the continue came from: a
+// workspace's chat (scope) acting on it (project) counts in the project's
+// state, so the cap holds across its chats and its workspace's.
+func (service *Service) continuedEnough(scope, projectID string, stored *record, workOrderID string) bool {
+	if scope == projectID {
+		if stored.AutoContinues[workOrderID] >= maxAutoContinues {
+			return true
+		}
+		if stored.AutoContinues == nil {
+			stored.AutoContinues = map[string]int{}
+		}
+		stored.AutoContinues[workOrderID]++
+		return false
+	}
+	enough := false
+	if err := service.updateShared(projectID, func(shared *sharedState) bool {
+		if enough = shared.AutoContinues[workOrderID] >= maxAutoContinues; enough {
+			return false
+		}
+		if shared.AutoContinues == nil {
+			shared.AutoContinues = map[string]int{}
+		}
+		shared.AutoContinues[workOrderID]++
+		return true
+	}); err != nil {
+		// Uncounted, it still applies: one continue past the cap at worst,
+		// rather than a recovery wrongly left for the user.
+		log.Printf("count a continue of %s in %s: %v", workOrderID, projectID, err)
+		return false
+	}
+	return enough
+}
+
 // groupOf is the workspace a project is in whose chats exist, or "".
 func (service *Service) groupOf(ctx context.Context, scope string) string {
 	if !inProject(scope) {
@@ -618,7 +654,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		action.Queued = false
 		action.AutoTried = true
 		if action.Type == featureartifact.AssistantContinueWorkOrder || action.Type == featureartifact.AssistantRecoverWorkOrder {
-			if stored.AutoContinues[action.WorkOrderID] >= maxAutoContinues {
+			if service.continuedEnough(scope, look.scope, &stored, action.WorkOrderID) {
 				action.LeftForUser = true
 				action.LeftReason = fmt.Sprintf("It was continued %d times on its own; the next try is yours to approve.", maxAutoContinues)
 				stored.addEvent(fmt.Sprintf("Autopilot has continued %s %d times; the next try is yours to approve.",
@@ -626,10 +662,6 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 				noted = true
 				continue
 			}
-			if stored.AutoContinues == nil {
-				stored.AutoContinues = map[string]int{}
-			}
-			stored.AutoContinues[action.WorkOrderID]++
 		}
 		if action.Type == featureartifact.AssistantCreateWorkOrder && action.VisionItemID != "" && claimed(action.VisionItemID) {
 			action.LeftForUser = true
@@ -928,18 +960,20 @@ func (stored record) made(workOrderID string, ours map[string]bool) bool {
 // has continues left, and the assistant has yet to answer the blocker or has
 // proposed a continue that autopilot is about to apply. Once the assistant
 // answered without one, or left one for the user, the work order needs the
-// user.
+// user. Her actions on the project from its workspace's chats count as its
+// own chats' do, and the chat that hears of the blocker may be the
+// workspace's (W3).
 func (service *Service) AutopilotHandles(ctx context.Context, scope, workOrderID string, blockedAt time.Time) bool {
 	builds := service.buildsEverything(ctx, scope)
 	ours, _, _ := service.workOrders(ctx, scope)
 	if _, err := service.Readiness(ctx); err != nil {
 		return false
 	}
-	chats, err := service.chatsOf(scope)
+	at, err := service.eventsAt(ctx, scope)
 	if err != nil {
 		return false
 	}
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil || stored.AutoContinues[workOrderID] >= maxAutoContinues {
 		return false
 	}
@@ -967,13 +1001,26 @@ func (service *Service) AutopilotHandles(ctx context.Context, scope, workOrderID
 	if !inGoal {
 		return false
 	}
-	if service.busy(scope, chats) {
+	if service.busy(scope, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
 		return true
 	}
-	// The chat that hears of the blocker is the one that answers it.
-	hears := routeWorkOrder(chats, stored.Goal, workOrderID)
+	// The chat that hears of the blocker is the one that answers it: one
+	// of the project's, or of its workspace's.
+	hears := routeWorkOrder(at, workOrderID)
+	chats := at.chats
+	if hears.scope != scope {
+		chats = at.groupChats
+	}
+	if hears.chat == "" {
+		// The most recently used open chat.
+		if index := slices.IndexFunc(chats, func(chat chatState) bool { return !chat.Archived }); index >= 0 {
+			hears.chat = chats[index].ID
+		} else if hears.scope == scope {
+			hears.chat = stored.Chat
+		}
+	}
 	for _, chat := range chats {
-		if (hears == "" && chat.ID != stored.Chat) || (hears != "" && chat.ID != hears) {
+		if chat.ID != hears.chat {
 			continue
 		}
 		for _, message := range chat.Messages {
@@ -1014,17 +1061,18 @@ func (service *Service) readEvery(scope string) (record, error) {
 // AutopilotActiveAt is when autopilot last moved a work order on: the
 // latest change to one of the assistant's actions on it, or now while the
 // assistant is in a turn or one waits to start. A blocker autopilot keeps
-// working on does not stall.
-func (service *Service) AutopilotActiveAt(_ context.Context, scope, workOrderID string) time.Time {
-	chats, err := service.chatsOf(scope)
+// working on does not stall. Her actions on it from its workspace's chats
+// count, and so does a turn there (W3).
+func (service *Service) AutopilotActiveAt(ctx context.Context, scope, workOrderID string) time.Time {
+	at, err := service.eventsAt(ctx, scope)
 	if err != nil {
 		return time.Time{}
 	}
-	if service.busy(scope, chats) {
+	if service.busy(scope, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
 		return service.now()
 	}
 	var latest time.Time
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil {
 		return time.Time{}
 	}
@@ -1047,8 +1095,13 @@ func (service *Service) isApp(ctx context.Context, scope string) bool {
 }
 
 // buildsEverything reports whether Mayka's say in a project is Build
-// everything (ADR-041).
+// everything (ADR-041): its own level, or its workspace's when it set none
+// (project.Assistant). For a workspace, its own level.
 func (service *Service) buildsEverything(ctx context.Context, scope string) bool {
+	if IsGroup(scope) && service.config.Groups != nil {
+		stored, err := service.config.Groups.GetGroup(ctx, scope)
+		return err == nil && stored.AssistantMode == project.AssistantModeBuilds
+	}
 	if !inProject(scope) {
 		return false
 	}

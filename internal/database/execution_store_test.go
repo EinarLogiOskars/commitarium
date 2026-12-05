@@ -371,7 +371,8 @@ func createExecutionRecords(
 	t.Helper()
 	now := time.Date(2026, time.September, 8, 23, 0, 0, 123456789, time.UTC)
 	if err := NewProjectStore(db).Create(t.Context(), project.Project{
-		ID: "prj_execution_test", Name: "Execution test", CreatedAt: now,
+		// A level of its own, which schemas before 00066 require.
+		ID: "prj_execution_test", Name: "Execution test", AssistantMode: project.AssistantModeAssists, CreatedAt: now,
 	}); err != nil {
 		t.Fatalf("create project: %v", err)
 	}

@@ -28,7 +28,7 @@ func (projects sayProjects) UpdateAssistantMode(_ context.Context, id string, mo
 		return project.Project{}, project.ErrNotFound
 	}
 	member.AssistantMode = mode
-	return *member, nil
+	return projects.GetByID(context.Background(), id)
 }
 
 // shopStore is a workspace (grp_shop) of an API Mayka builds everything in

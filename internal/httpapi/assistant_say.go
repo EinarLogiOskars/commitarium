@@ -7,6 +7,7 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
@@ -17,11 +18,16 @@ type sayKeeper interface {
 
 // applySetSay records how much Mayka does in a project, as the user told
 // her: the level goes through the same path as the Project settings
-// switcher, and her words are kept with the project's chats.
+// switcher, and her words are kept with the project's chats. From a
+// workspace's chat naming no project (projectID is the workspace), it sets
+// the workspace's say, as its settings do.
 func (api *API) applySetSay(
 	w http.ResponseWriter, r *http.Request, projectID string, action conversations.Action,
 ) (string, bool) {
 	ctx := r.Context()
+	if conversations.IsGroup(projectID) {
+		return api.applyGroupSay(w, r, projectID, action)
+	}
 	result := "Noted how much Mayka does here."
 	if action.Level != "" {
 		mode := project.AssistantModeAssists
@@ -56,6 +62,44 @@ func (api *API) applySetSay(
 		} else {
 			result = "Noted: " + action.Words
 		}
+	}
+	return result, true
+}
+
+// applyGroupSay sets a workspace's say from her set_say in its chat.
+func (api *API) applyGroupSay(
+	w http.ResponseWriter, r *http.Request, groupID string, action conversations.Action,
+) (string, bool) {
+	if api.groups == nil {
+		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "the workspace's say cannot be kept")
+		return "", false
+	}
+	mode, result := project.AssistantMode(""), "Noted how much Mayka does in this workspace."
+	switch action.Level {
+	case featureartifact.SayBuildEverything:
+		mode, result = project.AssistantModeBuilds, "Mayka builds everything in this workspace."
+	case featureartifact.SayAskFirst:
+		mode, result = project.AssistantModeAssists, "Mayka asks first in this workspace."
+	}
+	var words *string
+	if action.Words != "" {
+		words = &action.Words
+		if mode != "" {
+			result += " Her words: " + action.Words
+		} else {
+			result = "Noted: " + action.Words
+		}
+	}
+	if _, err := api.setGroupSay(r.Context(), groupID, mode, words); err != nil {
+		switch {
+		case errors.Is(err, errAssistantModeUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "the workspace's say cannot be kept")
+		case errors.Is(err, group.ErrNotFound):
+			writeError(w, http.StatusNotFound, "group_not_found", "workspace not found")
+		default:
+			writeConversationError(w, err)
+		}
+		return "", false
 	}
 	return result, true
 }

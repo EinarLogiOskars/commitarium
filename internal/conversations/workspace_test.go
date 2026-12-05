@@ -164,7 +164,9 @@ func TestAWorkspaceChatActsOnItsProjectsAsTheirOwn(t *testing.T) {
 		return nil
 	}}
 	watcher.Tick(ctx)
-	if !slices.Equal(applies, []applied{{"grp_shop", research.ID}, {"grp_shop", api.ID}}) {
+	// The API is watched with the projects (W3), before the workspace's
+	// own look.
+	if !slices.Equal(applies, []applied{{"grp_shop", api.ID}, {"grp_shop", research.ID}}) {
 		t.Fatalf("applied %+v", applies)
 	}
 	stored, err = service.read("grp_shop")

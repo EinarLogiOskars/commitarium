@@ -84,7 +84,7 @@ func (s *ProjectStore) Create(
 		createdProject.RecoveryPolicy,
 		createdProject.MergePolicy,
 		createdProject.AutonomyPolicy,
-		createdProject.Assistant(),
+		storedAssistantMode(createdProject.AssistantMode),
 		createdProject.DialogueLimits.PlanningRounds,
 		createdProject.DialogueLimits.ImplementationReviewRounds,
 		storedProvider(createdProject.AgentProviders.Lead),
@@ -265,14 +265,16 @@ func (s *ProjectStore) UpdateApp(ctx context.Context, projectID string, app bool
 	return s.GetByID(ctx, projectID)
 }
 
-// UpdateAssistantMode sets how the assistant works in a project.
+// UpdateAssistantMode sets how the assistant works in a project;
+// AssistantModeUnset stores NULL, so it follows its workspace.
 func (s *ProjectStore) UpdateAssistantMode(
 	ctx context.Context, projectID string, mode project.AssistantMode,
 ) (project.Project, error) {
-	if !mode.IsValid() {
+	if !mode.IsValid() && mode != project.AssistantModeUnset {
 		return project.Project{}, project.ErrInvalidAssistantMode
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE projects SET assistant_mode = ? WHERE id = ?`, mode, projectID)
+	result, err := s.db.ExecContext(ctx, `UPDATE projects SET assistant_mode = ? WHERE id = ?`,
+		storedAssistantMode(mode), projectID)
 	if err != nil {
 		return project.Project{}, fmt.Errorf("update assistant mode for project %q: %w", projectID, err)
 	}
@@ -506,12 +508,23 @@ func (s *ProjectStore) BindForgejoRepository(
 	return storedProject, nil
 }
 
-// projectColumns are what scanProject reads, in its order.
+// storedAssistantMode is a project's own level as stored: NULL when it set
+// none.
+func storedAssistantMode(mode project.AssistantMode) any {
+	if !mode.IsValid() {
+		return nil
+	}
+	return string(mode)
+}
+
+// projectColumns are what scanProject reads, in its order, from projects.
+// Its workspace's level is read with it, since an unset level follows it.
 const projectColumns = `id, name, recovery_policy, merge_policy, autonomy_policy, is_app, assistant_mode,
 	planning_round_limit, implementation_review_round_limit,
 	lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
 	forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
-	created_at, group_id`
+	created_at, group_id,
+	(SELECT groups.assistant_mode FROM groups WHERE groups.id = projects.group_id)`
 
 type projectScanner interface {
 	Scan(dest ...any) error
@@ -526,7 +539,7 @@ func scanProject(scanner projectScanner) (project.Project, error) {
 	var createdAt string
 	// An unset say level is NULL (it follows the workspace); a project
 	// outside any workspace has NULL group_id.
-	var assistantMode, groupID sql.NullString
+	var assistantMode, groupID, groupMode sql.NullString
 	if err := scanner.Scan(
 		&storedProject.ID,
 		&storedProject.Name,
@@ -549,11 +562,13 @@ func scanProject(scanner projectScanner) (project.Project, error) {
 		&forgejoBoundAt,
 		&createdAt,
 		&groupID,
+		&groupMode,
 	); err != nil {
 		return project.Project{}, err
 	}
 	storedProject.AssistantMode = project.AssistantMode(assistantMode.String)
 	storedProject.GroupID = groupID.String
+	storedProject.GroupAssistantMode = project.AssistantMode(groupMode.String)
 	if err := storedProject.DialogueLimits.Validate(); err != nil {
 		return project.Project{}, err
 	}

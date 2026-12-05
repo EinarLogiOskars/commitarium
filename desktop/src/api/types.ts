@@ -131,8 +131,12 @@ export interface Project {
   autonomy_policy?: AutonomyPolicy;
   /** The user uses it as an app (APPS_PLAN.md). */
   app?: boolean;
-  /** Absent on older coordinators: read it through assistantMode(). */
+  /** Absent on older coordinators: read it through assistantMode(). The
+   * level that holds: its own, or its workspace's when it set none. */
   assistant_mode?: AssistantMode;
+  /** Its own level; null when it follows its workspace ("Same as
+   * workspace"), which outside a workspace is Ask first. */
+  own_assistant_mode?: AssistantMode | null;
   /** The workspace (group, grp_…) the project belongs to; absent in none. */
   group_id?: string;
   forgejo_repository?: ForgejoRepository;
