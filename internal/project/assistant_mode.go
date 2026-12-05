@@ -27,7 +27,9 @@ func (mode AssistantMode) IsValid() bool {
 }
 
 // Assistant is the level of Mayka's say in the project: the stored one, or
-// the default when none is stored.
+// the default when none is stored. An unset level will follow the project's
+// workspace (ONE_MAYKA_PLAN.md, W3); until then it is the default, which is
+// also what it means outside a workspace.
 func (project Project) Assistant() AssistantMode {
 	if project.AssistantMode.IsValid() {
 		return project.AssistantMode

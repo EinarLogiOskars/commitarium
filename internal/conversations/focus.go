@@ -71,7 +71,7 @@ func cleanFacts(facts string) string {
 // an item, or clears the focus when focus is nil. A chat outside any project
 // may be focused on the user's server only.
 func (service *Service) SetFocus(ctx context.Context, scope string, focus *Focus) (Conversation, error) {
-	if scope == TopLevel && focus != nil && !serverFocus(focus.Kind) {
+	if !inProject(scope) && focus != nil && !serverFocus(focus.Kind) {
 		return Conversation{}, fmt.Errorf("%w: only a project's conversation has this focus", ErrInvalid)
 	}
 	if err := service.checkScope(ctx, scope); err != nil {

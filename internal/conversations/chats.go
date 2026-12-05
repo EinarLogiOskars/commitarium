@@ -1031,7 +1031,7 @@ func (service *Service) otherChats(stored record) string {
 // provider session stays behind, as it ran on the old scope's workspace;
 // the next turn starts a fresh one that reads the chat so far.
 func (service *Service) MoveChat(ctx context.Context, from, chat, to string) (Conversation, error) {
-	if from == to || to == TopLevel {
+	if from == to || !inProject(to) {
 		return Conversation{}, fmt.Errorf("%w: a chat moves into a project", ErrInvalid)
 	}
 	for _, scope := range []string{from, to} {

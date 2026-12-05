@@ -197,7 +197,7 @@ func (service *Service) chatOfAttempt(attemptID string) (string, string, error) 
 	if strings.TrimSpace(attemptID) == "" {
 		return "", "", ErrNotHerTurn
 	}
-	for _, scope := range append([]string{TopLevel}, service.projectScopes()...) {
+	for _, scope := range service.everyScope() {
 		chats, err := service.chatsOf(scope)
 		if err != nil {
 			return "", "", err

@@ -38,7 +38,7 @@ func (service *Service) SearchChats(ctx context.Context, query string) ([]ChatMa
 		return []ChatMatch{}, nil
 	}
 	matches := []ChatMatch{}
-	for _, scope := range append(service.projectScopes(), TopLevel) {
+	for _, scope := range service.everyScope() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

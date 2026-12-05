@@ -295,6 +295,7 @@ type API struct {
 	outputs            OutputService
 	testAccounts       TestAccountService
 	testPreviews       TestPreviewService
+	groups             GroupService
 	// now is the API's clock; nil is time.Now.
 	now func() time.Time
 	// mux serves the API's own routes, for actions that reuse them.
@@ -416,11 +417,14 @@ func newAPI(
 	var outputService OutputService
 	var testAccountService TestAccountService
 	var testPreviewService TestPreviewService
+	var groupService GroupService
 	for _, extra := range extras {
 		if typed, ok := extra.(ProjectUsageService); ok {
 			projectUsage = typed
 		}
 		switch typed := extra.(type) {
+		case GroupService:
+			groupService = typed
 		case TestPreviewService:
 			testPreviewService = typed
 		case TestAccountService:
@@ -495,6 +499,7 @@ func newAPI(
 		outputs:            outputService,
 		testAccounts:       testAccountService,
 		testPreviews:       testPreviewService,
+		groups:             groupService,
 	}
 	api.artifacts, _ = workflow.(FeatureArtifactService)
 	api.projectImporter, _ = projects.(ProjectImporter)
@@ -516,6 +521,9 @@ func newAPI(
 	}
 	if testPreviewService != nil {
 		api.registerTestPreviewRoutes(mux)
+	}
+	if groupService != nil && projects != nil {
+		api.registerGroupRoutes(mux)
 	}
 	if testAccountService != nil {
 		api.registerTestAccountRoutes(mux)

@@ -32,13 +32,15 @@ type createProjectRequest struct {
 }
 
 type projectResponse struct {
-	ID                string                     `json:"id"`
-	Name              string                     `json:"name"`
-	RecoveryPolicy    project.RecoveryPolicy     `json:"recovery_policy"`
-	MergePolicy       project.MergePolicy        `json:"merge_policy"`
-	AutonomyPolicy    project.AutonomyPolicy     `json:"autonomy_policy"`
-	App               bool                       `json:"app"`
-	AssistantMode     project.AssistantMode      `json:"assistant_mode"`
+	ID             string                 `json:"id"`
+	Name           string                 `json:"name"`
+	RecoveryPolicy project.RecoveryPolicy `json:"recovery_policy"`
+	MergePolicy    project.MergePolicy    `json:"merge_policy"`
+	AutonomyPolicy project.AutonomyPolicy `json:"autonomy_policy"`
+	App            bool                   `json:"app"`
+	AssistantMode  project.AssistantMode  `json:"assistant_mode"`
+	// GroupID is the workspace the project belongs to; absent in none.
+	GroupID           string                     `json:"group_id,omitempty"`
 	DialogueLimits    dialogueLimitsResponse     `json:"dialogue_limits"`
 	AgentProviders    agentProvidersResponse     `json:"agent_providers"`
 	AgentModels       agentModelsResponse        `json:"agent_models"`
@@ -881,6 +883,7 @@ func newProjectResponse(storedProject project.Project) projectResponse {
 		AutonomyPolicy: storedProject.AutonomyPolicy,
 		App:            storedProject.App,
 		AssistantMode:  storedProject.Assistant(),
+		GroupID:        storedProject.GroupID,
 		DialogueLimits: dialogueLimitsResponse{
 			PlanningRounds:             storedProject.DialogueLimits.PlanningRounds,
 			ImplementationReviewRounds: storedProject.DialogueLimits.ImplementationReviewRounds,

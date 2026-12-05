@@ -23,6 +23,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/forgejo"
 	"github.com/EinarLogiOskars/commitarium/internal/gitimport"
 	"github.com/EinarLogiOskars/commitarium/internal/gitworkspace"
+	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/httpapi"
 	"github.com/EinarLogiOskars/commitarium/internal/install"
 	"github.com/EinarLogiOskars/commitarium/internal/linkedrepo"
@@ -245,6 +246,8 @@ func run(ctx context.Context, coordinatorConfig config) error {
 	}
 
 	projectStore := coordinatordatabase.NewProjectStore(db)
+	// Workspaces (groups) above projects (ONE_MAYKA_PLAN.md, Decision 3).
+	groupService := group.NewService(coordinatordatabase.NewGroupStore(db))
 	agentService := agent.NewService(coordinatordatabase.NewAgentStore(db))
 	forgejoClient, err := forgejo.NewClient(forgejo.ClientConfig{
 		BaseURL: coordinatorConfig.forgejoURL, HostBaseURL: coordinatorConfig.forgejoHostURL,
@@ -461,7 +464,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		var settingsOf *conversations.Service
 		projectAssistant, err := conversations.NewService(conversations.Config{
 			Root: filepath.Join(coordinatorConfig.toolchainRoot, "assistant"), WorkspaceRoot: coordinatorConfig.workspaceRoot,
-			Projects: projectService, Agents: agentService,
+			Projects: projectService, Groups: groupService, Agents: agentService,
 			Describer: conversations.StateDescriber{
 				Projects: projectService, Agents: agentService, Features: featureService,
 				Visions: visions, Toolchains: toolchainService, Models: models, Runs: executionService,
@@ -722,6 +725,8 @@ func run(ctx context.Context, coordinatorConfig config) error {
 	)
 	if projectConversations != nil {
 		projectDeletionService.WithConversations(projectConversations)
+		// Deleting a workspace forgets its own chats.
+		groupService.WithChats(projectConversations)
 	}
 	projectDeletionService.WithDocuments(documentStore).WithOutputs(outputStore).WithTestAccounts(testAccountStore).
 		WithTestPreviews(testPreviewStore)
@@ -788,6 +793,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		outputStore,
 		testAccountStore,
 		testPreviewStore,
+		groupService,
 	)
 
 	if assistantWatcher != nil {

@@ -174,7 +174,7 @@ func (goal *Goal) Hands(workOrderID string) bool {
 // StartGoal turns autopilot on for the open items of a vision priority, from
 // ctx's chat or the scope's most recently used one: its events go there.
 func (service *Service) StartGoal(ctx context.Context, scope string, level int) (Conversation, error) {
-	if scope == TopLevel {
+	if !inProject(scope) {
 		return Conversation{}, fmt.Errorf("%w: autopilot runs in a project", ErrInvalid)
 	}
 	if err := service.checkScope(ctx, scope); err != nil {
@@ -614,7 +614,7 @@ func (service *Service) workOrders(
 	ctx context.Context, scope string,
 ) (map[string]bool, map[string]string, map[string]feature.State) {
 	ours, titles, states := map[string]bool{}, map[string]string{}, map[string]feature.State{}
-	if service.config.Features == nil || scope == TopLevel {
+	if service.config.Features == nil || !inProject(scope) {
 		return ours, titles, states
 	}
 	features, err := service.config.Features.List(ctx, scope)
@@ -635,7 +635,7 @@ func (service *Service) workOrders(
 // Commitarium's own, and work waiting to merge needs no agent. Work that
 // plans early (early) counts only once it implements (ADR-037).
 func (service *Service) running(ctx context.Context, scope string, early map[string]bool) int {
-	if service.config.Features == nil || scope == TopLevel {
+	if service.config.Features == nil || !inProject(scope) {
 		return 0
 	}
 	features, err := service.config.Features.List(ctx, scope)
@@ -697,7 +697,7 @@ func plansFirst(action Action, steps map[string]project.WorkSteps) bool {
 // workSteps are the steps of a project's work orders.
 func (service *Service) workSteps(ctx context.Context, scope string) map[string]project.WorkSteps {
 	steps := map[string]project.WorkSteps{}
-	if service.config.Features == nil || scope == TopLevel {
+	if service.config.Features == nil || !inProject(scope) {
 		return steps
 	}
 	features, err := service.config.Features.List(ctx, scope)
@@ -990,7 +990,7 @@ func (service *Service) AutopilotActiveAt(_ context.Context, scope, workOrderID 
 // isApp reports whether a project is used as an app (APPS_PLAN.md): how the
 // assistant speaks to its user, not how freely it acts.
 func (service *Service) isApp(ctx context.Context, scope string) bool {
-	if scope == TopLevel {
+	if !inProject(scope) {
 		return false
 	}
 	stored, err := service.config.Projects.GetByID(ctx, scope)
@@ -1000,7 +1000,7 @@ func (service *Service) isApp(ctx context.Context, scope string) bool {
 // buildsEverything reports whether Mayka's say in a project is Build
 // everything (ADR-041).
 func (service *Service) buildsEverything(ctx context.Context, scope string) bool {
-	if scope == TopLevel {
+	if !inProject(scope) {
 		return false
 	}
 	stored, err := service.config.Projects.GetByID(ctx, scope)

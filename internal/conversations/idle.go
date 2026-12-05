@@ -72,7 +72,7 @@ const (
 // (StateDescriber.Facts); none for the top level or a project it cannot
 // read.
 func (watcher Watcher) Facts(ctx context.Context, scope string) []string {
-	if scope == TopLevel || watcher.Visions == nil || watcher.Toolchains == nil {
+	if !inProject(scope) || watcher.Visions == nil || watcher.Toolchains == nil {
 		return nil
 	}
 	current, err := watcher.Service.config.Projects.GetByID(ctx, scope)

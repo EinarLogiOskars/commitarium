@@ -133,6 +133,8 @@ export interface Project {
   app?: boolean;
   /** Absent on older coordinators: read it through assistantMode(). */
   assistant_mode?: AssistantMode;
+  /** The workspace (group, grp_…) the project belongs to; absent in none. */
+  group_id?: string;
   forgejo_repository?: ForgejoRepository;
   repository_status?: RepositoryStatus;
   created_at: string;

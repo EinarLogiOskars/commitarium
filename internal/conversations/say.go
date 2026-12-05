@@ -23,7 +23,8 @@ type Say struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// SayOf is a project's say as she keeps it; empty when she has none.
+// SayOf is a project's or workspace's say as she keeps it; empty when she
+// has none.
 func (service *Service) SayOf(scope string) Say {
 	shared, err := service.sharedOf(scope)
 	if err != nil || shared.Say == nil {
@@ -32,10 +33,12 @@ func (service *Service) SayOf(scope string) Say {
 	return *shared.Say
 }
 
-// SetSay replaces Mayka's words in a project's say.
+// SetSay replaces Mayka's words in a project's say, or a workspace's: a
+// workspace keeps its words in its shared state as a project does, and its
+// level on its own row (group.Group).
 func (service *Service) SetSay(ctx context.Context, scope, words string) error {
 	if scope == TopLevel {
-		return fmt.Errorf("%w: a say belongs to a project", ErrInvalid)
+		return fmt.Errorf("%w: a say belongs to a project or a workspace", ErrInvalid)
 	}
 	if err := service.checkScope(ctx, scope); err != nil {
 		return err

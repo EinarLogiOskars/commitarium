@@ -47,7 +47,7 @@ const projectSetupTitle = "Set the project up"
 // StartLaunch marks a new app's launch; the vision assistant writes its
 // vision separately.
 func (service *Service) StartLaunch(ctx context.Context, scope string) (Conversation, error) {
-	if scope == TopLevel {
+	if !inProject(scope) {
 		return Conversation{}, fmt.Errorf("%w: an app is a project", ErrInvalid)
 	}
 	if err := service.checkScope(ctx, scope); err != nil {

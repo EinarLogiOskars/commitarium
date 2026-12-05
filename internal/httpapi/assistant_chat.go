@@ -18,6 +18,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/modelcatalog"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/toolchain"
@@ -420,7 +421,13 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// everything else acts in a project, except research and helpers, which need none,
 	// and the server's cards, which act on the server.
 	topLevel := action.Type == featureartifact.AssistantCreateApp || action.Type == featureartifact.AssistantPlanProject
-	if action.Type != featureartifact.AssistantResearch && action.Type != featureartifact.AssistantDelegate &&
+	if conversations.IsGroup(scope) {
+		// A workspace's chat does not act on its projects yet (W2).
+		if !conversations.GroupMay(action.Type) {
+			writeError(w, http.StatusConflict, "action_needs_project", "this action runs in a project's conversation, not a workspace's")
+			return
+		}
+	} else if action.Type != featureartifact.AssistantResearch && action.Type != featureartifact.AssistantDelegate &&
 		action.Type != featureartifact.AssistantRevise &&
 		!featureartifact.AnyChat(action.Type) &&
 		(scope == conversations.TopLevel) != topLevel {
@@ -1123,7 +1130,8 @@ func orDefault(value, fallback string) string {
 
 func writeConversationError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, conversations.ErrNotFound), errors.Is(err, project.ErrNotFound), errors.Is(err, feature.ErrNotFound):
+	case errors.Is(err, conversations.ErrNotFound), errors.Is(err, project.ErrNotFound), errors.Is(err, feature.ErrNotFound),
+		errors.Is(err, group.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, conversations.ErrNoAgents):
 		writeError(w, http.StatusConflict, "no_agents", err.Error())
