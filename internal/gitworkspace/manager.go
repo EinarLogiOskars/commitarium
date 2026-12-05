@@ -31,6 +31,10 @@ type Config struct {
 	// project's documents are copied in (internal/documents). Its failure is
 	// logged; the checkout stays usable.
 	Ready func(ctx context.Context, spec workspace.CheckoutSpec, directory string) error
+	// SiblingGitRoot, when set, keeps the Git directories of the sibling
+	// checkouts (siblings.go). No worker may mount it: the coordinator
+	// trusts what is in it. Without it there are no sibling checkouts.
+	SiblingGitRoot string
 }
 
 type CommandRunner interface {
@@ -49,6 +53,7 @@ type Manager struct {
 	tokenFile       string
 	runner          CommandRunner
 	ready           func(ctx context.Context, spec workspace.CheckoutSpec, directory string) error
+	siblingGitRoot  string
 }
 
 func NewManager(config Config) (*Manager, error) {
@@ -76,8 +81,21 @@ func NewManager(config Config) (*Manager, error) {
 		}
 		runner = execRunner{executable: executable}
 	}
+	siblingGitRoot := ""
+	if strings.TrimSpace(config.SiblingGitRoot) != "" {
+		if err := os.MkdirAll(config.SiblingGitRoot, 0o700); err != nil {
+			return nil, fmt.Errorf("sibling Git root: %w", err)
+		}
+		if siblingGitRoot, err = canonicalDirectory(config.SiblingGitRoot); err != nil {
+			return nil, fmt.Errorf("sibling Git root: %w", err)
+		}
+		if relative, err := filepath.Rel(root, siblingGitRoot); err == nil && (relative == "." || filepath.IsLocal(relative)) {
+			return nil, errors.New("sibling Git root must be outside the workspace root, where workers write")
+		}
+	}
 	return &Manager{
-		root: root, internalBaseURL: internalBaseURL, hostBaseURL: hostBaseURL,
+		siblingGitRoot: siblingGitRoot,
+		root:           root, internalBaseURL: internalBaseURL, hostBaseURL: hostBaseURL,
 		tokenFile: tokenFile, runner: runner, ready: config.Ready,
 	}, nil
 }
@@ -163,6 +181,9 @@ func (manager *Manager) Remove(ctx context.Context, workspaceID string) error {
 	if err := os.RemoveAll(target); err != nil {
 		return fmt.Errorf("%w: checkout directory cannot be removed", workspace.ErrCheckoutUnavailable)
 	}
+	if manager.siblingGitRoot != "" {
+		return removeGitRoot(filepath.Join(manager.siblingGitRoot, workspaceID))
+	}
 	return nil
 }
 
@@ -243,13 +264,9 @@ func (manager *Manager) clone(
 	spec workspace.CheckoutSpec,
 	target string,
 ) error {
-	tokenBytes, err := os.ReadFile(manager.tokenFile)
+	token, err := manager.token()
 	if err != nil {
-		return fmt.Errorf("%w: Forgejo token file cannot be read", workspace.ErrCheckoutUnavailable)
-	}
-	token := strings.TrimSpace(string(tokenBytes))
-	if token == "" {
-		return fmt.Errorf("%w: Forgejo token file is empty", workspace.ErrCheckoutUnavailable)
+		return err
 	}
 	internalURL := repositoryURL(
 		manager.internalBaseURL, spec.RepositoryOwner, spec.RepositoryName,

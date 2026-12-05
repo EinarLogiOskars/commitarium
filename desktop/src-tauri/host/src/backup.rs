@@ -41,7 +41,9 @@ const CORE_COMPONENTS: &[BackupComponent] = &[
         source: "/var/lib/commitarium",
         owner: "65532:65532",
         required: true,
-        leave_out: &[],
+        // Sibling checkouts' Git directories are cloned again at the next
+        // turn (internal/gitworkspace/siblings.go).
+        leave_out: &["sibling-git"],
     },
     BackupComponent {
         name: Cow::Borrowed("forgejo"),

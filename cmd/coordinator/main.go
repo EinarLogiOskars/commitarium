@@ -328,6 +328,12 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		}
 		return err
 	}
+	// The sibling checkouts' Git directories are kept beside the database,
+	// which no worker mounts (gitworkspace/siblings.go).
+	siblingGitRoot, err := filepath.Abs(filepath.Join(filepath.Dir(coordinatorConfig.databasePath), "sibling-git"))
+	if err != nil {
+		return fmt.Errorf("set up sibling checkouts: %w", err)
+	}
 	checkoutManager, err := gitworkspace.NewManager(gitworkspace.Config{
 		Root:            coordinatorConfig.workspaceRoot,
 		InternalBaseURL: coordinatorConfig.forgejoURL,
@@ -335,6 +341,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		TokenFile:       coordinatorConfig.forgejoTokenFile,
 		GitExecutable:   coordinatorConfig.gitExecutable,
 		Ready:           checkoutReady,
+		SiblingGitRoot:  filepath.Join(siblingGitRoot, "lead"),
 	})
 	if err != nil {
 		return fmt.Errorf("create managed-checkout service: %w", err)
@@ -346,6 +353,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		TokenFile:       coordinatorConfig.forgejoTokenFile,
 		GitExecutable:   coordinatorConfig.gitExecutable,
 		Ready:           checkoutReady,
+		SiblingGitRoot:  filepath.Join(siblingGitRoot, "reviewer"),
 	})
 	if err != nil {
 		return fmt.Errorf("create reviewer managed-checkout service: %w", err)
@@ -507,7 +515,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 				}
 				return ""
 			},
-			Checkouts: checkoutManager, Branches: forgejoClient,
+			Checkouts: checkoutManager, Branches: forgejoClient, Siblings: checkoutManager,
 			Visions: visions, Features: featureService,
 			Guide: modelGuide, Models: models, ChatUsage: executionStore,
 			SignIns: agentSignIns, Attachments: documentStore, Outputs: outputStore,
@@ -664,6 +672,29 @@ func run(ctx context.Context, coordinatorConfig config) error {
 				root = coordinatorConfig.reviewerWorkspaceRoot
 			}
 			return documentStore.Deliver(ctx, projectID, names, filepath.Join(root, workspaceID))
+		})
+		// A project in a workspace has its agents read the workspace's other
+		// projects, in each role's own checkout.
+		remoteStarter.DeliverSiblings(func(
+			ctx context.Context, projectID string, role worker.Role, workspaceID string,
+		) ([]workspace.Sibling, error) {
+			stored, err := projectService.GetByID(ctx, projectID)
+			if err != nil {
+				return nil, err
+			}
+			var siblings []workspace.Sibling
+			if stored.GroupID != "" {
+				projects, err := projectService.List(ctx)
+				if err != nil {
+					return nil, err
+				}
+				siblings = workspace.Siblings(projects, stored.GroupID, projectID)
+			}
+			checkouts := checkoutManager
+			if role == worker.RoleReviewer {
+				checkouts = reviewerCheckoutManager
+			}
+			return checkouts.SyncSiblings(ctx, workspaceID, siblings)
 		})
 		if projectConversations != nil {
 			assistant := projectConversations
