@@ -186,6 +186,13 @@ const (
 	SayBuildEverything = "build_everything"
 )
 
+// What an action's After waits for: the work it follows merged, or that
+// merge live on its project's deployment.
+const (
+	AfterMerged   = "merged"
+	AfterDeployed = "deployed"
+)
+
 // MaxSayWordsBytes bounds Mayka's words in her say.
 const MaxSayWordsBytes = 2000
 
@@ -258,6 +265,13 @@ type AssistantAction struct {
 	// Autopilot starts it only once that work has merged: it needs that
 	// work's code or result (ADR-036).
 	After string `json:"after"`
+	// AfterProject, when After names work in another project of the same
+	// workspace, is that project's ID; empty is the action's own project.
+	// AfterWhen is "deployed" to wait until that work is live on the
+	// project's deployment, not only merged; empty or "merged" waits for the
+	// merge (ONE_MAYKA_PLAN.md, Decision 3).
+	AfterProject string `json:"after_project,omitempty"`
+	AfterWhen    string `json:"after_when,omitempty"`
 	// Helper, for answer_helper, names the helper that asked; for a card
 	// from a helper's result, the helper that proposed it.
 	Helper string `json:"helper"`
@@ -439,7 +453,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 			&action.LeadAgent, &action.LeadModel, &action.ReviewerAgent, &action.ReviewerModel,
 			&action.LeadPlanModel, &action.LeadPlanEffort, &action.LeadEffort,
 			&action.ReviewerPlanModel, &action.ReviewerPlanEffort, &action.ReviewerEffort,
-			&action.WorkOrderID, &action.When, &action.How, &action.Guidance, &action.After, &action.Helper,
+			&action.WorkOrderID, &action.When, &action.How, &action.Guidance, &action.After, &action.AfterProject, &action.AfterWhen, &action.Helper,
 			&action.AppBrief, &action.Frameworks, &action.PlanStep, &action.PlanDocument, &action.App,
 			&action.Level, &action.Words, &action.ProjectID,
 		} {
@@ -540,8 +554,16 @@ func (action AssistantAction) validate() error {
 	if action.Reason == "" || len(action.Reason) > MaxStepTextBytes {
 		return fmt.Errorf("a reason is required")
 	}
-	if len(action.After) > MaxStepTextBytes {
+	if len(action.After) > MaxStepTextBytes || len(action.AfterProject) > MaxStepTextBytes {
 		return fmt.Errorf("after is too long")
+	}
+	switch action.AfterWhen {
+	case "", AfterMerged, AfterDeployed:
+	default:
+		return fmt.Errorf("after_when must be merged or deployed")
+	}
+	if action.After == "" && (action.AfterProject != "" || action.AfterWhen != "") {
+		return fmt.Errorf("after_project and after_when need after")
 	}
 	switch action.Steps {
 	case "", "full", "reviewed_plan", "planned", "quick":

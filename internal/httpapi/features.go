@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
+	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/modelcatalog"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/toolchain"
@@ -54,6 +56,11 @@ type featureResponse struct {
 	// QueuedAfter names the work this one waits for before autopilot starts
 	// it, because it needs that work's code or result.
 	QueuedAfter string `json:"queued_after,omitempty"`
+	// QueuedProject names the workspace's other project that work is in,
+	// and QueuedUntil is "deployed" when it waits for that work to be
+	// deployed rather than merged.
+	QueuedProject string `json:"queued_project,omitempty"`
+	QueuedUntil   string `json:"queued_until,omitempty"`
 	// PhaseChoices are its planning models and efforts (ADR-031), on a single
 	// work order's response.
 	PhaseChoices *project.PhaseChoices `json:"phase_choices,omitempty"`
@@ -229,7 +236,7 @@ func (api *API) listFeaturesHandler(w http.ResponseWriter, r *http.Request) {
 	response := make([]featureResponse, 0, len(features))
 	for _, storedFeature := range features {
 		item := newFeatureResponse(storedFeature)
-		item.QueuedAfter = queued[storedFeature.ID]
+		item.queuedFor(queued[storedFeature.ID])
 		if storedFeature.Kind == feature.KindSession {
 			item.Session = api.sessionActivity(r.Context(), storedFeature.ID)
 		}
@@ -280,7 +287,7 @@ func (api *API) getFeatureByIDHandler(
 	}
 
 	response := newFeatureResponse(storedFeature)
-	response.QueuedAfter = api.queuedStarts(r.Context(), projectID)[storedFeature.ID]
+	response.queuedFor(api.queuedStarts(r.Context(), projectID)[storedFeature.ID])
 	if phases, ok := api.features.(interface {
 		PhaseChoices(context.Context, string) (project.PhaseChoices, error)
 	}); ok {
@@ -296,11 +303,19 @@ func (api *API) getFeatureByIDHandler(
 	}
 }
 
-// queuedStarts names the work each of a project's work orders waits for
-// before autopilot starts it; none when it cannot tell.
-func (api *API) queuedStarts(ctx context.Context, projectID string) map[string]string {
+// queuedFor shows what a work order waits for before autopilot starts it.
+func (response *featureResponse) queuedFor(wait conversations.Wait) {
+	response.QueuedAfter, response.QueuedProject = wait.Title, wait.Project
+	if wait.Deployed {
+		response.QueuedUntil = featureartifact.AfterDeployed
+	}
+}
+
+// queuedStarts says what each of a project's work orders waits for before
+// autopilot starts it; none when it cannot tell.
+func (api *API) queuedStarts(ctx context.Context, projectID string) map[string]conversations.Wait {
 	starts, ok := api.conversations.(interface {
-		QueuedStarts(ctx context.Context, scope string) (map[string]string, error)
+		QueuedStarts(ctx context.Context, scope string) (map[string]conversations.Wait, error)
 	})
 	if !ok {
 		return nil

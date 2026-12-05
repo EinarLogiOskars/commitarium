@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Feature } from "../api/types";
+import { queuedOnce, queuedWork } from "./queued";
 
 // Start for a work order the assistant queued behind other work: it asks
 // first, since it builds on that work, and keeping it queued
@@ -18,8 +19,9 @@ export function QueuedStart({
     return (
       <div className="queued-start">
         <p>
-          This builds on “{feature.queued_after}”, which is still being built. Starting now may cost
-          extra work once that one lands.
+          This builds on {queuedWork(feature)}, which is{" "}
+          {feature.queued_until === "deployed" ? "not deployed yet" : "still being built"}. Starting
+          now may cost extra work once that one lands.
         </p>
         <div className="row">
           <button className="primary" autoFocus onClick={() => setAsking(false)}>
@@ -52,7 +54,5 @@ export function QueuedStart({
 /** The note on a queued work order's page: what it waits for. */
 export function QueuedNote({ feature }: { feature: Feature }) {
   if (!feature.queued_after) return null;
-  return (
-    <p className="muted note">Queued: Mayka starts it once “{feature.queued_after}” has merged.</p>
-  );
+  return <p className="muted note">Queued: Mayka starts it once {queuedOnce(feature)}.</p>;
 }

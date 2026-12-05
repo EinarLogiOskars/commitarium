@@ -293,7 +293,17 @@ before.
 - W4. Desktop: sidebar (workspace chats, projects folded below), new
   workspace, move in and out, workspace settings.
 - W5. Read-only sibling checkouts for the workspace chat and member agents.
-- W6. Cross-project `after`, after merged or after deployed.
+- W6. Cross-project `after`, after merged or after deployed. An action's
+  `after` keeps naming work by ID or title; `after_project` names another
+  of the workspace's projects (checked when proposed) and `after_when:
+  deployed` waits past the merge. The coordinator knows deployments from
+  the host, which reports each deployment that comes up, fails or stops
+  with its commit; a merge counts as deployed when the live deployment's
+  commit holds the merge commit in its history (Forgejo's compare, cached
+  per pair; when it cannot be told, it keeps waiting). The wait is the queued
+  action's, in its chat, so it survives restarts. The other project
+  leaving the workspace keeps the wait and tells the chat once; it or its
+  work being deleted leaves the waiting action for the user.
 
 The live-test checklist for Phase 1 is [MAYKA_SCENARIOS.md](../MAYKA_SCENARIOS.md).
 

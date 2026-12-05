@@ -17,7 +17,14 @@ const implementationHoldPrefix = "Planned; implements "
 // ImplementationHoldReason says, in plain words, that a run's plan is ready
 // and it implements once the work it builds on has merged.
 func ImplementationHoldReason(follows string) string {
-	return implementationHoldPrefix + "once “" + follows + "” has merged."
+	return ImplementationWaitReason("“" + follows + "” has merged")
+}
+
+// ImplementationWaitReason says that a run's plan is ready and it
+// implements once what it waits for is done: once is that, as “X” has
+// merged or “X” is deployed.
+func ImplementationWaitReason(once string) string {
+	return implementationHoldPrefix + "once " + once + "."
 }
 
 // ImplementationSlotReason says that a run's plan is ready and it implements

@@ -199,6 +199,8 @@ func actOutcome(action Action) string {
 		return "Dismissed: " + name + "."
 	case action.LeftForUser:
 		return "Waiting for the user's approval: " + name + " is a card for them. " + action.LeftReason
+	case action.Queued && action.Waits != nil:
+		return "Queued: " + name + " starts once " + action.Waits.Once() + "."
 	case action.Queued:
 		return "Queued: " + name + " starts once the work it follows has merged or a slot frees."
 	case taken(action):

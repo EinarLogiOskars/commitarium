@@ -7,6 +7,7 @@ import type {
   VisionPlan,
 } from "../api/types";
 import { ORDER_STATE_LABEL } from "./chatActivity";
+import { queuedOnce } from "./queued";
 
 // What the chat shell's cards show (ADR-038), read from the project's vision,
 // its work orders, and the attention snapshot the Inbox uses.
@@ -147,7 +148,7 @@ export function workBoard(
         board.waiting.push({
           ...row,
           tone: "waiting",
-          reason: `Starts after “${order.queued_after}”`,
+          reason: `Starts once ${queuedOnce(order)}`,
         });
       } else {
         board.notStarted += 1;

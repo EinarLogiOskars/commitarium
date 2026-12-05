@@ -15,11 +15,14 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FILE: &str = "deployments.json";
 /// Enough to roll back a good way, small enough to read at a glance.
 const HISTORY: usize = 20;
+/// How long a leaving host waits to tell the coordinator its deployments
+/// stopped.
+const QUIT_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// One deploy: which commit, and when.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -163,7 +166,15 @@ impl Deployments {
     /// Stops a deployment. Its data stays for the next deploy.
     pub async fn stop(&self, events: Events, project_id: String) -> Result<(), String> {
         preview::stop_deployment(events, &self.manager, project_id.clone()).await?;
-        self.change(&project_id, |record| record.current = None)
+        let recorded = self.change(&project_id, |record| record.current = None);
+        // It is down whether or not the record was written: work waiting
+        // for this project's work to be deployed waits again.
+        if let Err(error) =
+            preview::report_deployment(&reqwest::Client::new(), &project_id, "", false).await
+        {
+            eprintln!("[deploy] {error}");
+        }
+        recorded
     }
 
     pub fn list(&self) -> Result<Vec<Deployment>, String> {
@@ -220,9 +231,38 @@ impl Deployments {
     }
 
     /// Stops every running copy, for a host that is leaving. What is
-    /// deployed stays recorded, so the next host starts it again.
+    /// deployed stays recorded, so the next host starts it again. Not on a
+    /// thread inside the async runtime.
     pub fn stop_all(&self) {
+        let deployed: Vec<String> = self
+            .read()
+            .map(|records| {
+                records
+                    .into_iter()
+                    .filter(|(_, record)| record.current.is_some())
+                    .map(|(project_id, _)| project_id)
+                    .collect()
+            })
+            .unwrap_or_default();
         preview::stop_all(&self.manager);
+        // They are not live until the next host starts them again (it
+        // reports them then). The coordinator may be stopping too, so this
+        // waits only briefly.
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(QUIT_REPORT_TIMEOUT)
+            .build()
+        else {
+            return;
+        };
+        crate::runtime::block_on(async {
+            for project_id in deployed {
+                if let Err(error) =
+                    preview::report_deployment(&client, &project_id, "", false).await
+                {
+                    eprintln!("[deploy] {error}");
+                }
+            }
+        });
     }
 }
 

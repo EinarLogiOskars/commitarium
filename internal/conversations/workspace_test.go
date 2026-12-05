@@ -108,6 +108,10 @@ func TestAWorkspaceChatActsOnItsProjectsAsTheirOwn(t *testing.T) {
 	if !strings.Contains(worker.puts[0].Instructions, "names it in project_id") {
 		t.Fatalf("her brief does not say actions name their project")
 	}
+	if !strings.Contains(worker.puts[0].Instructions, "after_project that project's ID") ||
+		!strings.Contains(worker.puts[0].Instructions, "after_when deployed") {
+		t.Fatalf("her brief does not say work can wait for another project's work")
+	}
 	backToReady := func(projectID, workOrderID string) featureartifact.AssistantAction {
 		return featureartifact.AssistantAction{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Stuck",
 			WorkOrderID: workOrderID, How: "back_to_ready", Take: true, ProjectID: projectID}

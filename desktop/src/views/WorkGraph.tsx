@@ -148,7 +148,8 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
             label:
               places.get(feature.id)?.label ??
               (feature.created_by === "user" ? "Manual" : undefined),
-            after: feature.queued_after,
+            // Work in another project has no node here.
+            after: feature.queued_project ? undefined : feature.queued_after,
           };
         }),
       );

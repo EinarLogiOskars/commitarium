@@ -192,7 +192,7 @@ describe("workBoard", () => {
         id: "fea_next",
         title: "Order fea_next",
         tone: "waiting",
-        reason: "Starts after “The list”",
+        reason: "Starts once “The list” has merged",
       },
     ]);
     expect(board.notStarted).toBe(1);

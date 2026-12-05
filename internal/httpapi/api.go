@@ -594,6 +594,7 @@ func newAPI(
 	}
 	if projects != nil {
 		mux.HandleFunc("POST /api/v1/projects/{id}/preview-failure", api.reportPreviewFailureHandler)
+		mux.HandleFunc("PUT /api/v1/projects/{id}/deployment", api.reportDeploymentHandler)
 	}
 	if previewChecks != nil && features != nil && executionService != nil {
 		mux.HandleFunc("GET /api/v1/preview-checks/pending", api.listPendingPreviewChecksHandler)

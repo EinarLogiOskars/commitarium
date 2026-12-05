@@ -276,3 +276,26 @@ func TestASayNamesALevelOrWords(t *testing.T) {
 		}
 	}
 }
+
+// Work may follow work in another project, merged or deployed; after_when
+// names one of those, and both need after.
+func TestAfterNamesWhenAndWhere(t *testing.T) {
+	start := func(after, project, when string) AssistantAction {
+		return AssistantAction{Type: AssistantStartWorkOrder, Reason: "Uses it", WorkOrderID: "fea_page",
+			After: after, AfterProject: project, AfterWhen: when}
+	}
+	for _, action := range []AssistantAction{
+		start("Login API", " prj_api ", " deployed "), start("Login API", "", AfterMerged), start("Login API", "", ""),
+	} {
+		if _, err := (AssistantTurn{Actions: []AssistantAction{action}}).Normalize(); err != nil {
+			t.Fatalf("%+v: %v", action, err)
+		}
+	}
+	for _, action := range []AssistantAction{
+		start("Login API", "", "live"), start("", "prj_api", ""), start("", "", AfterDeployed),
+	} {
+		if _, err := (AssistantTurn{Actions: []AssistantAction{action}}).Normalize(); !errors.Is(err, ErrInvalidArtifact) {
+			t.Fatalf("%+v accepted: %v", action, err)
+		}
+	}
+}

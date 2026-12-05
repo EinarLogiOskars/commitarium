@@ -519,7 +519,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 			Visions: visions, Features: featureService,
 			Guide: modelGuide, Models: models, ChatUsage: executionStore,
 			SignIns: agentSignIns, Attachments: documentStore, Outputs: outputStore,
-			TestPreviews: testPreviewStore, TestAccounts: testAccountStore,
+			TestPreviews: testPreviewStore, TestAccounts: testAccountStore, Merges: workspaceStore, Commits: forgejoClient,
 			// A run at its round limit is the assistant's to recover too.
 			Blocked: func(ctx context.Context, workOrderID string) bool {
 				run, blocked := blockedRun(ctx, executionService, workOrderID)

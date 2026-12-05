@@ -599,29 +599,41 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 			continue
 		}
 		// Work that needs other work's code or result waits until that has
-		// merged. A new work order is created at once, so it shows as a
-		// draft; only its start waits.
+		// merged, or is deployed, in its project or another of the
+		// workspace's (after.go). A new work order is created at once, so it
+		// shows as a draft; only its start waits.
 		holdStart := false
-		if follows, followed, waiting := waitsFor(*action, scoped, titles, states); waiting {
+		released := action.Waits
+		found, waits := service.waitsFor(ctx, look.scope, *action, scoped, titles, states)
+		if waits && found.gone != "" {
+			action.Queued, action.AutoTried, action.Waits = false, true, nil
+			action.LeftForUser, action.LeftReason = true, capitalized(found.gone)+"."
+			stored.addEvent(fmt.Sprintf("Mayka left %s for you: it waited for “%s”, but %s.",
+				actionName(action.AssistantAction), found.Title, found.gone), now)
+			noted = true
+			continue
+		}
+		if waits {
+			noted = action.waitFor(&stored, found, now) || noted
 			if action.Type == featureartifact.AssistantCreateWorkOrder {
 				holdStart = true
-				stored.addEvent(fmt.Sprintf("Autopilot created %s and queued its start: it starts once “%s” has merged.",
-					actionName(action.AssistantAction), follows), now)
+				stored.addEvent(fmt.Sprintf("Autopilot created %s and queued its start: it starts once %s.",
+					actionName(action.AssistantAction), found.Once()), now)
 				noted = true
-			} else if implementing(states[followed]) && planned(*action) {
+			} else if found.workOrderID != "" && implementing(states[found.workOrderID]) && planned(*action) {
 				// It plans while the work it follows is built, and
 				// implements once that has merged (ADR-037).
 				if !action.PlansEarly {
 					action.PlansEarly = true
-					stored.addEvent(fmt.Sprintf("Autopilot started %s to plan now: it implements once “%s” has merged.",
-						actionName(action.AssistantAction), follows), now)
+					stored.addEvent(fmt.Sprintf("Autopilot started %s to plan now: it implements once %s.",
+						actionName(action.AssistantAction), found.Once()), now)
 					noted = true
 				}
 			} else {
 				if !action.Queued {
 					action.Queued = true
-					stored.addEvent(fmt.Sprintf("Autopilot queued %s: it starts once “%s” has merged.",
-						actionName(action.AssistantAction), follows), now)
+					stored.addEvent(fmt.Sprintf("Autopilot queued %s: it starts once %s.",
+						actionName(action.AssistantAction), found.Once()), now)
 					noted = true
 				}
 				continue
@@ -678,6 +690,15 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 			closing[target] = true
 		}
 		action.HoldStart = holdStart
+		if !waits && released != nil {
+			// What it waited for is done. Elsewhere, or to go live, it is
+			// said where it was queued, as the start alone would not.
+			if released.ProjectID != "" || released.Deployed {
+				stored.addEvent(fmt.Sprintf("%s: autopilot starts %s.", capitalized(released.Once()),
+					actionName(action.AssistantAction)), now)
+			}
+			action.Waits = nil
+		}
 		apply = append(apply, *action)
 	}
 	if len(apply) == 0 && !noted {
@@ -812,8 +833,8 @@ func (service *Service) ImplementationHold(ctx context.Context, scope, workOrder
 		return "", false
 	}
 	_, titles, states := service.workOrders(ctx, scope)
-	if follows, _, waiting := waitsFor(*start, stored.everyAction(), titles, states); waiting {
-		return execution.ImplementationHoldReason(follows), true
+	if found, waits := service.waitsFor(ctx, scope, *start, stored.everyAction(), titles, states); waits && found.gone == "" {
+		return execution.ImplementationWaitReason(found.Once()), true
 	}
 	if running := service.running(ctx, scope, stored.earlyPlanners()); running >= SafetyCap {
 		return execution.ImplementationSlotReason(running), true
@@ -826,67 +847,40 @@ func ceilingNote(running int) string {
 		"of them is done or waits to merge.", running)
 }
 
-// waitsFor reports whether an action must wait for the work it follows
-// (After): a work order, named by its ID or title, that has not merged or
-// closed yet, or another of the assistant's actions not yet applied. It
-// returns the title of what it waits for, and its work order once it has
-// one. Work it cannot find does not hold it back. others are the actions of
-// the same project it may follow.
-func waitsFor(
-	action Action, others []Action, titles map[string]string, states map[string]feature.State,
-) (string, string, bool) {
-	after := strings.TrimSpace(action.After)
-	if after == "" || (action.Type != featureartifact.AssistantCreateWorkOrder &&
-		action.Type != featureartifact.AssistantStartWorkOrder) {
-		return "", "", false
-	}
-	unfinished := func(id string) (string, string, bool) {
-		state, known := states[id]
-		return titles[id], id, known && !state.IsTerminal()
-	}
-	if _, known := states[after]; known {
-		return unfinished(after)
-	}
-	for _, other := range others {
-		if other.ID == action.ID || !strings.EqualFold(strings.TrimSpace(other.Title), after) {
-			continue
-		}
-		switch {
-		case other.Status == ActionApplied && other.WorkOrderID != "":
-			return unfinished(other.WorkOrderID)
-		case other.Status == ActionProposed:
-			return other.Title, "", true
-		}
-	}
-	for id, title := range titles {
-		if strings.EqualFold(title, after) {
-			return unfinished(id)
-		}
-	}
-	return "", "", false
-}
-
-// QueuedStarts names, by work order, the work each of a project's work
-// orders waits for before autopilot starts it: a queued start action. The
-// user may still start one; it then no longer waits.
-func (service *Service) QueuedStarts(ctx context.Context, scope string) (map[string]string, error) {
+// QueuedStarts says, by work order, what each of a project's work orders
+// waits for before autopilot starts it: a queued start action. The user may
+// still start one; it then no longer waits.
+func (service *Service) QueuedStarts(ctx context.Context, scope string) (map[string]Wait, error) {
 	stored, err := service.readProject(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	queued := map[string]string{}
+	queued := map[string]Wait{}
 	var titles map[string]string
 	for _, action := range stored.everyAction() {
 		if action.Type != featureartifact.AssistantStartWorkOrder || action.Status != ActionProposed ||
 			!action.Queued || action.WorkOrderID == "" {
 			continue
 		}
+		if action.Waits != nil {
+			queued[action.WorkOrderID] = *action.Waits
+			continue
+		}
 		if titles == nil {
 			_, titles, _ = service.workOrders(ctx, scope)
 		}
-		queued[action.WorkOrderID] = followsName(action.After, titles)
+		queued[action.WorkOrderID] = Wait{Title: followsName(action.After, titles)}
 	}
 	return queued, nil
+}
+
+// followsTitle is the title of the work an action follows: as autopilot
+// last found it, or as After names it by ID or title.
+func (action Action) followsTitle(titles map[string]string) string {
+	if action.Waits != nil && action.Waits.Title != "" {
+		return action.Waits.Title
+	}
+	return followsName(action.After, titles)
 }
 
 // followsName is the title of the work an action follows, as After names
