@@ -55,13 +55,14 @@ func (stub *runExecutionStub) TransitionSession(_ context.Context, _ string, exp
 
 type workerStopperStub struct {
 	attempt workerhttp.Attempt
+	getErr  error
 	forces  int
 	key     string
 	reason  string
 }
 
 func (stub *workerStopperStub) GetAttempt(context.Context, workerhttp.AttemptReference) (workerhttp.Attempt, error) {
-	return stub.attempt, nil
+	return stub.attempt, stub.getErr
 }
 func (stub *workerStopperStub) ForceStop(_ context.Context, identity workerhttp.MutationIdentity, request workerhttp.ForceStopRequest) (workerhttp.Attempt, error) {
 	stub.forces++
@@ -137,5 +138,50 @@ func TestRunStopperStopsStrandedSessionAfterCoordinatorRestart(t *testing.T) {
 	if executions.session.Status != execution.SessionStatusStopped ||
 		executions.run.Status != execution.RunStatusStopped {
 		t.Fatalf("stranded work remained active: session=%+v run=%+v", executions.session, executions.run)
+	}
+}
+
+// A worker that no longer knows the attempt (its container was replaced)
+// runs nothing of it, so the session and run still end instead of the stop
+// failing for good.
+func TestRunStopperEndsASessionWhoseAttemptTheWorkerNoLongerKnows(t *testing.T) {
+	now := time.Now().UTC()
+	executions := &runExecutionStub{
+		run: execution.Run{ID: "run_test", FeatureID: "fea_test", Status: execution.RunStatusWaitingForUser,
+			StartedAt: now, UpdatedAt: now},
+		session: execution.Session{ID: "run_test:lead", RunID: "run_test", AgentID: "codex-lead",
+			Role: worker.RoleLead, Status: execution.SessionStatusStarting,
+			ProviderSessionID: "provider_test", StartedAt: now, UpdatedAt: now},
+		checkpoint: execution.WorkerAttemptCheckpoint{SessionID: "run_test:lead", AttemptID: "att_test"},
+	}
+	remote := &workerStopperStub{getErr: &workerhttp.RemoteError{StatusCode: 404,
+		ProtocolError: workerhttp.ProtocolError{Code: workerhttp.ErrorNotFound, Message: "worker attempt was not found"}}}
+	if err := NewRunStopper(executions, remote, nil).StopWorkOrderRunsForReady(t.Context(), "fea_test", "close-1"); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if remote.forces != 0 || executions.session.Status != execution.SessionStatusStopped ||
+		executions.run.Status != execution.RunStatusStopped {
+		t.Fatalf("forces=%d session=%s run=%s", remote.forces, executions.session.Status, executions.run.Status)
+	}
+}
+
+// Any other worker failure still stops the stop: the attempt may be running.
+func TestRunStopperKeepsASessionWhenTheWorkerCannotAnswer(t *testing.T) {
+	now := time.Now().UTC()
+	executions := &runExecutionStub{
+		run: execution.Run{ID: "run_test", FeatureID: "fea_test", Status: execution.RunStatusRunning,
+			StartedAt: now, UpdatedAt: now},
+		session: execution.Session{ID: "run_test:lead", RunID: "run_test", AgentID: "codex-lead",
+			Role: worker.RoleLead, Status: execution.SessionStatusRunning,
+			ProviderSessionID: "provider_test", StartedAt: now, UpdatedAt: now},
+		checkpoint: execution.WorkerAttemptCheckpoint{SessionID: "run_test:lead", AttemptID: "att_test"},
+	}
+	remote := &workerStopperStub{getErr: &workerhttp.RemoteError{StatusCode: 503,
+		ProtocolError: workerhttp.ProtocolError{Code: "unavailable", Message: "busy"}}}
+	if err := NewRunStopper(executions, remote, nil).StopWorkOrderRunsForReady(t.Context(), "fea_test", "close-1"); err == nil {
+		t.Fatal("stopped although the worker could not answer")
+	}
+	if executions.session.Status != execution.SessionStatusRunning {
+		t.Fatalf("session = %s", executions.session.Status)
 	}
 }

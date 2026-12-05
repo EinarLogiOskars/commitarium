@@ -136,6 +136,11 @@ func (stopper *RunStopper) stopSession(
 	if checkpointErr == nil && stopper.worker != nil {
 		reference := workerhttp.AttemptReference{SessionID: session.ID, AttemptID: checkpoint.AttemptID}
 		attempt, err := stopper.worker.GetAttempt(ctx, reference)
+		if attemptGone(err) {
+			// The worker has no record of the attempt (its container was
+			// replaced, say), so nothing of it runs there to stop.
+			goto retireSession
+		}
 		if err != nil {
 			return err
 		}
@@ -144,6 +149,9 @@ func (stopper *RunStopper) stopSession(
 				AttemptReference: reference,
 				IdempotencyKey:   runDeletionKey(requestKey, session.ID),
 			}, workerhttp.ForceStopRequest{Reason: reason})
+			if attemptGone(err) {
+				goto retireSession
+			}
 			if err != nil {
 				return err
 			}
@@ -220,4 +228,10 @@ func (stopper *RunStopper) waitForTerminal(ctx context.Context, sessionID string
 func runDeletionKey(requestKey, sessionID string) string {
 	digest := sha256.Sum256([]byte(requestKey + "\x00" + sessionID))
 	return "pdel_" + hex.EncodeToString(digest[:12])
+}
+
+// attemptGone reports a worker answering that it does not know the attempt.
+func attemptGone(err error) bool {
+	var remote *workerhttp.RemoteError
+	return errors.As(err, &remote) && remote.ProtocolError.Code == workerhttp.ErrorNotFound
 }
