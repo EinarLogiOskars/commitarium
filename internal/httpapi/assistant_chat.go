@@ -432,8 +432,11 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			return
 		}
 		if needsProject {
-			if err := conversations.Member(r.Context(), api.projects, scope, action.ProjectID); err != nil {
+			if err := conversations.Member(r.Context(), api.projects, scope, action.ProjectID); errors.Is(err, conversations.ErrNotMember) {
 				writeError(w, http.StatusConflict, "not_in_workspace", err.Error())
+				return
+			} else if err != nil {
+				writeConversationError(w, err)
 				return
 			}
 			target = action.ProjectID

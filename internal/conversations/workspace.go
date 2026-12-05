@@ -18,20 +18,30 @@ import (
 // chat had proposed it: that project's hard limits, queues, safety cap and
 // apply lock. Its card stays in the workspace's chat, where she proposed it.
 
-// Member answers why projectID is not one of the workspace's projects, or
-// nil when it is.
+// ErrNotMember is the answer that a project is not one of a workspace's.
+var ErrNotMember = errors.New("not one of this workspace's projects")
+
+// notMember is ErrNotMember with why, in her words.
+type notMember struct{ why string }
+
+func (err notMember) Error() string { return err.why }
+func (notMember) Unwrap() error     { return ErrNotMember }
+
+// Member answers why projectID is not one of the workspace's projects
+// (ErrNotMember), or nil when it is. Any other error means it could not be
+// told now.
 func Member(ctx context.Context, projects ProjectReader, groupID, projectID string) error {
 	if projectID == "" {
-		return errors.New("an action on a project names it in project_id, one of this workspace's projects")
+		return notMember{"an action on a project names it in project_id, one of this workspace's projects"}
 	}
 	stored, err := projects.GetByID(ctx, projectID)
 	if errors.Is(err, project.ErrNotFound) {
-		return fmt.Errorf("there is no project %s", projectID)
+		return notMember{fmt.Sprintf("there is no project %s", projectID)}
 	} else if err != nil {
 		return err
 	}
 	if stored.GroupID != groupID {
-		return fmt.Errorf("“%s” (%s) is not in this workspace", stored.Name, projectID)
+		return notMember{fmt.Sprintf("“%s” (%s) is not in this workspace", stored.Name, projectID)}
 	}
 	return nil
 }
@@ -94,6 +104,11 @@ func (service *Service) groupTargets(ctx context.Context, group string) []string
 				continue
 			}
 			if err := Member(ctx, service.config.Projects, group, action.ProjectID); err != nil {
+				if !errors.Is(err, ErrNotMember) {
+					// Not known now: the next look tries again.
+					log.Printf("is %s in workspace %s: %v", action.ProjectID, group, err)
+					continue
+				}
 				if taken(*action) {
 					action.Queued, action.AutoTried = false, true
 					action.LeftForUser, action.LeftReason = true, capitalized(err.Error())+"."
@@ -134,4 +149,22 @@ func (service *Service) readProject(ctx context.Context, scope string) (record, 
 		}
 	}
 	return stored, nil
+}
+
+// lookActions are every action a look's scope owns: for a project, those of
+// its own chats and those its workspace's chats name it in, as stored
+// (readProject); otherwise those of stored's chats that mine accepts.
+func (service *Service) lookActions(ctx context.Context, scope string, stored record, mine func(Action) bool) []Action {
+	if inProject(scope) {
+		if project, err := service.readProject(ctx, scope); err == nil {
+			return project.everyAction()
+		}
+	}
+	kept := make([]Action, 0)
+	for _, action := range stored.everyAction() {
+		if mine(action) {
+			kept = append(kept, action)
+		}
+	}
+	return kept
 }

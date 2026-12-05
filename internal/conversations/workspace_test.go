@@ -268,3 +268,139 @@ func TestHerToolInAWorkspaceAppliesAsTheProject(t *testing.T) {
 		t.Fatalf("the project's own action = %+v err=%v", stored.Actions, err)
 	}
 }
+
+// seed puts actions in the scope's most recently used chat.
+func seed(t *testing.T, service *Service, scope string, actions ...Action) {
+	t.Helper()
+	stored, done, err := service.open(scope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	for index := range actions {
+		actions[index].Status = cmpOr(actions[index].Status, ActionProposed)
+	}
+	stored.Actions = append(stored.Actions, actions...)
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cmpOr(status, fallback ActionStatus) ActionStatus {
+	if status == "" {
+		return fallback
+	}
+	return status
+}
+
+func shopService(t *testing.T) (*Service, *workerStub) {
+	t.Helper()
+	service, worker := newTestService(t)
+	service.config.Projects, service.config.Features = shop(), shopFeatures()
+	service.config.Groups = groupsStub{live: map[string]bool{"grp_shop": true}}
+	return service, worker
+}
+
+func createFor(projectID, title, item string, take bool) featureartifact.AssistantAction {
+	return featureartifact.AssistantAction{Type: featureartifact.AssistantCreateWorkOrder, Reason: "Next", Title: title,
+		Steps: "quick", VisionItemID: item, Take: take, ProjectID: projectID}
+}
+
+// A project's look counts the work orders created for its vision items in
+// its own chats and those its workspace's chats name it in, never another
+// project's item of the same name.
+func TestAWorkspaceProjectsItemsAreItsOwn(t *testing.T) {
+	// Another project's work order for an item of the same ID claims nothing.
+	service, _ := shopService(t)
+	seed(t, service, "grp_shop",
+		Action{ID: "act_ui", Status: ActionApplied, AssistantAction: createFor("prj_ui", "Sign-in page", "auth", false)},
+		Action{ID: "act_api", AssistantAction: createFor("prj_api", "Sign-in API", "auth", true)})
+	apply, err := service.autopilotActions(t.Context(), "prj_api")
+	if err != nil || len(apply) != 1 || apply[0].ID != "act_api" {
+		t.Fatalf("the API's create = %+v err=%v", apply, err)
+	}
+
+	// Its own work order for the item, created from the workspace's chat,
+	// claims it for the project's own chat too.
+	service, _ = shopService(t)
+	applied := Action{ID: "act_ws", Status: ActionApplied, AssistantAction: createFor("prj_api", "Sign-in API", "auth", false)}
+	applied.WorkOrderID = "fea_api"
+	seed(t, service, "grp_shop", applied)
+	own := createFor("", "Sign-in API again", "auth", true)
+	seed(t, service, "prj_api", Action{ID: "act_own", AssistantAction: own})
+	if apply, err := service.autopilotActions(t.Context(), "prj_api"); err != nil || len(apply) != 0 {
+		t.Fatalf("a second work order for the item = %+v err=%v", apply, err)
+	}
+}
+
+// Work that follows a title follows the same project's work, not another
+// project's card of that name.
+func TestAWorkspaceProjectFollowsOnlyItsOwnWork(t *testing.T) {
+	service, _ := shopService(t)
+	follows := createFor("prj_api", "Orders API", "", true)
+	follows.After = "Login"
+	seed(t, service, "grp_shop",
+		Action{ID: "act_ui", AssistantAction: createFor("prj_ui", "Login", "", false)},
+		Action{ID: "act_api", AssistantAction: follows})
+	apply, err := service.autopilotActions(t.Context(), "prj_api")
+	if err != nil || len(apply) != 1 || apply[0].HoldStart || apply[0].Queued {
+		t.Fatalf("the API's create = %+v err=%v", apply, err)
+	}
+}
+
+// An action that needs no project is the same action with or without one:
+// listed after her tool took it, it is not taken again.
+func TestHerToolsActionsDedupeWhateverProjectTheyName(t *testing.T) {
+	service, worker := shopService(t)
+	if _, err := service.Send(t.Context(), "grp_shop", "What is the VAT rate?", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.read("grp_shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	research := featureartifact.AssistantAction{Type: featureartifact.AssistantResearch, Reason: "A fact", Title: "VAT",
+		Description: "The VAT rate?"}
+	named := research
+	named.ProjectID = "prj_api"
+	if _, err := service.Act(t.Context(), stored.AttemptID, named); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Act(t.Context(), stored.AttemptID, research); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Looking it up.",
+		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{research, named}},
+	})
+	conversation, err := service.Get(t.Context(), "grp_shop")
+	if err != nil || len(conversation.Actions) != 1 {
+		t.Fatalf("actions = %+v err=%v", conversation.Actions, err)
+	}
+}
+
+// flakyProjects cannot be read for a while.
+type flakyProjects struct{ workspaceProjects }
+
+func (flakyProjects) GetByID(context.Context, string) (project.Project, error) {
+	return project.Project{}, errors.New("database unavailable")
+}
+
+// A taken action is left for the user only when its project is known not to
+// be in the workspace; when that cannot be told, it waits for a later look.
+func TestAWorkspaceActionWaitsWhenItsProjectCannotBeRead(t *testing.T) {
+	service, _ := shopService(t)
+	seed(t, service, "grp_shop", Action{ID: "act_api", AssistantAction: createFor("prj_api", "Orders", "", true)})
+	service.config.Projects = flakyProjects{shop()}
+	if targets := service.groupTargets(t.Context(), "grp_shop"); len(targets) != 0 {
+		t.Fatalf("targets = %v", targets)
+	}
+	stored, err := service.read("grp_shop")
+	if err != nil || stored.Actions[0].AutoTried || stored.Actions[0].LeftForUser {
+		t.Fatalf("the action = %+v err=%v", stored.Actions, err)
+	}
+	service.config.Projects = shop()
+	if targets := service.groupTargets(t.Context(), "grp_shop"); !slices.Equal(targets, []string{"prj_api"}) {
+		t.Fatalf("targets once readable = %v", targets)
+	}
+}

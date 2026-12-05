@@ -449,6 +449,10 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 			orders[item.WorkOrderID] = true
 		}
 	}
+	// Every action of the look's scope, for claims and for what work
+	// follows: a project's own chats' and those its workspace's chats name
+	// it in, never another project's.
+	scoped := service.lookActions(ctx, look.scope, stored, mine)
 	if !look.started {
 		// One work order per item: an item whose work order is still open, or
 		// whose create autopilot already applied for one still open, takes no
@@ -463,7 +467,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		}
 		// Work orders autopilot created: those not delivering an item (a
 		// duplicate) are its own to close.
-		for _, action := range stored.everyAction() {
+		for _, action := range scoped {
 			if action.Type == featureartifact.AssistantCreateWorkOrder && action.Status == ActionApplied {
 				look.claims[action.VisionItemID] = append(look.claims[action.VisionItemID], action.WorkOrderID)
 				if action.AutoTried && action.WorkOrderID != "" {
@@ -562,7 +566,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		// merged. A new work order is created at once, so it shows as a
 		// draft; only its start waits.
 		holdStart := false
-		if follows, followed, waiting := stored.waitsFor(*action, titles, states); waiting {
+		if follows, followed, waiting := waitsFor(*action, scoped, titles, states); waiting {
 			if action.Type == featureartifact.AssistantCreateWorkOrder {
 				holdStart = true
 				stored.addEvent(fmt.Sprintf("Autopilot created %s and queued its start: it starts once “%s” has merged.",
@@ -776,7 +780,7 @@ func (service *Service) ImplementationHold(ctx context.Context, scope, workOrder
 		return "", false
 	}
 	_, titles, states := service.workOrders(ctx, scope)
-	if follows, _, waiting := stored.waitsFor(*start, titles, states); waiting {
+	if follows, _, waiting := waitsFor(*start, stored.everyAction(), titles, states); waiting {
 		return execution.ImplementationHoldReason(follows), true
 	}
 	if running := service.running(ctx, scope, stored.earlyPlanners()); running >= SafetyCap {
@@ -794,9 +798,10 @@ func ceilingNote(running int) string {
 // (After): a work order, named by its ID or title, that has not merged or
 // closed yet, or another of the assistant's actions not yet applied. It
 // returns the title of what it waits for, and its work order once it has
-// one. Work it cannot find does not hold it back.
-func (stored record) waitsFor(
-	action Action, titles map[string]string, states map[string]feature.State,
+// one. Work it cannot find does not hold it back. others are the actions of
+// the same project it may follow.
+func waitsFor(
+	action Action, others []Action, titles map[string]string, states map[string]feature.State,
 ) (string, string, bool) {
 	after := strings.TrimSpace(action.After)
 	if after == "" || (action.Type != featureartifact.AssistantCreateWorkOrder &&
@@ -810,7 +815,7 @@ func (stored record) waitsFor(
 	if _, known := states[after]; known {
 		return unfinished(after)
 	}
-	for _, other := range stored.everyAction() {
+	for _, other := range others {
 		if other.ID == action.ID || !strings.EqualFold(strings.TrimSpace(other.Title), after) {
 			continue
 		}

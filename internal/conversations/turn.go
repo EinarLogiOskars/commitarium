@@ -343,7 +343,11 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		stored.linkActed(reply.ID)
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			for index, proposed := range turn.Actions {
-				if stored.actedOn(proposed) {
+				// Compared once project_id is settled, as her tool's
+				// actions were (recordAct).
+				keyed := proposed
+				_ = service.checkProject(ctx, stored.Scope, &keyed)
+				if stored.actedOn(keyed) {
 					// She already acted on it with her tool during the turn.
 					continue
 				}
