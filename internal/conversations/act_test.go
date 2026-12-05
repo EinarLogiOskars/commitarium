@@ -162,3 +162,15 @@ func TestMaykasToolHasACapPerTurn(t *testing.T) {
 		t.Fatalf("past the cap: %v", err)
 	}
 }
+
+// Her turns run with her act tool, and her brief says it is hers to use.
+func TestMaykasTurnsCarryHerTool(t *testing.T) {
+	service, worker := newTestService(t)
+	if _, err := service.Send(t.Context(), "prj_test", "Add dark mode.", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	put := worker.puts[len(worker.puts)-1]
+	if !put.Tools || !strings.Contains(put.Instructions, "Your act tool") {
+		t.Fatalf("tools = %v, brief has the tool: %v", put.Tools, strings.Contains(put.Instructions, "Your act tool"))
+	}
+}

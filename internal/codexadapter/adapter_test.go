@@ -1248,3 +1248,20 @@ func TestATurnsImagesAreLocalImages(t *testing.T) {
 		t.Fatalf("input = %s", encoded)
 	}
 }
+
+// Mayka's turn gets her act tool as an MCP server with its credential passed
+// through and its tool approved; other turns get no config.
+func TestCodexToolTurnsGetTheActTool(t *testing.T) {
+	config := toolConfig(worker.SessionRequest{Tools: true})
+	if config["mcp_servers.commitarium.command"] != worker.ActToolPath ||
+		config["mcp_servers.commitarium.default_tools_approval_mode"] != "approve" {
+		t.Fatalf("config = %v", config)
+	}
+	passed, _ := config["mcp_servers.commitarium.env_vars"].([]string)
+	if !slices.Contains(passed, "COMMITARIUM_TURN_CREDENTIAL") || !slices.Contains(passed, "COMMITARIUM_COORDINATOR_URL") {
+		t.Fatalf("env vars = %v", passed)
+	}
+	if encoded, _ := json.Marshal(threadParams{Config: toolConfig(worker.SessionRequest{})}); strings.Contains(string(encoded), "config") {
+		t.Fatalf("a turn without tools got config: %s", encoded)
+	}
+}

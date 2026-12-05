@@ -161,7 +161,7 @@ func (adapter *Adapter) launch(
 		return nil, fmt.Errorf("%w: exact model ID is required", worker.ErrInvalidSessionRequest)
 	}
 	arguments, err := adapter.commandArguments(
-		model, strings.TrimSpace(request.Effort), request.OutputContract, request.WorkspaceAccess, request.Web,
+		model, strings.TrimSpace(request.Effort), request.OutputContract, request.WorkspaceAccess, request.Web, request.Tools,
 		providerSessionID, resume, withImages(prompt, request),
 	)
 	if err != nil {
@@ -198,6 +198,7 @@ func (adapter *Adapter) commandArguments(
 	contract worker.OutputContract,
 	access worker.WorkspaceAccess,
 	web bool,
+	tools bool,
 	providerSessionID string,
 	resume bool,
 	prompt string,
@@ -228,6 +229,18 @@ func (adapter *Adapter) commandArguments(
 		// apart, it would swallow the prompt that follows when there is no
 		// schema in between, and Claude Code would exit without one.
 		arguments = append(arguments, "--allowedTools=WebSearch,WebFetch")
+	}
+	if tools {
+		// Mayka's act tool, and no other MCP server. Joined to its value
+		// like --allowedTools: the flag takes any number of values. The
+		// tool server inherits the turn's credential from the environment.
+		config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
+			worker.ActToolName: map[string]any{"type": "stdio", "command": worker.ActToolPath},
+		}})
+		if err != nil {
+			return nil, fmt.Errorf("encode Claude MCP config: %w", err)
+		}
+		arguments = append(arguments, "--strict-mcp-config", "--mcp-config="+string(config))
 	}
 	if schema := worker.OutputJSONSchema(contract); schema != nil {
 		encoded, err := json.Marshal(schema)

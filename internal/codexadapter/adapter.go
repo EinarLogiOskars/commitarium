@@ -167,6 +167,8 @@ type threadParams struct {
 	ApprovalPolicy string `json:"approvalPolicy"`
 	Sandbox        string `json:"sandbox"`
 	ServiceName    string `json:"serviceName,omitempty"`
+	// Config overrides Codex's config for the thread, as -c does.
+	Config map[string]any `json:"config,omitempty"`
 }
 
 type threadResponse struct {
@@ -404,6 +406,7 @@ func (adapter *Adapter) launch(
 		ApprovalPolicy: adapter.approvalPolicy,
 		Sandbox:        adapter.sandboxFor(request.WorkspaceAccess),
 		ServiceName:    "commitarium",
+		Config:         toolConfig(request),
 	}
 	if resumeThreadID != "" {
 		method = "thread/resume"
@@ -468,6 +471,21 @@ func (adapter *Adapter) launch(
 	}
 	providerSession.start(turnID)
 	return providerSession, nil
+}
+
+// toolConfig gives Mayka's turn her act tool: an MCP server Codex starts
+// with the turn's credential and coordinator address, its tool approved
+// without asking (it is marked read-only too).
+func toolConfig(request worker.SessionRequest) map[string]any {
+	if !request.Tools {
+		return nil
+	}
+	server := "mcp_servers." + worker.ActToolName + "."
+	return map[string]any{
+		server + "command":                     worker.ActToolPath,
+		server + "env_vars":                    []string{"COMMITARIUM_TURN_CREDENTIAL", "COMMITARIUM_COORDINATOR_URL"},
+		server + "default_tools_approval_mode": "approve",
+	}
 }
 
 func (adapter *Adapter) sandboxFor(access worker.WorkspaceAccess) string {

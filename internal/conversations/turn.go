@@ -202,6 +202,7 @@ func (service *Service) launchTurn(
 	instructions += service.outputsInstructions(ctx, stored)
 	instructions += service.focusInstructions(ctx, scope, stored.Focus)
 	instructions += service.serverFactsFor(stored.Focus)
+	instructions += toolInstructions
 	// While the vision is planned, every turn of the chat it is planned in
 	// carries the plan as it stands (ADR-039).
 	contract := workerhttp.OutputContractAssistantTurn
@@ -238,6 +239,7 @@ func (service *Service) launchTurn(
 		OutputContract:    contract,
 		WorkspaceAccess:   workerhttp.WorkspaceAccessReadOnly,
 		Images:            images,
+		Tools:             true,
 	}
 	if fresh {
 		request.Mode = workerhttp.AttemptModeStart
@@ -839,3 +841,10 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	stored.Actions = append(stored.Actions, action)
 	return true
 }
+
+// toolInstructions tell her about her act tool (ONE_MAYKA_PLAN.md,
+// Decision 2). In a read-only turn a model holds a tool that acts back
+// unless it is told the tool is allowed.
+const toolInstructions = `
+
+Your act tool: during this turn you can do an action now with your act tool instead of listing it in actions. Call it once per action, with the action in the same shape as an item of actions and take as you decide it. It is how you act here, and it is allowed in this read-only mode: it never edits files. Its answer says what became of the action: applied (with the work order's ID), queued and why, failed and why, or waiting as a card for the user's approval. Go on from that answer, and say in your message what is done as done. An action you did with act does not go in actions again. Nothing about what you may take changes: use act for what you would take or ask for this turn anyway. If act is missing, or says Commitarium cannot be reached, list the action in actions as before.`

@@ -18,6 +18,7 @@ RUN go test -v ./...
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /worker ./cmd/worker
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /commitarium-toolchain ./cmd/toolchain
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /commitarium-artifact ./cmd/artifact
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /commitarium-act ./cmd/act
 
 # Pin Claude Code so rebuilding cannot silently change the stream protocol
 # underneath the tested Go adapter.
@@ -98,6 +99,7 @@ RUN groupadd --gid 65532 commitarium && \
 COPY --from=build-stage /worker /worker
 COPY --from=build-stage /commitarium-toolchain /usr/local/bin/commitarium-toolchain
 COPY --from=build-stage /commitarium-artifact /usr/local/bin/commitarium-artifact
+COPY --from=build-stage /commitarium-act /usr/local/bin/commitarium-act
 COPY --chmod=0755 docker/claude-api-key-helper.sh /usr/local/bin/commitarium-claude-api-key
 
 ENV CLAUDE_CONFIG_DIR=/var/lib/commitarium-provider
