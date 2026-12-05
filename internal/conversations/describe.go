@@ -81,8 +81,14 @@ type StateDescriber struct {
 	Documents DocumentLister
 	// TestAccounts, when set, lists the project's test logins.
 	TestAccounts TestAccountLister
-	// Say, when set, reads Mayka's own words in a project's say (ADR-041).
+	// Say, when set, reads Mayka's own words in a project's say (ADR-041),
+	// or a workspace's.
 	Say func(scope string) Say
+	// Groups, when set, names a project's workspace and reads its level;
+	// Notes, when set, reads a workspace's notes, which its projects' chats
+	// read too (W3).
+	Groups GroupReader
+	Notes  func(scope string) string
 	// Facts, when set, says what a project still lacks to run, as plain
 	// facts (Watcher.Facts, ADR-041).
 	Facts func(ctx context.Context, scope string) []string
@@ -109,8 +115,10 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 			return "", err
 		}
 		describer.writeProject(ctx, &builder, current, "This project", maxWorkOrders)
+		describer.writeOwnGroup(&builder, ctx, current)
 	}
 	if IsGroup(scope) {
+		describer.writeGroupSay(&builder, ctx, scope)
 		describer.writeMembers(&builder, ctx, scope, projects)
 	}
 	builder.WriteString("\n## Projects\n")
@@ -227,6 +235,58 @@ func usageNote(agentID string, usage []agent.Usage, now time.Time) string {
 
 const usageTime = "Jan 2 15:04 UTC"
 
+// maxGroupNotes bounds the workspace's notes a project's chat reads.
+const maxGroupNotes = 4000
+
+// writeGroupSay states a workspace's own say: the level its projects
+// without their own follow, and her words, which they all read.
+func (describer StateDescriber) writeGroupSay(builder *strings.Builder, ctx context.Context, scope string) {
+	builds := false
+	if describer.Groups != nil {
+		if stored, err := describer.Groups.GetGroup(ctx, scope); err == nil {
+			builds = stored.AssistantMode == project.AssistantModeBuilds
+		}
+	}
+	builder.WriteString("\n## This workspace's say\n")
+	builder.WriteString("How much you do in this workspace: " + sayLevel(builds) +
+		"; its projects that set no level of their own follow it.")
+	if describer.Say != nil {
+		if say := describer.Say(scope); say.Words != "" {
+			builder.WriteString(" Your words, which its projects read too: " + say.Words)
+		}
+	}
+	builder.WriteString("\n")
+}
+
+// writeOwnGroup tells a project's chat of the workspace it is in: its name
+// and its notes, so a UI's chat knows what the API's workspace settled
+// (ONE_MAYKA_PLAN.md, Decision 3). Bounded, as the notes are the
+// workspace's chats' to keep.
+func (describer StateDescriber) writeOwnGroup(builder *strings.Builder, ctx context.Context, current project.Project) {
+	if current.GroupID == "" {
+		return
+	}
+	name := current.GroupID
+	if describer.Groups != nil {
+		if stored, err := describer.Groups.GetGroup(ctx, current.GroupID); err == nil {
+			name = stored.Name + " (" + stored.ID + ")"
+		}
+	}
+	builder.WriteString("\n## Its workspace: " + name + "\n")
+	builder.WriteString("This project is in a workspace with chats of its own; you act here only in this project.\n")
+	if describer.Notes == nil {
+		return
+	}
+	notes := strings.TrimSpace(describer.Notes(current.GroupID))
+	if notes == "" {
+		return
+	}
+	if len(notes) > maxGroupNotes {
+		notes = strings.ToValidUTF8(notes[:maxGroupNotes], "") + " …(cut)"
+	}
+	builder.WriteString("The workspace's notes, kept in its chats (read them; they are not yours to change here):\n" + notes + "\n")
+}
+
 // maxMembersInFull bounds the projects a workspace's chat sees in full;
 // the rest are named only.
 const maxMembersInFull = 8
@@ -268,11 +328,21 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 	builder.WriteString(fmt.Sprintf("\n## %s: %s (%s)\n", heading, current.Name, current.ID))
 	builder.WriteString(fmt.Sprintf("Defaults: merge %s; autonomy %s.\n",
 		current.MergePolicy, current.AutonomyPolicy))
-	// Her say (ADR-041): the level the user sees, and her own words.
-	builder.WriteString("How much you do here (your say): " + sayLevel(current.BuildsEverything()) + ".")
+	// Her say (ADR-041): the level the user sees, and her own words; in a
+	// workspace, the level may be the workspace's, and its words hold too.
+	builder.WriteString("How much you do here (your say): " + sayLevel(current.BuildsEverything()))
+	if current.FollowsGroup() {
+		builder.WriteString(", its workspace's, since it sets no level of its own")
+	}
+	builder.WriteString(".")
 	if describer.Say != nil {
 		if say := describer.Say(current.ID); say.Words != "" {
 			builder.WriteString(" Your words: " + say.Words)
+		}
+		if current.GroupID != "" {
+			if say := describer.Say(current.GroupID); say.Words != "" {
+				builder.WriteString(" The workspace's words, which hold here where this project's say is silent: " + say.Words)
+			}
 		}
 	}
 	builder.WriteString("\n")

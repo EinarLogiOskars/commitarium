@@ -9,19 +9,26 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/group"
+	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 )
 
 // groupsStub knows the workspaces in live.
 type groupsStub struct {
 	live map[string]bool
+	// modes are their say's levels; Ask first when absent.
+	modes map[string]project.AssistantMode
 }
 
 func (stub groupsStub) GetGroup(_ context.Context, id string) (group.Group, error) {
 	if !stub.live[id] {
 		return group.Group{}, group.ErrNotFound
 	}
-	return group.Group{ID: id, Name: "Shop"}, nil
+	mode := stub.modes[id]
+	if mode == "" {
+		mode = project.AssistantModeAssists
+	}
+	return group.Group{ID: id, Name: "Shop", AssistantMode: mode}, nil
 }
 
 // A workspace's chats are a scope of their own (grp_…): created, listed,

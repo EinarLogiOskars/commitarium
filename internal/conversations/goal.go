@@ -928,18 +928,20 @@ func (stored record) made(workOrderID string, ours map[string]bool) bool {
 // has continues left, and the assistant has yet to answer the blocker or has
 // proposed a continue that autopilot is about to apply. Once the assistant
 // answered without one, or left one for the user, the work order needs the
-// user.
+// user. Her actions on the project from its workspace's chats count as its
+// own chats' do, and the chat that hears of the blocker may be the
+// workspace's (W3).
 func (service *Service) AutopilotHandles(ctx context.Context, scope, workOrderID string, blockedAt time.Time) bool {
 	builds := service.buildsEverything(ctx, scope)
 	ours, _, _ := service.workOrders(ctx, scope)
 	if _, err := service.Readiness(ctx); err != nil {
 		return false
 	}
-	chats, err := service.chatsOf(scope)
+	at, err := service.eventsAt(ctx, scope)
 	if err != nil {
 		return false
 	}
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil || stored.AutoContinues[workOrderID] >= maxAutoContinues {
 		return false
 	}
@@ -967,13 +969,26 @@ func (service *Service) AutopilotHandles(ctx context.Context, scope, workOrderID
 	if !inGoal {
 		return false
 	}
-	if service.busy(scope, chats) {
+	if service.busy(scope, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
 		return true
 	}
-	// The chat that hears of the blocker is the one that answers it.
-	hears := routeWorkOrder(chats, stored.Goal, workOrderID)
+	// The chat that hears of the blocker is the one that answers it: one
+	// of the project's, or of its workspace's.
+	hears := routeWorkOrder(at, workOrderID)
+	chats := at.chats
+	if hears.scope != scope {
+		chats = at.groupChats
+	}
+	if hears.chat == "" {
+		// The most recently used open chat.
+		if index := slices.IndexFunc(chats, func(chat chatState) bool { return !chat.Archived }); index >= 0 {
+			hears.chat = chats[index].ID
+		} else if hears.scope == scope {
+			hears.chat = stored.Chat
+		}
+	}
 	for _, chat := range chats {
-		if (hears == "" && chat.ID != stored.Chat) || (hears != "" && chat.ID != hears) {
+		if chat.ID != hears.chat {
 			continue
 		}
 		for _, message := range chat.Messages {
@@ -1014,17 +1029,18 @@ func (service *Service) readEvery(scope string) (record, error) {
 // AutopilotActiveAt is when autopilot last moved a work order on: the
 // latest change to one of the assistant's actions on it, or now while the
 // assistant is in a turn or one waits to start. A blocker autopilot keeps
-// working on does not stall.
-func (service *Service) AutopilotActiveAt(_ context.Context, scope, workOrderID string) time.Time {
-	chats, err := service.chatsOf(scope)
+// working on does not stall. Her actions on it from its workspace's chats
+// count, and so does a turn there (W3).
+func (service *Service) AutopilotActiveAt(ctx context.Context, scope, workOrderID string) time.Time {
+	at, err := service.eventsAt(ctx, scope)
 	if err != nil {
 		return time.Time{}
 	}
-	if service.busy(scope, chats) {
+	if service.busy(scope, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
 		return service.now()
 	}
 	var latest time.Time
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil {
 		return time.Time{}
 	}
@@ -1047,8 +1063,13 @@ func (service *Service) isApp(ctx context.Context, scope string) bool {
 }
 
 // buildsEverything reports whether Mayka's say in a project is Build
-// everything (ADR-041).
+// everything (ADR-041): its own level, or its workspace's when it set none
+// (project.Assistant). For a workspace, its own level.
 func (service *Service) buildsEverything(ctx context.Context, scope string) bool {
+	if IsGroup(scope) && service.config.Groups != nil {
+		stored, err := service.config.Groups.GetGroup(ctx, scope)
+		return err == nil && stored.AssistantMode == project.AssistantModeBuilds
+	}
 	if !inProject(scope) {
 		return false
 	}

@@ -225,7 +225,7 @@ func (s *Service) Import(ctx context.Context, spec ImportSpec, bundle io.Reader)
 		ID: projectID, Name: normalized.Name, RecoveryPolicy: normalized.RecoveryPolicy,
 		MergePolicy: normalized.MergePolicy, AutonomyPolicy: normalized.AutonomyPolicy,
 		DialogueLimits: normalized.DialogueLimits, AgentProviders: normalized.AgentProviders,
-		AgentModels: normalized.AgentModels, AssistantMode: DefaultAssistantMode(),
+		AgentModels:       normalized.AgentModels,
 		ForgejoRepository: &repository, CreatedAt: s.now().UTC(),
 	}
 	if err := s.store.Create(ctx, created); err != nil {
@@ -378,6 +378,8 @@ func (s *Service) newProject(
 		return Project{}, err
 	}
 
+	// No level of its own: Ask first, or its workspace's once it is in one
+	// (W3).
 	project := Project{
 		ID:             projectID,
 		Name:           sanitizedName,
@@ -387,7 +389,6 @@ func (s *Service) newProject(
 		DialogueLimits: dialogueLimits,
 		AgentProviders: agentProviders,
 		AgentModels:    agentModels,
-		AssistantMode:  DefaultAssistantMode(),
 		CreatedAt:      s.now(),
 	}
 	return project, nil
@@ -504,9 +505,10 @@ func (s *Service) UpdateApp(ctx context.Context, projectID string, app bool) (Pr
 	return updated, nil
 }
 
-// UpdateAssistantMode sets how the assistant works in a project.
+// UpdateAssistantMode sets how the assistant works in a project;
+// AssistantModeUnset clears its own level, so it follows its workspace.
 func (s *Service) UpdateAssistantMode(ctx context.Context, projectID string, mode AssistantMode) (Project, error) {
-	if !mode.IsValid() {
+	if !mode.IsValid() && mode != AssistantModeUnset {
 		return Project{}, ErrInvalidAssistantMode
 	}
 	settings, ok := s.store.(interface {

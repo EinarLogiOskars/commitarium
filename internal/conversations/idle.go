@@ -79,7 +79,7 @@ func (watcher Watcher) Facts(ctx context.Context, scope string) []string {
 	if err != nil {
 		return nil
 	}
-	stored, err := watcher.Service.readEvery(scope)
+	stored, err := watcher.Service.readProject(ctx, scope)
 	if err != nil {
 		return nil
 	}
@@ -102,11 +102,12 @@ func (watcher Watcher) idleLook(ctx context.Context, scope string) {
 	if err != nil || !current.BuildsEverything() || watcher.Visions == nil || watcher.Toolchains == nil {
 		return
 	}
-	stored, err := service.readEvery(scope)
+	stored, err := service.readProject(ctx, scope)
 	if err != nil || !stored.free() || stored.waitsOnUser() {
 		return
 	}
-	if chats, err := service.chatsOf(scope); err != nil || service.busy(scope, chats) {
+	at, err := service.eventsAt(ctx, scope)
+	if err != nil || service.busy(scope, at.chats) {
 		// Another chat's turn is on it already.
 		return
 	}
@@ -134,7 +135,7 @@ func (watcher Watcher) idleLook(ctx context.Context, scope string) {
 		// Her turn would fail on the limit; she hears of it once it resets.
 		return
 	}
-	if err := service.tellIdle(scope, fingerprint, idlePrompt(open, projectFacts(state, stored))); err != nil {
+	if err := service.tellIdle(ctx, at.recent(), scope, fingerprint, idlePrompt(open, projectFacts(state, stored))); err != nil {
 		log.Printf("assistant idle look for %s: %v", scope, err)
 	}
 }
@@ -172,19 +173,40 @@ func (state projectState) active() bool {
 	})
 }
 
-// tellIdle wakes the assistant with what is open, once per fingerprint.
-func (service *Service) tellIdle(scope, fingerprint, prompt string) error {
-	stored, done, err := service.open(scope, "")
+// tellIdle wakes the assistant with what is open, once per fingerprint,
+// where the project's events go: its own chat, or its workspace's when it
+// has none (W3), which hears whose project it is.
+func (service *Service) tellIdle(ctx context.Context, where route, scope, fingerprint, prompt string) error {
+	note := "Nothing is running; Mayka looks at what the vision still has open."
+	if where.scope != scope {
+		note, prompt = service.aboutProject(ctx, scope, note), service.aboutProject(ctx, scope, prompt)
+	}
+	stored, done, err := service.open(where.scope, where.chat)
 	if err != nil {
 		return err
 	}
 	defer done()
-	if !stored.free() || stored.IdleLook == fingerprint {
+	if !stored.free() {
 		return nil
 	}
+	if where.scope == scope {
+		if stored.IdleLook == fingerprint {
+			return nil
+		}
+		stored.IdleLook = fingerprint
+	} else {
+		// The fingerprint is the project's, kept in its own state.
+		told := false
+		if err := service.updateShared(scope, func(shared *sharedState) bool {
+			told = shared.IdleLook == fingerprint
+			shared.IdleLook = fingerprint
+			return !told
+		}); err != nil || told {
+			return err
+		}
+	}
 	now := service.now()
-	stored.IdleLook = fingerprint
-	stored.addEvent("Nothing is running; Mayka looks at what the vision still has open.", now)
+	stored.addEvent(note, now)
 	stored.PendingEvents = append(stored.PendingEvents, prompt)
 	stored.UpdatedAt = now
 	if err := service.write(stored); err != nil {

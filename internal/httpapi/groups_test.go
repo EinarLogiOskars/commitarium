@@ -54,6 +54,16 @@ func (store *memoryGroups) Rename(_ context.Context, id, name string, at time.Ti
 	return stored, nil
 }
 
+func (store *memoryGroups) SetAssistantMode(_ context.Context, id string, mode project.AssistantMode, at time.Time) (group.Group, error) {
+	stored, ok := store.groups[id]
+	if !ok {
+		return group.Group{}, group.ErrNotFound
+	}
+	stored.AssistantMode, stored.UpdatedAt = mode, at
+	store.groups[id] = stored
+	return stored, nil
+}
+
 func (store *memoryGroups) Delete(_ context.Context, id string) error {
 	if _, ok := store.groups[id]; !ok {
 		return group.ErrNotFound
@@ -90,7 +100,10 @@ func (projects *groupProjects) GetByID(_ context.Context, id string) (project.Pr
 	if !ok {
 		return project.Project{}, project.ErrNotFound
 	}
-	return *member, nil
+	// Its workspace's level is read with it, as the database does.
+	read := *member
+	read.GroupAssistantMode = projects.store.groups[read.GroupID].AssistantMode
+	return read, nil
 }
 
 type removedChats struct{ scopes []string }

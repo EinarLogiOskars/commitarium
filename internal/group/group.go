@@ -21,8 +21,8 @@ type Group struct {
 	ID   string
 	Name string
 	// AssistantMode is the level of Mayka's say in the workspace, which its
-	// projects follow unless they set their own (inheritance comes with
-	// W3; until then it is only stored).
+	// projects follow unless they set their own (project.Assistant). Her
+	// words live in the workspace's chats' shared state, as a project's do.
 	AssistantMode project.AssistantMode
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
@@ -45,6 +45,7 @@ type Store interface {
 	GetByID(ctx context.Context, id string) (Group, error)
 	List(ctx context.Context) ([]Group, error)
 	Rename(ctx context.Context, id, name string, at time.Time) (Group, error)
+	SetAssistantMode(ctx context.Context, id string, mode project.AssistantMode, at time.Time) (Group, error)
 	// Delete removes a group; its projects move out.
 	Delete(ctx context.Context, id string) error
 	// SetProjectGroup moves a project into a group, replacing any group it
@@ -131,6 +132,14 @@ func (s *Service) RenameGroup(ctx context.Context, id, name string) (Group, erro
 		return Group{}, err
 	}
 	return s.store.Rename(ctx, id, name, s.now())
+}
+
+// SetAssistantMode sets the level of the workspace's say.
+func (s *Service) SetAssistantMode(ctx context.Context, id string, mode project.AssistantMode) (Group, error) {
+	if !mode.IsValid() {
+		return Group{}, project.ErrInvalidAssistantMode
+	}
+	return s.store.SetAssistantMode(ctx, id, mode, s.now())
 }
 
 // DeleteGroup deletes a workspace: its projects stay, moved out, and only

@@ -64,7 +64,8 @@ func IsGroup(scope string) bool {
 // workspace's projects in project_id, which it then acts on exactly as that
 // project's own chat would. Research, answers and changes for its helpers,
 // a plain delegate (its files are the workspace's), new apps and projects
-// (made inside the workspace) and the server's cards need none. A goal and
+// (made inside the workspace) and the server's cards need none; set_say
+// names one only to set that project's say rather than the workspace's. A goal and
 // plan mode stay with each project, in its own chats.
 func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	switch action.Type {
@@ -77,6 +78,10 @@ func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	case featureartifact.AssistantDelegate:
 		// A helper that tests an app tests one project's.
 		return true, action.TestApp
+	case featureartifact.AssistantSetSay:
+		// Naming a project sets that project's say; naming none, the
+		// workspace's, which its projects without their own follow (W3).
+		return true, action.ProjectID != ""
 	}
 	if featureartifact.AnyChat(action.Type) {
 		return true, false
@@ -322,8 +327,11 @@ type record struct {
 	TitleBy string `json:"-"`
 	// base is the project's state as read, so a write keeps what other chats
 	// changed meanwhile; elsewhere the other chats' actions, when loaded.
-	base      sharedState
-	elsewhere []Action
+	// groupHelpers are the helpers its workspace's chats started for the
+	// project, when loaded (readProject); never written back.
+	base         sharedState
+	elsewhere    []Action
+	groupHelpers []Helper
 }
 
 // maxSessionTurns bounds a provider session; the next turn starts fresh.

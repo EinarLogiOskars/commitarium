@@ -386,18 +386,20 @@ func TestProjectStoreMarksAProjectAsAnApp(t *testing.T) {
 
 // Every project's assistant assists until the user (or the top-level
 // assistant creating it) chooses otherwise; marking it an app or a project
-// keeps the choice (ADR-027).
+// keeps the choice (ADR-027). A new project sets no level of its own, so in
+// a workspace it follows the workspace's (W3).
 func TestProjectStoreKeepsHowTheAssistantWorks(t *testing.T) {
 	store := newTestProjectStore(t)
 	created := project.Project{ID: "prj_mode", Name: "Sleep Log", CreatedAt: time.Now().UTC()}
 	if err := store.Create(t.Context(), created); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	if fresh, _ := store.GetByID(t.Context(), created.ID); fresh.AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("a new project's assistant = %q", fresh.AssistantMode)
+	if fresh, _ := store.GetByID(t.Context(), created.ID); fresh.AssistantMode != project.AssistantModeUnset ||
+		fresh.Assistant() != project.AssistantModeAssists {
+		t.Fatalf("a new project's assistant = %q (holds %q)", fresh.AssistantMode, fresh.Assistant())
 	}
-	if app, _ := store.UpdateApp(t.Context(), created.ID, true); app.AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("an app's assistant = %q, want assists", app.AssistantMode)
+	if app, _ := store.UpdateApp(t.Context(), created.ID, true); app.Assistant() != project.AssistantModeAssists {
+		t.Fatalf("an app's assistant = %q, want assists", app.Assistant())
 	}
 	if chosen, err := store.UpdateAssistantMode(t.Context(), created.ID, project.AssistantModeBuilds); err != nil ||
 		chosen.AssistantMode != project.AssistantModeBuilds || !chosen.App {
@@ -408,6 +410,10 @@ func TestProjectStoreKeepsHowTheAssistantWorks(t *testing.T) {
 	}
 	if _, err := store.UpdateAssistantMode(t.Context(), created.ID, "sometimes"); !errors.Is(err, project.ErrInvalidAssistantMode) {
 		t.Fatalf("an unknown mode: %v", err)
+	}
+	if cleared, err := store.UpdateAssistantMode(t.Context(), created.ID, project.AssistantModeUnset); err != nil ||
+		cleared.AssistantMode != project.AssistantModeUnset || cleared.Assistant() != project.AssistantModeAssists {
+		t.Fatalf("clear the level: %+v err=%v", cleared, err)
 	}
 	if _, err := store.UpdateAssistantMode(t.Context(), "prj_missing", project.AssistantModeBuilds); !errors.Is(err, project.ErrNotFound) {
 		t.Fatalf("missing project error = %v", err)

@@ -33,6 +33,16 @@ func (service *Service) SayOf(scope string) Say {
 	return *shared.Say
 }
 
+// NotesOf is a scope's notes, as its chats keep them: a workspace's, for
+// its projects' chats to read (W3).
+func (service *Service) NotesOf(scope string) string {
+	shared, err := service.sharedOf(scope)
+	if err != nil {
+		return ""
+	}
+	return shared.Notes
+}
+
 // SetSay replaces Mayka's words in a project's say, or a workspace's: a
 // workspace keeps its words in its shared state as a project does, and its
 // level on its own row (group.Group).

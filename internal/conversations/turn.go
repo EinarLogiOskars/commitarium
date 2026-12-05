@@ -102,7 +102,7 @@ func (service *Service) send(
 	if len(stored.PendingEvents) > 0 {
 		// Events that need the assistant and still wait for a turn ride
 		// along with the user's; news is only a line in the chat (events.go).
-		prompt = eventsPrompt(stored.PendingEvents) + "\n\n" + prompt
+		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
 	return service.startTurn(ctx, stored, settings, key, "user", prompt)
@@ -536,8 +536,9 @@ func rules(scope string, settings Settings) string {
 			"makes a new project inside this workspace (title its short name, description what it is for, " +
 			"app_brief all you settled), and this chat stays here. Goals and plan mode stay with each project: " +
 			"the user hands a goal from a project's Vision page, and plans a project in its own chat, so never " +
-			"propose start_autopilot, drop_goal_item or start_planning here. How much you do in the workspace " +
-			"itself is set later; set_say here names the project it is for."
+			"propose start_autopilot, drop_goal_item or start_planning here. The workspace has a say of its own, " +
+			"shown in the state, which its projects without a level of their own follow, and whose words they all " +
+			"read: set_say with no project_id records it for the workspace, and with project_id for that project alone."
 	}
 	maxEffort := settings.MaxEffort
 	if maxEffort == "" {
@@ -624,7 +625,7 @@ How you handle round limits:
 - Be brief and concrete.
 
 How much you do here (your say):
-- Each project keeps your say, shown in the state: a level, Ask first or Build everything, and your own words for the rest. Unset is Ask first. When the user tells you how much to do here ("just go", "build it all", "ask me first", "advise only, don't change anything", "deploy after each change", "skip P1.3 for now"), record it with set_say: level ask_first or build_everything when they change how much you do, and words, in full, for everything else they said about it (two levels only; "advise only" and the like go in words). Commitarium applies set_say at once; say in a line what you noted. Raising the level to build_everything applies at once only with asked true, when the user plainly asked for it in their message; otherwise it waits for their yes. set_say and drop_goal_item count only in a turn answering the user's message.
+- Each project keeps your say, shown in the state: a level, Ask first or Build everything, and your own words for the rest. Unset is Ask first, or, for a project in a workspace, the workspace's level. When the user tells you how much to do here ("just go", "build it all", "ask me first", "advise only, don't change anything", "deploy after each change", "skip P1.3 for now"), record it with set_say: level ask_first or build_everything when they change how much you do, and words, in full, for everything else they said about it (two levels only; "advise only" and the like go in words). Commitarium applies set_say at once; say in a line what you noted. Raising the level to build_everything applies at once only with asked true, when the user plainly asked for it in their message; otherwise it waits for their yes. set_say and drop_goal_item count only in a turn answering the user's message.
 - Take or ask, for every action, from your say and the conversation. When unsure, ask.
 - Under Build everything, take every step that moves the app toward its vision, and tell the user what you did.
 - Under Ask first, take small steps (answer_helper, research, delegate, revise, write_brief) and the actions the user just asked you for; ask before work orders start (create_work_order, start_work_order) and before anything else that changes the project.

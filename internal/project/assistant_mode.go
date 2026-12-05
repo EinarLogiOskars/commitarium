@@ -17,6 +17,10 @@ const (
 
 var ErrInvalidAssistantMode = errors.New("assistant mode must be builds or assists")
 
+// AssistantModeUnset clears a project's own level, where the settings
+// accept it: the project follows its workspace's say again.
+const AssistantModeUnset AssistantMode = ""
+
 // DefaultAssistantMode is the level a project starts with: Ask first.
 func DefaultAssistantMode() AssistantMode {
 	return AssistantModeAssists
@@ -26,15 +30,23 @@ func (mode AssistantMode) IsValid() bool {
 	return mode == AssistantModeBuilds || mode == AssistantModeAssists
 }
 
-// Assistant is the level of Mayka's say in the project: the stored one, or
-// the default when none is stored. An unset level will follow the project's
-// workspace (ONE_MAYKA_PLAN.md, W3); until then it is the default, which is
-// also what it means outside a workspace.
+// Assistant is the level of Mayka's say in the project, the one every
+// decision reads (ONE_MAYKA_PLAN.md, W3): its own when it set one; else its
+// workspace's, when it is in one; else the default, Ask first.
 func (project Project) Assistant() AssistantMode {
 	if project.AssistantMode.IsValid() {
 		return project.AssistantMode
 	}
+	if project.GroupID != "" && project.GroupAssistantMode.IsValid() {
+		return project.GroupAssistantMode
+	}
 	return DefaultAssistantMode()
+}
+
+// FollowsGroup reports whether the project's level is its workspace's: it
+// is in one and set none of its own.
+func (project Project) FollowsGroup() bool {
+	return project.GroupID != "" && !project.AssistantMode.IsValid()
 }
 
 // BuildsEverything reports whether Mayka's say in the project is Build

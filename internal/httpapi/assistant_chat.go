@@ -388,6 +388,21 @@ type approveActionRequest struct {
 // answer.
 const maxOutcomeBytes = 2000
 
+// buildsEverything reports whether the level of Mayka's say that holds where
+// an action acts is Build everything: a project's (its own or its
+// workspace's), or a workspace's own, for her set_say there.
+func (api *API) buildsEverything(ctx context.Context, target string) bool {
+	if conversations.IsGroup(target) {
+		if api.groups == nil {
+			return false
+		}
+		stored, err := api.groups.GetGroup(ctx, target)
+		return err == nil && stored.AssistantMode == project.AssistantModeBuilds
+	}
+	owner, err := api.projects.GetByID(ctx, target)
+	return err == nil && owner.BuildsEverything()
+}
+
 // approveConversationActionHandler runs one action the assistant proposed,
 // through the same paths as the app's own buttons.
 func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.Request) {
@@ -518,12 +533,8 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// watcher's, for an action Mayka took, stops at the hard limits
 	// (ADR-041).
 	if approvedByAutopilot(r.Context()) {
-		builds := false
-		if owner, err := api.projects.GetByID(r.Context(), target); err == nil {
-			builds = owner.BuildsEverything()
-		}
 		if reason := conversations.HardLimit(action, conversations.Limits{
-			Builds: builds, Theirs: theirs, Premium: premium,
+			Builds: api.buildsEverything(r.Context(), target), Theirs: theirs, Premium: premium,
 		}); reason != "" {
 			writeError(w, http.StatusConflict, "left_for_user", "it waits for the user's approval: "+reason)
 			return
