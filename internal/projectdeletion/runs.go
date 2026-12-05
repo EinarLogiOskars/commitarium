@@ -136,6 +136,11 @@ func (stopper *RunStopper) stopSession(
 	if checkpointErr == nil && stopper.worker != nil {
 		reference := workerhttp.AttemptReference{SessionID: session.ID, AttemptID: checkpoint.AttemptID}
 		attempt, err := stopper.worker.GetAttempt(ctx, reference)
+		if attemptGone(err) {
+			// The worker has no record of the attempt (its container was
+			// replaced, say), so nothing of it runs there to stop.
+			return stopper.retireUnknownAttempt(ctx, session.ID, reference, requestKey, reason)
+		}
 		if err != nil {
 			return err
 		}
@@ -144,6 +149,9 @@ func (stopper *RunStopper) stopSession(
 				AttemptReference: reference,
 				IdempotencyKey:   runDeletionKey(requestKey, session.ID),
 			}, workerhttp.ForceStopRequest{Reason: reason})
+			if attemptGone(err) {
+				return stopper.retireUnknownAttempt(ctx, session.ID, reference, requestKey, reason)
+			}
 			if err != nil {
 				return err
 			}
@@ -178,7 +186,80 @@ func (stopper *RunStopper) stopSession(
 	}
 
 retireSession:
-	current, err := stopper.executions.GetSession(ctx, session.ID)
+	return stopper.retire(ctx, session.ID)
+}
+
+// retireUnknownAttempt ends a session whose attempt the worker did not know.
+// The coordinator records an attempt before the worker hears of it, so a
+// launch may have been sending it meanwhile: once the session is stopped,
+// the worker is asked again and a now-known attempt is force-stopped. The
+// launch checks the session after the worker admits it (orchestration's
+// launchAdmitted), so one of the two always sees the other.
+func (stopper *RunStopper) retireUnknownAttempt(
+	ctx context.Context,
+	sessionID string,
+	reference workerhttp.AttemptReference,
+	requestKey string,
+	reason string,
+) error {
+	if err := stopper.retire(ctx, sessionID); err != nil {
+		return err
+	}
+	// The session is stopped now, so a retried stop would skip it: keep
+	// asking through a short worker outage instead of giving up.
+	var err error
+	for try := 0; try < 5; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return errors.Join(err, ctx.Err())
+			case <-time.After(time.Duration(try) * time.Second):
+			}
+		}
+		if err = stopper.stopIfKnown(ctx, sessionID, reference, requestKey, reason); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// stopIfKnown force-stops the attempt if the worker now knows it and it runs.
+func (stopper *RunStopper) stopIfKnown(
+	ctx context.Context,
+	sessionID string,
+	reference workerhttp.AttemptReference,
+	requestKey string,
+	reason string,
+) error {
+	attempt, err := stopper.worker.GetAttempt(ctx, reference)
+	if attemptGone(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if attempt.State == workerhttp.AttemptStateTerminal {
+		return nil
+	}
+	attempt, err = stopper.worker.ForceStop(ctx, workerhttp.MutationIdentity{
+		AttemptReference: reference,
+		IdempotencyKey:   runDeletionKey(requestKey, sessionID),
+	}, workerhttp.ForceStopRequest{Reason: reason})
+	if attemptGone(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if attempt.State != workerhttp.AttemptStateTerminal {
+		return errors.New("worker did not confirm terminal state after forced stop")
+	}
+	return nil
+}
+
+// retire marks a session stopped once nothing of it runs.
+func (stopper *RunStopper) retire(ctx context.Context, sessionID string) error {
+	current, err := stopper.executions.GetSession(ctx, sessionID)
 	if errors.Is(err, execution.ErrNotFound) || current.Status.IsTerminal() {
 		return nil
 	}
@@ -220,4 +301,10 @@ func (stopper *RunStopper) waitForTerminal(ctx context.Context, sessionID string
 func runDeletionKey(requestKey, sessionID string) string {
 	digest := sha256.Sum256([]byte(requestKey + "\x00" + sessionID))
 	return "pdel_" + hex.EncodeToString(digest[:12])
+}
+
+// attemptGone reports a worker answering that it does not know the attempt.
+func attemptGone(err error) bool {
+	var remote *workerhttp.RemoteError
+	return errors.As(err, &remote) && remote.ProtocolError.Code == workerhttp.ErrorNotFound
 }

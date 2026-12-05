@@ -4139,22 +4139,81 @@ func (starter *RemoteLeadStarter) launchAdmitted(request remoteLeadRequest) {
 	starter.withAttachments(ctx, &request.request)
 	starter.withEarlyPlanningNote(ctx, &request)
 	starter.withRoundCapGuidance(&request)
+	if starter.sessionStopped(ctx, request) {
+		return
+	}
 	attempt, _, putErr := starter.worker.PutAttempt(ctx, request.identity, request.request)
 	if putErr != nil {
 		// The PUT response may have been lost after the worker durably admitted
 		// the attempt. Inspecting the same deterministic identity avoids guessing.
 		inspected, inspectErr := starter.worker.GetAttempt(ctx, request.identity.AttemptReference)
 		if inspectErr != nil {
+			if starter.sessionStopped(ctx, request) {
+				// The PUT may still have been admitted after a stop ended the
+				// session: stop it rather than leave it running untracked.
+				starter.stopAdmitted(ctx, request)
+				return
+			}
 			starter.requireReview(ctx, request, errors.Join(putErr, inspectErr))
 			return
 		}
 		attempt = inspected
+	}
+	// A stop that asked the worker before this PUT reached it was told the
+	// attempt does not exist and ended the session (projectdeletion's
+	// stopSession). Checking again now that the worker has it stops the
+	// attempt instead of leaving it running untracked.
+	if starter.sessionStopped(ctx, request) {
+		starter.stopAdmitted(ctx, request)
+		return
 	}
 	if err := starter.applyReply(ctx, request); err != nil {
 		starter.requireReview(ctx, request, err)
 		return
 	}
 	starter.observe(ctx, request, attempt)
+}
+
+// sessionStopped reports whether the turn's session already ended, so its
+// attempt must not run.
+func (starter *RemoteLeadStarter) sessionStopped(ctx context.Context, request remoteLeadRequest) bool {
+	session, err := starter.executions.GetSession(ctx, request.identity.SessionID)
+	return err == nil && session.Status.IsTerminal()
+}
+
+// stopAdmitted force-stops an attempt the worker admitted after its session
+// was stopped.
+func (starter *RemoteLeadStarter) stopAdmitted(ctx context.Context, request remoteLeadRequest) {
+	stopper, ok := starter.worker.(remoteLeadForceStopper)
+	if !ok {
+		starter.reportError(fmt.Errorf("attempt %s started after its session stopped, and the worker cannot be told to stop it", request.identity.AttemptID))
+		return
+	}
+	// Nothing else will stop it once its session has ended, so keep trying
+	// through a short worker outage.
+	var err error
+	for try := 0; try < 5; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				starter.reportError(fmt.Errorf("stop attempt %s of a stopped session: %w", request.identity.AttemptID, errors.Join(err, ctx.Err())))
+				return
+			case <-time.After(time.Duration(try) * time.Second):
+			}
+		}
+		var attempt workerhttp.Attempt
+		attempt, err = stopper.ForceStop(ctx, workerhttp.MutationIdentity{
+			AttemptReference: request.identity.AttemptReference,
+			IdempotencyKey:   request.identity.AttemptID + ":stopped-session",
+		}, workerhttp.ForceStopRequest{Reason: "The session was stopped while this turn was starting."})
+		if err == nil && attempt.State == workerhttp.AttemptStateTerminal {
+			return
+		}
+		if err == nil {
+			err = errors.New("worker did not confirm terminal state after forced stop")
+		}
+	}
+	starter.reportError(fmt.Errorf("stop attempt %s of a stopped session: %w", request.identity.AttemptID, err))
 }
 
 func (starter *RemoteLeadStarter) reattach(request remoteLeadRequest) {
