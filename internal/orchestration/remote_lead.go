@@ -4148,6 +4148,12 @@ func (starter *RemoteLeadStarter) launchAdmitted(request remoteLeadRequest) {
 		// the attempt. Inspecting the same deterministic identity avoids guessing.
 		inspected, inspectErr := starter.worker.GetAttempt(ctx, request.identity.AttemptReference)
 		if inspectErr != nil {
+			if starter.sessionStopped(ctx, request) {
+				// The PUT may still have been admitted after a stop ended the
+				// session: stop it rather than leave it running untracked.
+				starter.stopAdmitted(ctx, request)
+				return
+			}
 			starter.requireReview(ctx, request, errors.Join(putErr, inspectErr))
 			return
 		}

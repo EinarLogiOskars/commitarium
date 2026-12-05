@@ -139,7 +139,7 @@ func (stopper *RunStopper) stopSession(
 		if attemptGone(err) {
 			// The worker has no record of the attempt (its container was
 			// replaced, say), so nothing of it runs there to stop.
-			goto retireSession
+			return stopper.retireUnknownAttempt(ctx, session.ID, reference, requestKey, reason)
 		}
 		if err != nil {
 			return err
@@ -150,7 +150,7 @@ func (stopper *RunStopper) stopSession(
 				IdempotencyKey:   runDeletionKey(requestKey, session.ID),
 			}, workerhttp.ForceStopRequest{Reason: reason})
 			if attemptGone(err) {
-				goto retireSession
+				return stopper.retireUnknownAttempt(ctx, session.ID, reference, requestKey, reason)
 			}
 			if err != nil {
 				return err
@@ -186,7 +186,54 @@ func (stopper *RunStopper) stopSession(
 	}
 
 retireSession:
-	current, err := stopper.executions.GetSession(ctx, session.ID)
+	return stopper.retire(ctx, session.ID)
+}
+
+// retireUnknownAttempt ends a session whose attempt the worker did not know.
+// The coordinator records an attempt before the worker hears of it, so a
+// launch may have been sending it meanwhile: once the session is stopped,
+// the worker is asked again and a now-known attempt is force-stopped. The
+// launch checks the session after the worker admits it (orchestration's
+// launchAdmitted), so one of the two always sees the other.
+func (stopper *RunStopper) retireUnknownAttempt(
+	ctx context.Context,
+	sessionID string,
+	reference workerhttp.AttemptReference,
+	requestKey string,
+	reason string,
+) error {
+	if err := stopper.retire(ctx, sessionID); err != nil {
+		return err
+	}
+	attempt, err := stopper.worker.GetAttempt(ctx, reference)
+	if attemptGone(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if attempt.State == workerhttp.AttemptStateTerminal {
+		return nil
+	}
+	attempt, err = stopper.worker.ForceStop(ctx, workerhttp.MutationIdentity{
+		AttemptReference: reference,
+		IdempotencyKey:   runDeletionKey(requestKey, sessionID),
+	}, workerhttp.ForceStopRequest{Reason: reason})
+	if attemptGone(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if attempt.State != workerhttp.AttemptStateTerminal {
+		return errors.New("worker did not confirm terminal state after forced stop")
+	}
+	return nil
+}
+
+// retire marks a session stopped once nothing of it runs.
+func (stopper *RunStopper) retire(ctx context.Context, sessionID string) error {
+	current, err := stopper.executions.GetSession(ctx, sessionID)
 	if errors.Is(err, execution.ErrNotFound) || current.Status.IsTerminal() {
 		return nil
 	}
