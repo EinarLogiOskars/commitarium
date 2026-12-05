@@ -1,23 +1,24 @@
 # Agents Check Web Apps in a Browser: Design Note
 
 **Status:** agreed 2026-12-02 for 0.16.0, next to actions as tools and
-project docs.
+project docs. The browser was already in the images (helpers, HELPERS_PLAN
+H6); built 2026-12-05 as the brief lines below.
 
 ## Why
 
-Agents change web apps they never open. The worker images carry the system
-libraries a headless browser needs (#44, after Pop Shelf asked for the same
-packages twice), but not the browser, and no brief asks an agent to look.
-So an agent checks the UI only when its model decides to, and then downloads
-Chromium into that project first. The preview check (ADR-028) proves the
-app starts and answers HTTP, not that a change works on screen.
+Agents change web apps they never open. Helpers that test an app already
+drive a throwaway preview with Playwright and the headless Chromium baked
+into both worker images (HELPERS_PLAN H6), but no brief asks the agents of
+a work order to look. So the implementer and the reviewer check the UI only
+when their model decides to. The preview check (ADR-028) proves the app
+starts and answers HTTP, not that a change works on screen.
 
 ## Decision
 
-1. **The browser ships in the worker images.** Both images install the
-   Playwright CLI and its Chromium at a pinned version, next to the CLI pins,
-   in a shared browsers path, so no project downloads or approves anything.
-   The images grow by roughly 300–400 MB.
+1. **The browser is already there.** Playwright 1.64.1 and its headless
+   Chromium sit under `/opt/commitarium-browser` in both worker images,
+   apart from any project's own; agents use them the way helpers do, with
+   `PLAYWRIGHT_BROWSERS_PATH` and `NODE_PATH` set.
 2. **The briefs ask for a look.** For a change a user would see in a web
    app, the implementer starts the app inside its own container on
    127.0.0.1, uses the changed part in the headless browser, stops the app,
@@ -39,10 +40,9 @@ The user's preview still runs from the stack.
 - Visual-diff or test-suite tooling; a project adds its own UI tests if it
   wants them.
 
-## Slices
+## Built
 
-1. Images: Playwright and Chromium pinned in both worker Dockerfiles, a
-   check that `playwright --version` and a headless page load work in CI.
-2. Briefs: the implementation and first-pass review lines (prompts.go), with
-   tests that they are in those briefs and not in planning or merge-only
-   review.
+The implementation brief (planned and quick change) and the first-pass
+review brief carry the lines (prompts.go `browserCheckImplement`,
+`browserCheckReview`); a test checks they name the images' paths and stay
+out of planning, re-review and merge-only review.
