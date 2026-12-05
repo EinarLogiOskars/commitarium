@@ -485,6 +485,8 @@ func toolConfig(request worker.SessionRequest) map[string]any {
 		server + "command":                     worker.ActToolPath,
 		server + "env_vars":                    []string{"COMMITARIUM_TURN_CREDENTIAL", "COMMITARIUM_COORDINATOR_URL"},
 		server + "default_tools_approval_mode": "approve",
+		// Longer than act waits for an apply, so act always answers first.
+		server + "tool_timeout_sec": 90,
 	}
 }
 

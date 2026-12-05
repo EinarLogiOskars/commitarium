@@ -22,8 +22,9 @@ import (
 )
 
 // answerWithin bounds one call: a provider gives up on a tool that does not
-// answer, so a slow apply is reported as still running.
-const answerWithin = 60 * time.Second
+// answer (Codex after its tool timeout, 60 seconds unless set), so a slow
+// apply is reported as still running well before that.
+const answerWithin = 45 * time.Second
 
 const (
 	actRoute        = "/api/v1/assistant/act"
