@@ -4189,12 +4189,31 @@ func (starter *RemoteLeadStarter) stopAdmitted(ctx context.Context, request remo
 		starter.reportError(fmt.Errorf("attempt %s started after its session stopped, and the worker cannot be told to stop it", request.identity.AttemptID))
 		return
 	}
-	if _, err := stopper.ForceStop(ctx, workerhttp.MutationIdentity{
-		AttemptReference: request.identity.AttemptReference,
-		IdempotencyKey:   request.identity.AttemptID + ":stopped-session",
-	}, workerhttp.ForceStopRequest{Reason: "The session was stopped while this turn was starting."}); err != nil {
-		starter.reportError(fmt.Errorf("stop attempt %s of a stopped session: %w", request.identity.AttemptID, err))
+	// Nothing else will stop it once its session has ended, so keep trying
+	// through a short worker outage.
+	var err error
+	for try := 0; try < 5; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				starter.reportError(fmt.Errorf("stop attempt %s of a stopped session: %w", request.identity.AttemptID, errors.Join(err, ctx.Err())))
+				return
+			case <-time.After(time.Duration(try) * time.Second):
+			}
+		}
+		var attempt workerhttp.Attempt
+		attempt, err = stopper.ForceStop(ctx, workerhttp.MutationIdentity{
+			AttemptReference: request.identity.AttemptReference,
+			IdempotencyKey:   request.identity.AttemptID + ":stopped-session",
+		}, workerhttp.ForceStopRequest{Reason: "The session was stopped while this turn was starting."})
+		if err == nil && attempt.State == workerhttp.AttemptStateTerminal {
+			return
+		}
+		if err == nil {
+			err = errors.New("worker did not confirm terminal state after forced stop")
+		}
 	}
+	starter.reportError(fmt.Errorf("stop attempt %s of a stopped session: %w", request.identity.AttemptID, err))
 }
 
 func (starter *RemoteLeadStarter) reattach(request remoteLeadRequest) {

@@ -205,6 +205,32 @@ func (stopper *RunStopper) retireUnknownAttempt(
 	if err := stopper.retire(ctx, sessionID); err != nil {
 		return err
 	}
+	// The session is stopped now, so a retried stop would skip it: keep
+	// asking through a short worker outage instead of giving up.
+	var err error
+	for try := 0; try < 5; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return errors.Join(err, ctx.Err())
+			case <-time.After(time.Duration(try) * time.Second):
+			}
+		}
+		if err = stopper.stopIfKnown(ctx, sessionID, reference, requestKey, reason); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// stopIfKnown force-stops the attempt if the worker now knows it and it runs.
+func (stopper *RunStopper) stopIfKnown(
+	ctx context.Context,
+	sessionID string,
+	reference workerhttp.AttemptReference,
+	requestKey string,
+	reason string,
+) error {
 	attempt, err := stopper.worker.GetAttempt(ctx, reference)
 	if attemptGone(err) {
 		return nil
