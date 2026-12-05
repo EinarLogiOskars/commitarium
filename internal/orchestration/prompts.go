@@ -71,7 +71,8 @@ const (
 // (AGENT_BROWSER_PLAN.md): the app runs in its own container, on 127.0.0.1
 // only and only for the check (ADR-013 keeps previews out of workers).
 const browserCheckHow = "start the app's dev server inside this container bound to 127.0.0.1 (never " +
-	"0.0.0.0), write a short Node script in a scratch directory outside the repository that uses " +
+	"0.0.0.0) on a free port you choose, and point the browser at the address the server reports, since " +
+	"another agent may be running its own app here; write a short Node script in a scratch directory outside the repository that uses " +
 	"require('playwright') and chromium.launch() (headless), run it with PLAYWRIGHT_BROWSERS_PATH=" +
 	workerBrowsersPath + " NODE_PATH=" + workerNodeModules + " node <script>, and use the changed part " +
 	"as a user would; then stop the app. Do not install other browsers, and commit nothing from this " +
