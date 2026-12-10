@@ -3,7 +3,7 @@
 # Commitarium's own sign-up screen. Lives in /opt/marketplace on the server.
 services:
   forgejo:
-    image: codeberg.org/forgejo/forgejo:15
+    image: data.forgejo.org/forgejo/forgejo:15
     restart: unless-stopped
     environment:
       - FORGEJO__server__DOMAIN=${DOMAIN}
