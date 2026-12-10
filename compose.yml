@@ -121,7 +121,7 @@ services:
 
   forgejo:
     logging: *logging
-    image: codeberg.org/forgejo/forgejo:16.0.3-rootless
+    image: data.forgejo.org/forgejo/forgejo:16.0.3-rootless
     user: "1000:1000"
     environment:
       FORGEJO__database__DB_TYPE: sqlite3
