@@ -1998,8 +1998,12 @@ fn private_caddy_config(
     let mut home = Vec::new();
     match &settings.private_apps_page {
         Some(page) => home.push(apps_page_route(page, name, None)),
-        // The bare name is where people look for their apps.
-        None => home.push(json!({"handle": [page(404, APPS_PAGE_OFF)]})),
+        // The bare name is where people look for their apps. Caddy gets a
+        // certificate only for names its routes match, so the name is here.
+        None => home.push(json!({
+            "match": [{"host": [name]}],
+            "handle": [page(404, APPS_PAGE_OFF)],
+        })),
     }
     let mut servers = serde_json::Map::new();
     servers.insert("apps".into(), server(443, home));
@@ -3284,6 +3288,11 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(body.contains("The apps page is off"));
+        // Matched by name, or Caddy has no certificate to serve it with.
+        assert_eq!(
+            off["apps"]["http"]["servers"]["apps"]["routes"][0]["match"][0]["host"][0],
+            "homelab.tail1234.ts.net"
+        );
 
         settings.private_apps_page = Some(AppsPage {
             name: "apps".into(),
