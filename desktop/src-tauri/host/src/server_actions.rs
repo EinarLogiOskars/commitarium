@@ -104,6 +104,10 @@ struct App {
     name: String,
     access: Access,
     aliases: Vec<Address>,
+    /// Where it opens: on Homelab a Tailscale address and port, with no
+    /// domain to name it by.
+    #[serde(default)]
+    url: String,
 }
 
 fn overview(shared: &Shared) -> Result<Overview, String> {
@@ -121,7 +125,22 @@ fn host_of(domain: &str, name: &str) -> String {
     }
 }
 
+/// Where the app opens now: its url's host, which on Homelab is the
+/// Tailscale address and port even when the app keeps a domain.
 fn app_host(app: &App) -> String {
+    if !app.url.is_empty() {
+        let url = app.url.trim_end_matches('/');
+        return url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .unwrap_or(url)
+            .to_string();
+    }
+    domain_host(app)
+}
+
+/// The app's address under its domain, whether or not it serves there now.
+fn domain_host(app: &App) -> String {
     host_of(&app.domain, &app.name)
 }
 
@@ -139,6 +158,7 @@ fn find_app<'a>(apps: &'a [App], named: &str, project: &str) -> Option<&'a App> 
     }
     apps.iter().find(|app| {
         app_host(app) == wanted
+            || domain_host(app) == wanted
             || app
                 .aliases
                 .iter()
@@ -156,9 +176,9 @@ fn deploy_change(job: &Job, app: Option<&App>) -> (Option<String>, Vec<String>) 
     let main = host_of(&job.domain, &job.name);
     let mut kept = vec![main.clone()];
     kept.extend(job.aliases.iter().map(|a| host_of(&a.domain, &a.name)));
-    let mut was = vec![app_host(app)];
+    let mut was = vec![domain_host(app)];
     was.extend(app.aliases.iter().map(|a| host_of(&a.domain, &a.name)));
-    let from = (app_host(app) != main).then(|| app_host(app));
+    let from = (domain_host(app) != main).then(|| domain_host(app));
     let dropped = was
         .into_iter()
         .filter(|address| !kept.contains(address))
@@ -471,7 +491,7 @@ pub fn watch(shared: Arc<Shared>) {
                 thread::spawn(move || {
                     let beating = keep_beating(&client, &run, &job.id);
                     let answer = apply(&shared, &job);
-                    shared.facts_nudge().nudge();
+                    shared.facts_nudge().settle();
                     // Still beating until the coordinator has the answer.
                     report(&client, &run, &job.id, &answer);
                     drop(beating);
@@ -538,6 +558,24 @@ async fn claim(client: &reqwest::Client, run: &str, id: &str) -> Result<(), Stri
         .ok_or_else(|| format!("claim a server action: HTTP {}", response.status()))
 }
 
+/// Posts to the coordinator about a job. The request is built inside the
+/// future: a timeout starts a tokio timer when the request is sent, so
+/// sending it outside an async block panics on a thread outside the runtime,
+/// as the job threads are.
+async fn post_job(
+    client: &reqwest::Client,
+    url: String,
+    body: serde_json::Value,
+) -> Result<reqwest::Response, reqwest::Error> {
+    client
+        .post(url)
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .json(&body)
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+}
+
 /// Tells the coordinator about once a minute that this run still applies
 /// the job, until what it answers is dropped: a job silent for five minutes
 /// fails.
@@ -546,16 +584,11 @@ fn keep_beating(client: &reqwest::Client, run: &str, id: &str) -> mpsc::Sender<(
     let (client, run, id) = (client.clone(), run.to_string(), id.to_string());
     thread::spawn(move || {
         while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(HEARTBEAT) {
-            let _ = block_on(
-                client
-                    .post(coordinator_url(&format!(
-                        "/api/v1/server-actions/{id}/heartbeat"
-                    )))
-                    .bearer_auth(crate::bootstrap::coordinator_token())
-                    .json(&serde_json::json!({ "host_run": run }))
-                    .timeout(REQUEST_TIMEOUT)
-                    .send(),
-            );
+            let _ = block_on(post_job(
+                &client,
+                coordinator_url(&format!("/api/v1/server-actions/{id}/heartbeat")),
+                serde_json::json!({ "host_run": run }),
+            ));
         }
     });
     stop
@@ -568,16 +601,11 @@ fn report(client: &reqwest::Client, run: &str, id: &str, answer: &Answer) {
     body["host_run"] = run.into();
     let mut wait = Duration::from_secs(1);
     loop {
-        let sent = block_on(
-            client
-                .post(coordinator_url(&format!(
-                    "/api/v1/server-actions/{id}/done"
-                )))
-                .bearer_auth(crate::bootstrap::coordinator_token())
-                .json(&body)
-                .timeout(REQUEST_TIMEOUT)
-                .send(),
-        );
+        let sent = block_on(post_job(
+            client,
+            coordinator_url(&format!("/api/v1/server-actions/{id}/done")),
+            body.clone(),
+        ));
         match sent {
             Ok(response) if response.status().is_success() => return,
             Ok(response) if response.status().is_client_error() => {
@@ -599,6 +627,64 @@ fn report(client: &reqwest::Client, run: &str, id: &str, answer: &Answer) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_homelab_app_is_named_by_its_address() {
+        let app: App = serde_json::from_value(serde_json::json!({
+            "project_id": "prj_a", "domain": "", "name": "our-week",
+            "access": "public", "aliases": [],
+            "url": "https://box.tail1.ts.net:8001/"
+        }))
+        .unwrap();
+        assert_eq!(app_host(&app), "box.tail1.ts.net:8001");
+        // On Homelab an app keeps its domain but opens at Tailscale.
+        let app = App {
+            domain: "example.com".into(),
+            ..app
+        };
+        assert_eq!(app_host(&app), "box.tail1.ts.net:8001");
+        assert_eq!(
+            find_app(std::slice::from_ref(&app), "our-week.example.com", "x")
+                .map(|a| a.project_id.as_str()),
+            Some("prj_a")
+        );
+        let app = App {
+            url: String::new(),
+            ..app
+        };
+        assert_eq!(app_host(&app), "our-week.example.com");
+    }
+
+    /// Job threads are plain threads, outside the async runtime: a job's
+    /// heartbeat and result reach the coordinator from there. Sending the
+    /// request outside the future aborted the headless host.
+    #[test]
+    fn a_job_thread_outside_the_runtime_reaches_the_coordinator() {
+        use std::io::{Read, Write};
+        let coordinator = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/done", coordinator.local_addr().unwrap());
+        let answering = thread::spawn(move || {
+            let (mut stream, _) = coordinator.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let status = thread::spawn(move || {
+            let client = reqwest::Client::new();
+            block_on(post_job(
+                &client,
+                url,
+                serde_json::json!({ "host_run": "run" }),
+            ))
+            .map(|response| response.status())
+        })
+        .join()
+        .expect("posting from a plain thread does not panic");
+        assert_eq!(status.unwrap(), reqwest::StatusCode::OK);
+        answering.join().unwrap();
+    }
+
     fn app(project: &str, domain: &str, name: &str, aliases: &[(&str, &str)]) -> App {
         App {
             project_id: project.into(),
@@ -612,6 +698,7 @@ mod tests {
                     name: (*name).into(),
                 })
                 .collect(),
+            url: String::new(),
         }
     }
 

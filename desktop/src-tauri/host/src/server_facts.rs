@@ -24,6 +24,11 @@ use crate::server::Shared;
 const REBUILD_EVERY: Duration = Duration::from_secs(10 * 60);
 /// How soon facts that could not be built or sent are tried again.
 const RETRY: Duration = Duration::from_secs(30);
+/// After something starts apps (a job, the host starting its deployments),
+/// how long the facts are rebuilt every `SETTLE_STEP`: a deployment is
+/// still starting when the work that started it returns.
+const SETTLE_FOR: Duration = Duration::from_secs(2 * 60);
+const SETTLE_STEP: Duration = Duration::from_secs(20);
 
 /// What this computer, with no server, tells Mayka.
 const NO_SERVER: &str = "No server: Commitarium runs on the user's own computer. Each app's real version \
@@ -322,6 +327,7 @@ fn describe(o: &Shown) -> String {
 pub struct Nudge {
     changed: Mutex<bool>,
     wake: Condvar,
+    settle_until: Mutex<Option<Instant>>,
 }
 
 impl Nudge {
@@ -330,6 +336,23 @@ impl Nudge {
             *changed = true;
             self.wake.notify_all();
         }
+    }
+
+    /// Nudges now, and keeps rebuilding the facts often for a while, for
+    /// apps that are still starting.
+    pub fn settle(&self) {
+        if let Ok(mut until) = self.settle_until.lock() {
+            *until = Some(Instant::now() + SETTLE_FOR);
+        }
+        self.nudge();
+    }
+
+    fn settling(&self) -> bool {
+        self.settle_until
+            .lock()
+            .ok()
+            .and_then(|until| *until)
+            .is_some_and(|until| Instant::now() < until)
     }
 
     /// Waits for a nudge, or `timeout`.
@@ -382,6 +405,9 @@ pub fn publish(shared: Arc<Shared>) {
                         Err(_) => {}
                     }
                 }
+            }
+            if shared.facts_nudge().settling() {
+                wait = wait.min(SETTLE_STEP);
             }
             shared.facts_nudge().wait(wait);
         }
@@ -560,6 +586,18 @@ mod tests {
         assert_eq!(report.place, "computer");
         assert!(report.text.starts_with("No server"));
         assert!(report.apps.is_empty());
+    }
+
+    #[test]
+    fn settling_keeps_the_facts_fresh_for_a_while() {
+        let nudge = Nudge::default();
+        assert!(!nudge.settling());
+        nudge.settle();
+        assert!(nudge.settling());
+        // It nudges too: the wait returns at once.
+        let started = Instant::now();
+        nudge.wait(Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
