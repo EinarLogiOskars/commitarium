@@ -9,7 +9,7 @@ use crate::events::Events;
 use crate::{docker, preview_compose};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -711,21 +711,6 @@ pub async fn start_preview(
 /// The last failure reported of each project's main preview and
 /// deployment: its commit and error.
 static REPORTED: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());
-/// Projects whose main preview the host started because their setup work
-/// merged (`lifecycle.rs`).
-static AFTER_SETUP: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-
-/// Marks the main preview about to start as started after its setup
-/// merged: if it fails, the coordinator starts an automatic fix.
-pub(crate) fn starting_after_setup(project_id: &str, starting: bool) {
-    if let Ok(mut after_setup) = AFTER_SETUP.lock() {
-        if starting {
-            after_setup.insert(project_id.to_string());
-        } else {
-            after_setup.remove(project_id);
-        }
-    }
-}
 
 /// Whether this failure of `preview` is new: each is reported once per
 /// commit and error.
@@ -744,17 +729,13 @@ fn first_report(preview: &str, commit_id: &str, error: &str) -> bool {
 /// Tells the coordinator that a project's main preview or its deployment
 /// failed to start, once per commit and error, with what each container did
 /// (THIN_CLIENT_PLAN.md, T2). The coordinator tells the project's assistant,
-/// and fixes a preview started after its setup merged.
+/// and fixes one failing where its setup work merged.
 async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
     let target = match status.target {
         PreviewTarget::Canonical => "canonical",
         PreviewTarget::Deployment { .. } => "deployment",
         PreviewTarget::Session { .. } => return,
     };
-    let after_setup = status.target == PreviewTarget::Canonical
-        && AFTER_SETUP
-            .lock()
-            .is_ok_and(|mut after_setup| after_setup.remove(&status.project_id));
     if status.state != PreviewState::Failed {
         return;
     }
@@ -767,7 +748,6 @@ async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
         "error": error,
         "commit_id": status.commit_id,
         "target": target,
-        "after_setup": after_setup,
     });
     if !status.services.is_empty() {
         body["evidence"] = serde_json::json!({ "stage": "start", "services": status.services });

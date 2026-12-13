@@ -83,10 +83,16 @@ export function MergeView({
       setConfirm(false);
       onAdvanced();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "merge_not_ready") {
+      if (e instanceof ApiError && e.code === "validation_not_passed") {
         // Validation hasn't passed for this commit: the coordinator starts it
-        // when it has no job, and says so.
+        // when it has no job, and says in plain words how it stands.
         setError(e.message);
+        setConfirm(false);
+        await poll();
+      } else if (e instanceof ApiError && e.code === "merge_not_ready") {
+        setError(
+          "This can't merge yet: the approved work changed or one of its checks hasn't passed.",
+        );
         setConfirm(false);
         await poll();
       } else {

@@ -15,6 +15,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/previewcheck"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
+	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
 
 const checkedCommit = "0123456789abcdef0123456789abcdef01234567"
@@ -131,39 +132,62 @@ func (stub *reportingConversationStub) Report(_ context.Context, scope, text str
 
 // A preview the host started after its setup merged gets an automatic fix,
 // once per commit; once the fixes are used up, the assistant says so.
-func TestAFailureAfterSetupStartsAFixOnce(t *testing.T) {
-	report := func(api *API, body string) int {
+// A failure where the newest setup work merged starts a fix, once; the
+// coordinator decides it from where that work merged, not the host.
+func TestAFailureWhereSetupMergedStartsAFixOnce(t *testing.T) {
+	report := func(api *API, commit string) int {
+		body := `{"error":"web exited","commit_id":"` + commit + `","target":"canonical"}`
 		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		request.SetPathValue("id", "prj_test")
 		recorder := httptest.NewRecorder()
 		api.reportPreviewFailureHandler(recorder, request)
 		return recorder.Code
 	}
-	const failed = `{"error":"web exited","commit_id":"abc123","target":"canonical","after_setup":true}`
+	now := time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+	setUp := func(existing []feature.Feature) (*API, *recordingFeatureService, *reportingConversationStub) {
+		api, features, _ := previewSetupAPI([]project.RepositoryTreeEntry{{Path: "compose.yaml", Type: "blob"}}, existing)
+		api.projects = &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
+		api.workspaces = &recordingWorkspaceService{result: workspace.Workspace{MergeCommitID: "abc123"}}
+		stub := &reportingConversationStub{conversationStub: conversationStub{settings: conversations.Settings{Agent: "codex", Model: "gpt-6-luna"}}}
+		api.conversations = stub
+		return api, features, stub
+	}
+	merged := []feature.Feature{{ID: "fea_setup", Title: previewSetupTitle, Background: true, State: feature.StateCompleted, CreatedAt: now}}
 
-	api, features, _ := previewSetupAPI([]project.RepositoryTreeEntry{{Path: "compose.yaml", Type: "blob"}}, nil)
-	api.projects = &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
-	stub := &reportingConversationStub{conversationStub: conversationStub{settings: conversations.Settings{Agent: "codex", Model: "gpt-6-luna"}}}
-	api.conversations = stub
-	if code := report(api, failed); code != http.StatusNoContent || features.createCalls != 1 ||
+	api, features, stub := setUp(merged)
+	if code := report(api, "abc123"); code != http.StatusNoContent || features.createCalls != 1 ||
 		features.receivedTitle != previewFixTitle || len(stub.reported) != 1 ||
 		!strings.Contains(stub.reported[0], "started a fix by itself") {
 		t.Fatalf("first report = %d, creates %d, told %v", code, features.createCalls, stub.reported)
 	}
-	if code := report(api, failed); code != http.StatusNoContent || features.createCalls != 1 || len(stub.reported) != 1 {
+	if code := report(api, "abc123"); code != http.StatusNoContent || features.createCalls != 1 || len(stub.reported) != 1 {
 		t.Fatalf("a repeated report = %d, creates %d, told %v", code, features.createCalls, stub.reported)
 	}
 
-	now := time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+	// A later commit, or a fix already started since, is not after setup.
+	for name, existing := range map[string][]feature.Feature{
+		"later commit": merged,
+		"fix started": append(merged[:1:1], feature.Feature{
+			ID: "fea_fix", Title: previewFixTitle, Background: true, State: feature.StateImplementing, CreatedAt: now.Add(time.Minute),
+		}),
+	} {
+		api, features, stub := setUp(existing)
+		commit := "abc123"
+		if name == "later commit" {
+			commit = "def456"
+		}
+		if code := report(api, commit); code != http.StatusNoContent || features.createCalls != 0 || len(stub.reported) != 1 ||
+			!strings.Contains(stub.reported[0], "Propose set_up_preview") {
+			t.Fatalf("%s = %d, creates %d, told %v", name, code, features.createCalls, stub.reported)
+		}
+	}
+
 	used := []feature.Feature{
 		{Title: previewFixTitle, Background: true, State: feature.StateCompleted, CreatedAt: now},
-		{Title: previewFixTitle, Background: true, State: feature.StateCompleted, CreatedAt: now.Add(time.Minute)},
+		{ID: "fea_fix", Title: previewFixTitle, Background: true, State: feature.StateCompleted, CreatedAt: now.Add(time.Minute)},
 	}
-	api, features, _ = previewSetupAPI([]project.RepositoryTreeEntry{{Path: "compose.yaml", Type: "blob"}}, used)
-	api.projects = &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
-	stub = &reportingConversationStub{conversationStub: conversationStub{settings: conversations.Settings{Agent: "codex", Model: "gpt-6-luna"}}}
-	api.conversations = stub
-	if code := report(api, failed); code != http.StatusNoContent || features.createCalls != 0 || len(stub.reported) != 1 ||
+	api, features, stub = setUp(used)
+	if code := report(api, "abc123"); code != http.StatusNoContent || features.createCalls != 0 || len(stub.reported) != 1 ||
 		!strings.Contains(stub.reported[0], "The automatic fixes didn't get the preview running") {
 		t.Fatalf("used up = %d, creates %d, told %v", code, features.createCalls, stub.reported)
 	}

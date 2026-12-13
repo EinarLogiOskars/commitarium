@@ -102,8 +102,8 @@ export function AppWindow({
 
   // The host moves the real app to work that merges while it is up, with or
   // without this window. A preview window rebuilds its preview from the new
-  // head itself, keeping its data. The work fixing the app's setup is
-  // followed too. An app stopped by the user stays stopped; its next run
+  // head itself, keeping its data, except after the app's setup work, whose
+  // preview the host starts. That work is followed too. An app stopped by the user stays stopped; its next run
   // builds the new head.
   const app = !!project?.app;
   const stopped = isStopped(status, starting, error);
@@ -120,7 +120,11 @@ export function AppWindow({
             (f) => isPreviewWork(f) && f.state !== "completed" && f.state !== "cancelled",
           ) ?? null,
         );
-        const done = new Set(features.filter((f) => f.state === "completed").map((f) => f.id));
+        // Setup work that merges is left to the host, which starts the
+        // preview itself and reports a failure where the setup merged.
+        const done = new Set(
+          features.filter((f) => f.state === "completed" && !isPreviewWork(f)).map((f) => f.id),
+        );
         const seen = merged.current;
         merged.current = done;
         if (preview && app && !stopped && seen && [...done].some((id) => !seen.has(id))) {

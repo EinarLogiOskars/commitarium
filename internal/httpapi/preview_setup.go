@@ -333,9 +333,6 @@ type previewFailureRequest struct {
 	// which commit. A repeat of the same is dropped.
 	CommitID string `json:"commit_id,omitempty"`
 	Target   string `json:"target,omitempty"`
-	// AfterSetup says the host started the preview because its setup work
-	// merged: an automatic fix starts while any remain.
-	AfterSetup bool `json:"after_setup,omitempty"`
 }
 
 func (body *previewFailureRequest) bound() {
@@ -369,9 +366,8 @@ type previewFailureReporter interface {
 }
 
 // reportPreviewFailureHandler takes the host's report of a preview or
-// deployment that failed to start (THIN_CLIENT_PLAN.md, T2). A preview the
-// host started after its setup merged gets an automatic fix while any
-// remain. The project's assistant hears of every failure, with what each
+// deployment that failed to start (THIN_CLIENT_PLAN.md, T2). One failing
+// where its setup work merged gets an automatic fix while any remain. The project's assistant hears of every failure, with what each
 // container did, and of the fix, or that the fixes are used up.
 func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Request) {
 	var body previewFailureRequest
@@ -394,7 +390,7 @@ func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	next := previewProposeFix
-	if body.AfterSetup && api.canSetUpPreviews() {
+	if api.canSetUpPreviews() && api.failsWhereSetupMerged(r.Context(), projectID, body.CommitID) {
 		// The host waits for this; the fix starts whether or not it does.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), previewSetupTimeout)
 		started, err := api.fixPreview(ctx, projectID, body.Error, body.Evidence, false)
@@ -423,6 +419,30 @@ const (
 	previewFixing      = "Commitarium started a fix by itself, checked before it merges; there is nothing to propose."
 	previewFixesUsedUp = "The automatic fixes didn't get the preview running. Tell the user in plain words: choose Set up preview to try again."
 )
+
+// failsWhereSetupMerged says the failing commit is where the project's
+// newest setup work (a background setup or fix, or a checked setup) merged,
+// and no fix has started since: newer setup work would be the newest.
+func (api *API) failsWhereSetupMerged(ctx context.Context, projectID, commitID string) bool {
+	if commitID == "" || api.workspaces == nil {
+		return false
+	}
+	features, err := api.features.List(ctx, projectID)
+	if err != nil {
+		log.Printf("read the setup work of project %q: %v", projectID, err)
+		return false
+	}
+	setup := hostProjectOf(projectID, features).PreviewWork
+	if setup == nil || setup.State != feature.StateCompleted {
+		return false
+	}
+	merged, err := api.workspaces.Get(ctx, projectID, setup.ID)
+	if err != nil {
+		log.Printf("read where the setup work of project %q merged: %v", projectID, err)
+		return false
+	}
+	return merged.MergeCommitID == commitID
+}
 
 // reportedBefore says the host already reported this target of the project
 // failing at this commit; the first report is remembered. Reports with no

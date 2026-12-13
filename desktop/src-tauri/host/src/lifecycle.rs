@@ -102,14 +102,12 @@ impl Lifecycle {
                     let shared = shared.clone();
                     thread::spawn(move || {
                         shared.wait_for_sweep();
-                        preview::starting_after_setup(&project_id, true);
                         if let Err(error) = block_on(preview::start_preview(
                             shared.events(),
                             shared.previews_ref(),
                             project_id.clone(),
                             preview::PreviewTarget::Canonical,
                         )) {
-                            preview::starting_after_setup(&project_id, false);
                             eprintln!("[lifecycle] start the preview of {project_id}: {error}");
                         }
                     });

@@ -900,8 +900,9 @@ if Forgejo cannot accept it, completion still returns the durable validation
 result with an HTTP `Warning` header and records the warning in session
 activity. Failed setup or an incomplete command result becomes `failed`. For a
 configured project, automatic merge is attempted only after a passing result;
-the manual merge route returns `409 merge_not_ready` until a passing job exists
-for the exact still-approved commit.
+the manual merge route returns `409 validation_not_passed` until a passing job
+exists for the exact still-approved commit, creating the job when there is none
+and saying, in plain words, whether it runs or failed.
 
 An empty-body `POST` to `/api/v1/validation-jobs/{jobID}/retry` creates a new
 pending, auditable job from a terminal job and the project's current command
@@ -2541,9 +2542,9 @@ mark it `"background": true`; the desktop leaves it out of the user's lists.
   description.
 - `POST /api/v1/projects/{id}/preview-failure` is the host's report of a main
   preview or deployment that failed to start: `error`, optional `evidence`,
-  `commit_id`, `target` (`canonical` or `deployment`), and `after_setup` when
-  the host started the preview because its setup merged. A repeat for the same
-  project, target and commit is dropped. With `after_setup`, it starts a
+  `commit_id`, and `target` (`canonical` or `deployment`). A repeat for the
+  same project, target and commit is dropped. When the commit is where the
+  newest setup work merged, and no fix has started since, it starts a
   background "Fix the preview", at most two after the latest setup. It tells
   the project's assistant of the failure, with what each container did, and
   of the fix, or that the automatic fixes are used up, and wakes it; it

@@ -26,9 +26,13 @@ func (api *API) mergeRunHandler(w http.ResponseWriter, r *http.Request) {
 		// Validation configured after the work reached the merge gate has no
 		// job yet: it gets one, which the host runs by itself.
 		if ensurer, ok := api.realWorkflow.(validationJobEnsurer); ok {
-			_, _, ensureErr := ensurer.EnsureValidationJob(r.Context(), runID)
+			job, _, ensureErr := ensurer.EnsureValidationJob(r.Context(), runID)
 			if ensureErr == nil {
-				writeError(w, http.StatusConflict, "merge_not_ready", "Validation must pass before this can merge. It is running now.")
+				message := "Validation must pass before this can merge. It is running now."
+				if job.Status == validation.StatusFailed {
+					message = "Validation failed for this revision, so it can't merge. Run it again once the cause is fixed."
+				}
+				writeError(w, http.StatusConflict, "validation_not_passed", message)
 				return
 			}
 			log.Printf("ensure the validation job of run %q: %v", runID, ensureErr)

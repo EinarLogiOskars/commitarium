@@ -5,7 +5,7 @@
 //! means nothing to start yet.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -62,7 +62,9 @@ pub fn watch(shared: Arc<Shared>) {
 
 #[derive(Default)]
 struct Started {
-    validation: HashSet<String>,
+    /// Validation jobs started; one whose claim failed leaves, to be tried
+    /// again on the next look.
+    validation: Arc<Mutex<HashSet<String>>>,
     preview_checks: HashSet<String>,
 }
 
@@ -71,11 +73,14 @@ async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: 
     if let Ok(attention) = pending::<Attention>(client, "/api/v1/attention", "attention").await {
         validation.extend(pending_validation(attention));
     }
-    for job_id in validation {
-        if started.validation.insert(job_id.clone()) {
-            thread::spawn(move || block_on(environment::run_validation_job(job_id)));
-        }
-    }
+    start_validation(validation, &started.validation, |job_id, unclaimed| {
+        thread::spawn(move || {
+            if let Err(error) = block_on(environment::run_validation_job(job_id.clone(), unclaimed))
+            {
+                eprintln!("[jobs] validation job {job_id}: {error}");
+            }
+        });
+    });
 
     // Helpers' test previews (HELPERS_PLAN.md, H6) start once leftovers of
     // an earlier run are gone, like preview checks.
@@ -95,6 +100,32 @@ async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: 
                 block_on(preview_check::run_preview_check(check.id))
             });
         }
+    }
+}
+
+/// Starts each validation job not started yet; `run` gets what to call when
+/// the job could not be claimed.
+fn start_validation(
+    job_ids: Vec<String>,
+    started: &Arc<Mutex<HashSet<String>>>,
+    run: impl Fn(String, Box<dyn FnOnce() + Send>),
+) {
+    for job_id in job_ids {
+        if !started
+            .lock()
+            .is_ok_and(|mut started| started.insert(job_id.clone()))
+        {
+            continue;
+        }
+        let (started, again) = (started.clone(), job_id.clone());
+        run(
+            job_id,
+            Box::new(move || {
+                if let Ok(mut started) = started.lock() {
+                    started.remove(&again);
+                }
+            }),
+        );
     }
 }
 
@@ -125,6 +156,30 @@ fn pending_validation(attention: Attention) -> impl Iterator<Item = String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_validation_job_that_could_not_be_claimed_starts_again() {
+        let started = Arc::new(Mutex::new(HashSet::new()));
+        let runs = std::cell::RefCell::new(Vec::new());
+        let look = || {
+            start_validation(
+                vec!["val_unclaimed".into(), "val_claimed".into()],
+                &started,
+                |job_id, unclaimed| {
+                    if job_id == "val_unclaimed" {
+                        unclaimed();
+                    }
+                    runs.borrow_mut().push(job_id);
+                },
+            )
+        };
+        look();
+        look();
+        assert_eq!(
+            runs.into_inner(),
+            ["val_unclaimed", "val_claimed", "val_unclaimed"]
+        );
+    }
 
     #[test]
     fn every_pending_validation_job_starts_by_itself() {
