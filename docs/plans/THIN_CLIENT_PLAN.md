@@ -138,6 +138,53 @@ pass through the chat.
 - Compatibility: the host says whether a client version can work with it.
   The app keeps only "can I talk to it at all".
 
+#### T3 design (2026-12-13)
+
+Audited the same day. 0.18.0 waits for T3 (the user's call: no users yet,
+so no reason to ship early). Slices, each its own PR:
+
+1. **Compatibility gate.** The host keeps `API_VERSION` and a lowest
+   client API it accepts. `GET /v1/version` reads the client from an
+   `X-Commitarium-Client` header (`<semver>; api=<n>; kind=desktop|phone`)
+   and answers `client: ok | update_app | update_server` with a plain
+   `message`. The app checks on connect and on switching servers, not only
+   in Settings. `/v1/version` and the update route stay stable for good.
+   Once it lands, the other slices need no fallbacks for older servers.
+2. **Work choice on the coordinator.** `suggestWorkChoice` moves next to
+   `checkWorkChoice` (`internal/httpapi/work_choice.go`), from the same
+   reads: agents at their limit drop out, the least-used goes first, the
+   reviewer from another provider when there is one, models by the model
+   guide's tiers outside `ask_before`. `GET /api/v1/work-choice/suggestion`
+   answers `{agent_providers, agent_models, reason}` or 409
+   `no_agent_available` in plain words; the models response gains
+   `suggested_model` per catalog, so every client picks the same default.
+   The coordinator suggests and still never imposes: the user and Mayka
+   choose (ADR-0027 amended). The app keeps the form and the user's
+   overrides.
+   The "fix with agent" button becomes one call, `POST
+   /api/v1/projects/{id}/preview-fix-session`: the coordinator picks the
+   agents, opens the session and sends its first message from its own
+   `previewRules`, which the app's copy had fallen behind.
+3. **Which items notify.** Each attention item gains `notify`
+   (`attention`, `failure`, `auto_merge` or none), set where its kind is
+   set. The app keeps seen-tracking, the foreground rule and the user's
+   switches. `recovery_exhausted`, which never notified, now does.
+4. **The deploy page from the host.** `GET /v1/publishing/app?project_id=`
+   answers everything the page shows: the deployment and its state, the
+   published app, the suggested address, versions, the last five deploys
+   and how many merged versions are not deployed. The versions come from
+   a new coordinator read, `GET /api/v1/projects/{id}/merged-versions`,
+   which replaces the app's one-call-per-work-order chain; without the
+   coordinator the page still shows, with no versions. Saving a password
+   can make the app private in the same call, and a refusal for a missing
+   password carries a code instead of the app guessing. The app's
+   `apps.rs` join uses the same endpoint.
+5. **After Pull and Bring in.** A diverged Pull tells Mayka itself, once
+   per head commit, and answers `told_mayka`. Bring in becomes `POST
+   /api/v1/projects/{id}/bring-in`: the app prepares the patch from its
+   folder and confirms it with the user; the coordinator stores it and
+   creates the work order with its exact title, once per head commit.
+
 ### T4: The phone (separate plan, after T1–T3)
 
 A phone web app served by the host over Tailscale only, with the same React
