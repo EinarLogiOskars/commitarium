@@ -21,7 +21,6 @@ import type {
   ProjectDeletionResult,
   RecoveryPolicy,
   ServiceEvidence,
-  ValidationRunResult,
 } from "./api/types";
 
 export interface DockerProbe {
@@ -682,11 +681,6 @@ export const importProject = (
 
 export const getProjectSource = (projectId: string): Promise<string | null> =>
   invoke("get_project_source", { projectId });
-
-// Phase 4 native execution: the renderer supplies only the opaque coordinator
-// ID; Tauri does the fixed Docker work (claim/build/run) itself.
-export const runValidationJob = (jobId: string): Promise<ValidationRunResult> =>
-  invoke("run_validation_job", { jobId });
 
 /** Run Commitarium's preview check of a work order's commit (ADR-028): Tauri
  * claims it, builds and starts the app in isolation, and reports back. */

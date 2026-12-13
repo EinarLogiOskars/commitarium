@@ -733,7 +733,6 @@ export interface ValidationJob {
   completed_at?: string;
 }
 
-// Returned by the native run_validation_job command (Tauri claims + runs it).
 // --- Preview checks (ADR-028) ---
 
 /** What one compose service did: from a preview that failed, or from
@@ -764,10 +763,6 @@ export interface PreviewCheck {
   evidence?: PreviewCheckEvidence;
   created_at: string;
   completed_at?: string;
-}
-
-export interface ValidationRunResult {
-  job: ValidationJob;
 }
 
 export type EnvironmentRequestStatus =
@@ -846,8 +841,6 @@ export interface AttentionItem {
   run_id?: string;
   environment_request_id?: string;
   validation_job_id?: string;
-  // A pending validation job the desktop runs by itself (auto-merge runs).
-  auto_run?: boolean;
   title: string;
   detail: string;
   updated_at: string;

@@ -212,11 +212,11 @@ Safe UI capabilities:
   stack image update, replay native provisioning with the newest `ready`
   request when approved packages exist so the derivative images use the new
   base; that replay is intentionally idempotent.
-- At the merge gate, list the run's validation jobs and invoke native
-  `run_validation_job` with only `jobId` for a pending job. Render per-command
-  exit status, bounded output, duration, and the final `passed`/`failed` state.
-  The run collection's `POST` creates a job after first-time configuration or
-  command changes; a terminal job's `/retry` endpoint creates a separate
+- At the merge gate, list the run's validation jobs; the host runs every
+  pending one by itself. Render per-command exit status, bounded output,
+  duration, and the final `passed`/`failed` state. A merge that finds no job
+  for the approved commit creates one and answers `409 validation_not_passed`,
+  saying it runs (or that it failed); a terminal job's `/retry` endpoint creates a separate
   auditable attempt. A passed job for the current command list enables manual
   merge; auto-after-gates merges from the completion callback.
 - If no validation configuration exists, no job is created. Manual merge stays

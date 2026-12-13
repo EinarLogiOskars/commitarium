@@ -270,7 +270,9 @@ func TestAttentionSkipsASessionWaitingForTheNextMessage(t *testing.T) {
 	}
 }
 
-func TestAttentionAsksToAutoRunValidationOnlyUnderAutoMerge(t *testing.T) {
+// The host runs every pending validation job, whatever the merge policy:
+// nothing asks the user to start one.
+func TestPendingValidationAsksNothingOfTheUser(t *testing.T) {
 	now := time.Date(2026, time.October, 11, 12, 0, 0, 0, time.UTC)
 	for _, policy := range []project.MergePolicy{project.MergePolicyAutoAfterGates, project.MergePolicyRequireUserApproval} {
 		projects := &recordingProjectService{listResult: []project.Project{{ID: "prj_one", Name: "One"}}}
@@ -293,8 +295,8 @@ func TestAttentionAsksToAutoRunValidationOnlyUnderAutoMerge(t *testing.T) {
 		if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 			t.Fatalf("decode attention response: %v", err)
 		}
-		want := policy == project.MergePolicyAutoAfterGates
-		if len(response.Items) != 1 || response.Items[0].Kind != "validation_pending" || response.Items[0].AutoRun != want {
+		if len(response.Items) != 1 || response.Items[0].Kind != "validation_pending" ||
+			response.Items[0].Actionable || response.Items[0].ValidationJobID != "val_one" {
 			t.Fatalf("%s: unexpected attention response: %+v", policy, response.Items)
 		}
 	}

@@ -33,7 +33,6 @@ permissions = [
   "allow-get-forgejo-viewer-status",
   "allow-configure-forgejo-viewer",
   "allow-provision-environment-request",
-  "allow-run-validation-job",
   "allow-load-desktop-settings",
   "allow-save-desktop-settings",
   "allow-confirm-exit",

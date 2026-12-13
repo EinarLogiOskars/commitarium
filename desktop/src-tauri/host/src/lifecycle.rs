@@ -9,9 +9,12 @@
 //!   asked, from a card.
 //! - a session that merged or was discarded loses its preview. Every
 //!   project is pruned once when the host starts, too.
+//! - work setting the preview up that merged starts the main preview, here
+//!   and on a server. If it fails, the coordinator starts an automatic fix
+//!   (`preview::report_failure`).
 //!
-//! Both are safe to repeat: following does nothing at the head, and a prune
-//! keeps what is open.
+//! Following does nothing at the head, and a prune keeps what is open, so
+//! both are safe to repeat; a setup merges once.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -30,6 +33,15 @@ pub(crate) struct Project {
     last_merged_at: Option<String>,
     #[serde(default)]
     open_sessions: Vec<String>,
+    /// The newest work setting the preview up.
+    #[serde(default)]
+    preview_work: Option<PreviewWork>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct PreviewWork {
+    id: String,
+    state: String,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +56,8 @@ enum Step {
     Follow(String),
     /// Remove the previews of the project's sessions that are not open.
     Prune(String, Vec<String>),
+    /// Start the main preview, now that its setup merged.
+    StartPreview(String),
 }
 
 /// What the host saw last, and the real apps it is moving.
@@ -84,6 +98,20 @@ impl Lifecycle {
         for step in steps {
             match step {
                 Step::Follow(project_id) => self.follow(shared, project_id),
+                Step::StartPreview(project_id) => {
+                    let shared = shared.clone();
+                    thread::spawn(move || {
+                        shared.wait_for_sweep();
+                        if let Err(error) = block_on(preview::start_preview(
+                            shared.events(),
+                            shared.previews_ref(),
+                            project_id.clone(),
+                            preview::PreviewTarget::Canonical,
+                        )) {
+                            eprintln!("[lifecycle] start the preview of {project_id}: {error}");
+                        }
+                    });
+                }
                 Step::Prune(project_id, open_sessions) => {
                     let shared = shared.clone();
                     thread::spawn(move || {
@@ -173,9 +201,23 @@ fn steps(
         if merged && !on_a_server && up(&project.id) {
             steps.push(Step::Follow(project.id.clone()));
         }
+        let set_up = match (
+            was.and_then(|was| was.preview_work.as_ref()),
+            &project.preview_work,
+        ) {
+            (Some(was), Some(now)) => {
+                was.id == now.id && was.state != COMPLETED && now.state == COMPLETED
+            }
+            _ => false,
+        };
+        if set_up {
+            steps.push(Step::StartPreview(project.id.clone()));
+        }
     }
     steps
 }
+
+const COMPLETED: &str = "completed";
 
 #[cfg(test)]
 mod tests {
@@ -186,7 +228,40 @@ mod tests {
             id: id.into(),
             last_merged_at: merged.map(str::to_string),
             open_sessions: sessions.iter().map(|s| s.to_string()).collect(),
+            preview_work: None,
         }
+    }
+
+    fn setting_up(id: &str, work: &str, state: &str) -> Project {
+        Project {
+            preview_work: Some(PreviewWork {
+                id: work.into(),
+                state: state.into(),
+            }),
+            ..project(id, None, &[])
+        }
+    }
+
+    #[test]
+    fn the_preview_starts_once_its_setup_merges() {
+        let before = seen(&[setting_up("prj_a", "fea_setup", "implementing")]);
+        let merged = [setting_up("prj_a", "fea_setup", "completed")];
+        // Here and on a server alike.
+        for on_a_server in [false, true] {
+            assert_eq!(
+                steps(Some(&before), &merged, on_a_server, |_| false),
+                [Step::StartPreview("prj_a".into())]
+            );
+        }
+        // Not again, nor for a setup already done when the host started.
+        assert_eq!(steps(Some(&seen(&merged)), &merged, false, |_| false), []);
+        assert_eq!(
+            steps(None, &merged, false, |_| false),
+            [Step::Prune("prj_a".into(), vec![])]
+        );
+        // Nor for one cancelled.
+        let cancelled = [setting_up("prj_a", "fea_setup", "cancelled")];
+        assert_eq!(steps(Some(&before), &cancelled, false, |_| false), []);
     }
 
     fn seen(projects: &[Project]) -> BTreeMap<String, Project> {
@@ -201,7 +276,7 @@ mod tests {
         let projects: Projects = serde_json::from_str(
             r#"{"projects": [
                 {"id": "prj_a", "last_merged_at": "2026-12-13T10:00:00Z", "open_sessions": ["fea_s"]},
-                {"id": "prj_b", "open_sessions": []}
+                {"id": "prj_b", "open_sessions": [], "preview_work": {"id": "fea_setup", "state": "completed"}}
             ]}"#,
         )
         .unwrap();
@@ -209,7 +284,7 @@ mod tests {
             projects.projects,
             [
                 project("prj_a", Some("2026-12-13T10:00:00Z"), &["fea_s"]),
-                project("prj_b", None, &[])
+                setting_up("prj_b", "fea_setup", "completed")
             ]
         );
     }

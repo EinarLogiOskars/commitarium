@@ -50,6 +50,19 @@ func TestHostProjectsSaysWhatMergedAndWhichSessionsAreOpen(t *testing.T) {
 	}
 }
 
+// The newest work setting the preview up is named with its state.
+func TestHostProjectNamesTheNewestPreviewWork(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	got := hostProjectOf("prj_one", []feature.Feature{
+		{ID: "fea_setup", Background: true, State: feature.StateCompleted, CreatedAt: at},
+		{ID: "fea_fix", Background: true, PreviewCheck: true, State: feature.StateImplementing, CreatedAt: at.Add(time.Hour)},
+		{ID: "fea_user", State: feature.StateImplementing, CreatedAt: at.Add(2 * time.Hour)},
+	})
+	if got.PreviewWork == nil || got.PreviewWork.ID != "fea_fix" || got.PreviewWork.State != feature.StateImplementing {
+		t.Fatalf("preview work = %+v", got.PreviewWork)
+	}
+}
+
 // A project with nothing merged and no sessions answers an empty list, not
 // null, so the host reads every session as closed.
 func TestHostProjectWithNothingMerged(t *testing.T) {

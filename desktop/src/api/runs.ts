@@ -90,8 +90,8 @@ export const queueIntervention = (
   });
 
 // --- Isolated validation jobs (Phase 4) ---
-// Native execution (claim/run/complete) is a Tauri command (runValidationJob);
-// these are the coordinator reads + the create/retry triggers.
+// The host runs every pending job by itself; these are the coordinator reads
+// and the retry.
 
 export const getRunValidationJobs = (runId: string): Promise<{ jobs: ValidationJob[] }> =>
   request(`${runPath(runId)}/validation-jobs`);
@@ -99,12 +99,7 @@ export const getRunValidationJobs = (runId: string): Promise<{ jobs: ValidationJ
 export const getValidationJob = (jobId: string): Promise<ValidationJob> =>
   request(`/api/v1/validation-jobs/${encodeURIComponent(jobId)}`);
 
-// Create or idempotently return the job for the exact approved commit + current
-// command list (used when the gate was reached before commands were configured).
-export const ensureValidationJob = (runId: string): Promise<ValidationJob> =>
-  request(`${runPath(runId)}/validation-jobs`, { method: "POST" });
-
-// Create a new pending job from a terminal one; returns the new job to run.
+// Create a new pending job from a terminal one, which the host runs.
 export const retryValidationJob = (jobId: string): Promise<ValidationJob> =>
   request(`/api/v1/validation-jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
 

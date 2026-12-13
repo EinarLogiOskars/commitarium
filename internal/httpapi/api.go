@@ -261,7 +261,11 @@ type RealWorkflowStarter interface {
 
 type API struct {
 	// previewSetup serializes starting background preview setups and fixes.
-	previewSetup       sync.Mutex
+	previewSetup sync.Mutex
+	// previewReports is the last commit the host reported failing, by
+	// project and target (reportedBefore).
+	previewReportsMu   sync.Mutex
+	previewReports     map[string]string
 	projects           ProjectService
 	projectImporter    ProjectImporter
 	features           FeatureService

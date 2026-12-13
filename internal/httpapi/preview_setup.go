@@ -328,9 +328,11 @@ type previewFailureRequest struct {
 	// Evidence is what each container did, when the preview started its
 	// containers before it failed.
 	Evidence *previewcheck.Evidence `json:"evidence,omitempty"`
-	// Chosen says the user asked for the fix ("Set up preview"), so it
-	// starts even when the automatic fixes are used up.
-	Chosen bool `json:"chosen,omitempty"`
+	// CommitID and Target say which preview failed, from the host: the
+	// default branch's ("canonical") or the deployment ("deployment"), at
+	// which commit. A repeat of the same is dropped.
+	CommitID string `json:"commit_id,omitempty"`
+	Target   string `json:"target,omitempty"`
 }
 
 func (body *previewFailureRequest) bound() {
@@ -343,8 +345,9 @@ func (body *previewFailureRequest) bound() {
 	}
 }
 
-// previewFailedHandler takes a preview that failed to start and starts a
-// background fix, until the automatic fixes are used up.
+// previewFailedHandler is "Set up preview" on a preview that fails: a
+// checked fix, whatever the automatic fixes did, or the setup when there is
+// no compose file.
 func (api *API) previewFailedHandler(w http.ResponseWriter, r *http.Request) {
 	var body previewFailureRequest
 	if !decodeSingleJSON(w, r, &body) {
@@ -352,13 +355,7 @@ func (api *API) previewFailedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	body.bound()
 	projectID := r.PathValue("id")
-	var started *feature.Feature
-	var err error
-	if body.Chosen {
-		started, err = api.setUpPreview(r.Context(), projectID, body.Error, body.Evidence)
-	} else {
-		started, err = api.fixPreview(r.Context(), projectID, body.Error, body.Evidence, false)
-	}
+	started, err := api.setUpPreview(r.Context(), projectID, body.Error, body.Evidence)
 	api.writePreviewSetup(w, projectID, started, err)
 }
 
@@ -368,9 +365,11 @@ type previewFailureReporter interface {
 	Report(ctx context.Context, scope, text string) error
 }
 
-// reportPreviewFailureHandler tells the project's assistant that its app's
-// preview failed to start, with what each container did, so it can start
-// the preview setup itself. It starts nothing.
+// reportPreviewFailureHandler takes the host's report of a preview or
+// deployment that failed to start (THIN_CLIENT_PLAN.md, T2). The main
+// preview failing where its setup work merged gets an automatic fix while
+// any remain. The project's assistant hears of every failure, with what each
+// container did, and of the fix, or that the fixes are used up.
 func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Request) {
 	var body previewFailureRequest
 	if !decodeSingleJSON(w, r, &body) {
@@ -387,17 +386,88 @@ func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
 	}
+	if api.reportedBefore(projectID, body.Target, body.CommitID) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	next := previewProposeFix
+	if body.Target == "canonical" && api.canSetUpPreviews() && api.failsWhereSetupMerged(r.Context(), projectID, body.CommitID) {
+		// The host waits for this; the fix starts whether or not it does.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), previewSetupTimeout)
+		started, err := api.fixPreview(ctx, projectID, body.Error, body.Evidence, false)
+		cancel()
+		switch {
+		case err == nil && started != nil:
+			next = previewFixing
+		case errors.Is(err, errPreviewFixesExhausted):
+			next = previewFixesUsedUp
+		case err != nil:
+			log.Printf("fix the preview of project %q: %v", projectID, err)
+		}
+	}
 	if reporter, ok := api.conversations.(previewFailureReporter); ok {
-		if err := reporter.Report(r.Context(), projectID, previewFailureEvent(body.Error, body.Evidence)); err != nil {
+		if err := reporter.Report(r.Context(), projectID, previewFailureEvent(body.Error, body.Evidence, next)); err != nil {
 			log.Printf("tell the assistant of project %q about its preview: %v", projectID, err)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// What the assistant hears after a preview failure: what to do, or what
+// Commitarium does.
+const (
+	previewProposeFix  = "Propose set_up_preview to have an agent fix it and Commitarium check it for real."
+	previewFixing      = "Commitarium started a fix by itself, checked before it merges; there is nothing to propose."
+	previewFixesUsedUp = "The automatic fixes didn't get the preview running. Tell the user in plain words: choose Set up preview to try again."
+)
+
+// failsWhereSetupMerged says the failing commit is where the project's
+// newest setup work (a background setup or fix, or a checked setup) merged,
+// and no fix has started since: newer setup work would be the newest.
+func (api *API) failsWhereSetupMerged(ctx context.Context, projectID, commitID string) bool {
+	if commitID == "" || api.workspaces == nil {
+		return false
+	}
+	features, err := api.features.List(ctx, projectID)
+	if err != nil {
+		log.Printf("read the setup work of project %q: %v", projectID, err)
+		return false
+	}
+	setup := hostProjectOf(projectID, features).PreviewWork
+	if setup == nil || setup.State != feature.StateCompleted {
+		return false
+	}
+	merged, err := api.workspaces.Get(ctx, projectID, setup.ID)
+	if err != nil {
+		log.Printf("read where the setup work of project %q merged: %v", projectID, err)
+		return false
+	}
+	return merged.MergeCommitID == commitID
+}
+
+// reportedBefore says the host already reported this target of the project
+// failing at this commit; the first report is remembered. Reports with no
+// commit are never dropped.
+func (api *API) reportedBefore(projectID, target, commitID string) bool {
+	if commitID == "" {
+		return false
+	}
+	api.previewReportsMu.Lock()
+	defer api.previewReportsMu.Unlock()
+	key := projectID + "\n" + target
+	if api.previewReports[key] == commitID {
+		return true
+	}
+	if api.previewReports == nil {
+		api.previewReports = map[string]string{}
+	}
+	api.previewReports[key] = commitID
+	return false
+}
+
 // previewFailureEvent is what the assistant hears about a preview that
-// failed to start.
-func previewFailureEvent(failure string, evidence *previewcheck.Evidence) string {
+// failed to start, ending with next.
+func previewFailureEvent(failure string, evidence *previewcheck.Evidence, next string) string {
 	text := conversations.PreviewFailure
 	detail := ""
 	if evidence != nil && len(evidence.Services) > 0 {
@@ -407,7 +477,7 @@ func previewFailureEvent(failure string, evidence *previewcheck.Evidence) string
 		text += ": " + line
 		detail = strings.TrimSpace(failure)
 	}
-	text += ". Propose set_up_preview to have an agent fix it and Commitarium check it for real."
+	text += ". " + next
 	if detail != "" {
 		text += "\n" + boundedText(detail, 4*1024)
 	}

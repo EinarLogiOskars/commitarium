@@ -1,11 +1,11 @@
-//! Starts the jobs nobody clicks for: validation of work orders that merge on
-//! their own, and preview checks. It also follows the projects
+//! Starts the jobs nobody clicks for: every validation job, and preview
+//! checks. It also follows the projects
 //! (`lifecycle.rs`). Each job is started once per host run; a job's own claim
 //! keeps a manual run from racing it, and an unreachable coordinator just
 //! means nothing to start yet.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -27,8 +27,6 @@ struct Attention {
 #[derive(Deserialize)]
 struct AttentionItem {
     kind: String,
-    #[serde(default)]
-    auto_run: bool,
     validation_job_id: Option<String>,
 }
 
@@ -64,20 +62,25 @@ pub fn watch(shared: Arc<Shared>) {
 
 #[derive(Default)]
 struct Started {
-    validation: HashSet<String>,
+    /// Validation jobs started; one whose claim failed leaves, to be tried
+    /// again on the next look.
+    validation: Arc<Mutex<HashSet<String>>>,
     preview_checks: HashSet<String>,
 }
 
 async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: &mut Started) {
     let mut validation = Vec::new();
     if let Ok(attention) = pending::<Attention>(client, "/api/v1/attention", "attention").await {
-        validation.extend(auto_validation(attention));
+        validation.extend(pending_validation(attention));
     }
-    for job_id in validation {
-        if started.validation.insert(job_id.clone()) {
-            thread::spawn(move || block_on(environment::run_validation_job(job_id)));
-        }
-    }
+    start_validation(validation, &started.validation, |job_id, unclaimed| {
+        thread::spawn(move || {
+            if let Err(error) = block_on(environment::run_validation_job(job_id.clone(), unclaimed))
+            {
+                eprintln!("[jobs] validation job {job_id}: {error}");
+            }
+        });
+    });
 
     // Helpers' test previews (HELPERS_PLAN.md, H6) start once leftovers of
     // an earlier run are gone, like preview checks.
@@ -100,6 +103,32 @@ async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: 
     }
 }
 
+/// Starts each validation job not started yet; `run` gets what to call when
+/// the job could not be claimed.
+fn start_validation(
+    job_ids: Vec<String>,
+    started: &Arc<Mutex<HashSet<String>>>,
+    run: impl Fn(String, Box<dyn FnOnce() + Send>),
+) {
+    for job_id in job_ids {
+        if !started
+            .lock()
+            .is_ok_and(|mut started| started.insert(job_id.clone()))
+        {
+            continue;
+        }
+        let (started, again) = (started.clone(), job_id.clone());
+        run(
+            job_id,
+            Box::new(move || {
+                if let Ok(mut started) = started.lock() {
+                    started.remove(&again);
+                }
+            }),
+        );
+    }
+}
+
 async fn pending<T: for<'de> Deserialize<'de>>(
     client: &reqwest::Client,
     path: &str,
@@ -114,10 +143,11 @@ async fn pending<T: for<'de> Deserialize<'de>>(
     coordinator_json(response, name).await
 }
 
-/// The validation jobs of work orders that merge once their gates pass.
-fn auto_validation(attention: Attention) -> impl Iterator<Item = String> {
+/// The validation jobs waiting to run. Every one runs here, whatever the
+/// merge policy: merging still waits for the user where it says so.
+fn pending_validation(attention: Attention) -> impl Iterator<Item = String> {
     attention.items.into_iter().filter_map(|item| {
-        (item.kind == "validation_pending" && item.auto_run)
+        (item.kind == "validation_pending")
             .then_some(item.validation_job_id)
             .flatten()
     })
@@ -128,17 +158,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_auto_run_validation_jobs_start_by_themselves() {
+    fn a_validation_job_that_could_not_be_claimed_starts_again() {
+        let started = Arc::new(Mutex::new(HashSet::new()));
+        let runs = std::cell::RefCell::new(Vec::new());
+        let look = || {
+            start_validation(
+                vec!["val_unclaimed".into(), "val_claimed".into()],
+                &started,
+                |job_id, unclaimed| {
+                    if job_id == "val_unclaimed" {
+                        unclaimed();
+                    }
+                    runs.borrow_mut().push(job_id);
+                },
+            )
+        };
+        look();
+        look();
+        assert_eq!(
+            runs.into_inner(),
+            ["val_unclaimed", "val_claimed", "val_unclaimed"]
+        );
+    }
+
+    #[test]
+    fn every_pending_validation_job_starts_by_itself() {
         let attention: Attention = serde_json::from_str(
             r#"{"items": [
-                {"kind": "validation_pending", "auto_run": true, "validation_job_id": "val_auto"},
+                {"kind": "validation_pending", "validation_job_id": "val_auto"},
                 {"kind": "validation_pending", "validation_job_id": "val_manual"},
-                {"kind": "validation_pending", "auto_run": true},
-                {"kind": "merge_ready", "auto_run": true, "validation_job_id": "val_other"}
+                {"kind": "validation_pending"},
+                {"kind": "validation_running", "validation_job_id": "val_running"},
+                {"kind": "merge_ready", "validation_job_id": "val_other"}
             ]}"#,
         )
         .unwrap();
 
-        assert_eq!(auto_validation(attention).collect::<Vec<_>>(), ["val_auto"]);
+        assert_eq!(
+            pending_validation(attention).collect::<Vec<_>>(),
+            ["val_auto", "val_manual"]
+        );
     }
 }

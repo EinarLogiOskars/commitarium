@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getAgentsAtWork, getProject } from "../api/projects";
-import { listFeatures, setUpPreview, tellAssistantPreviewFailed } from "../api/features";
+import { listFeatures, setUpPreview } from "../api/features";
 import {
   getPreviewStatus,
   getRealAppStatus,
@@ -102,8 +102,8 @@ export function AppWindow({
 
   // The host moves the real app to work that merges while it is up, with or
   // without this window. A preview window rebuilds its preview from the new
-  // head itself, keeping its data. The work fixing the app's setup is
-  // followed too. An app stopped by the user stays stopped; its next run
+  // head itself, keeping its data, except after the app's setup work, whose
+  // preview the host starts. That work is followed too. An app stopped by the user stays stopped; its next run
   // builds the new head.
   const app = !!project?.app;
   const stopped = isStopped(status, starting, error);
@@ -120,7 +120,11 @@ export function AppWindow({
             (f) => isPreviewWork(f) && f.state !== "completed" && f.state !== "cancelled",
           ) ?? null,
         );
-        const done = new Set(features.filter((f) => f.state === "completed").map((f) => f.id));
+        // Setup work that merges is left to the host, which starts the
+        // preview itself and reports a failure where the setup merged.
+        const done = new Set(
+          features.filter((f) => f.state === "completed" && !isPreviewWork(f)).map((f) => f.id),
+        );
         const seen = merged.current;
         merged.current = done;
         if (preview && app && !stopped && seen && [...done].some((id) => !seen.has(id))) {
@@ -171,16 +175,8 @@ export function AppWindow({
   // What each container did, when the app stopped after its containers ran.
   const services = !error && status?.state === "failed" ? status.services : undefined;
 
-  // The assistant hears of each failure once, with what each container did,
-  // so it can fix the app's setup itself (ADR-028).
-  const told = useRef<string | null>(null);
-  useEffect(() => {
-    if (!failure) return;
-    const key = `${status?.commitId ?? ""}\n${failure}`;
-    if (told.current === key) return;
-    told.current = key;
-    void tellAssistantPreviewFailed(projectId, failure, services).catch(() => undefined);
-  }, [projectId, failure, services, status?.commitId]);
+  // The host tells the assistant of each failure once, with what each
+  // container did, so it can fix the app's setup itself (ADR-028).
 
   // "Let Mayka fix it": a checked fix of the app's setup.
   const [fixError, setFixError] = useState<string | null>(null);

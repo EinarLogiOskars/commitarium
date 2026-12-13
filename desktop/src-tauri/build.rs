@@ -31,7 +31,6 @@ const COMMANDS: &[&str] = &[
     "get_forgejo_viewer_status",
     "configure_forgejo_viewer",
     "provision_environment_request",
-    "run_validation_job",
     "load_desktop_settings",
     "save_desktop_settings",
     "confirm_exit",

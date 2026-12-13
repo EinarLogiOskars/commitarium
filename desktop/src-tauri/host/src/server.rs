@@ -538,11 +538,6 @@ struct EnvironmentRequest {
 }
 
 #[derive(Deserialize)]
-struct ValidationJob {
-    job_id: String,
-}
-
-#[derive(Deserialize)]
 struct PreviewCheck {
     check_id: String,
 }
@@ -790,9 +785,6 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
                 request.request_id,
                 logins,
             ))
-        }),
-        "/v1/validation/run" => with_body(body, |job: ValidationJob| {
-            block_on(environment::run_validation_job(job.job_id))
         }),
         "/v1/preview-check/run" => with_body(body, |check: PreviewCheck| {
             shared.wait_for_sweep();

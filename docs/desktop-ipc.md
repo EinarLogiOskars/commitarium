@@ -112,7 +112,7 @@ Routes behind the forwarders:
 | `start_preview`, `stop_preview`, `reset_preview_data` | `POST /v1/previews/start`, `/stop`, `/reset` |
 | `get_preview_status`, `get_preview_logs` | `POST /v1/previews/status`, `/logs` |
 | `provision_environment_request` | `POST /v1/environment/provision` |
-| `run_validation_job`, `run_preview_check` | `POST /v1/validation/run`, `/v1/preview-check/run` |
+| `run_preview_check` | `POST /v1/preview-check/run` |
 | `agent_cli_status` | `GET /v1/agents/cli-status` (an empty list when the host cannot be reached) |
 | `get_forgejo_viewer_status`, `configure_forgejo_viewer` | `GET`, `POST /v1/forgejo/viewer` |
 | Quitting and updating, no command | `POST /v1/previews/stop-all`, `/v1/profiles/shutdown` |
@@ -128,7 +128,13 @@ with the profile's real status and a message to start again.
 The host follows the projects without the app (THIN_CLIENT_PLAN.md, T2): every
 10 seconds it reads `GET /api/v1/host/projects` from the coordinator. When work
 merges, it moves the real app on this computer to the new head if it is up;
-when a session merges or is discarded, it removes that session's preview. A
+when a session merges or is discarded, it removes that session's preview; when
+work setting the preview up merges, it starts the main preview. It runs every
+pending validation job: each fetches and claims one coordinator-created job,
+runs the coordinator-owned command list in a disposable validation container
+for the exact commit, and reports the bounded result. When the main preview or
+a deployment fails to start, the host posts `POST
+/api/v1/projects/{id}/preview-failure` once per commit and error. A
 deleted project's previews and deployment go through the server-action queue
 as a `forget_project` job, which the coordinator queues on `DELETE
 /api/v1/projects/{id}`.
@@ -177,10 +183,6 @@ validation boundary. The backend implementation lands before its frontend.
   uses that environment for workers and validation, recreates connected
   workers, and reports resolved Debian versions. The renderer supplies only
   the opaque request ID.
-- `run_validation_job(jobId) -> ValidationRunResult` fetches and claims one
-  coordinator-created job, resolves its managed workspace and exact commit,
-  runs the coordinator-owned command list in a disposable validation container,
-  and reports the bounded result. The renderer supplies only the opaque job ID.
 - `run_preview_check(checkId) -> {check_id, status}` claims one preview check
   (ADR-028), fetches its exact commit from the internal Forgejo, validates and
   rewrites its compose file as a preview does, builds and starts it as the
@@ -267,8 +269,6 @@ type ValidationJob = {
   updated_at: string;
   completed_at?: string;
 };
-
-type ValidationRunResult = { job: ValidationJob };
 ```
 
 UI-local persistence:

@@ -9,7 +9,7 @@ use crate::events::Events;
 use crate::{docker, preview_compose};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -701,8 +701,75 @@ pub async fn start_preview(
                 None,
             );
         }
+        if let Ok(Some(status)) = owned.status(&key) {
+            report_failure(&client, &status).await;
+        }
     });
     Ok(status)
+}
+
+/// The last failure reported of each project's main preview and
+/// deployment: its commit and error.
+static REPORTED: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());
+
+/// Whether this failure of `preview` is new: each is reported once per
+/// commit and error.
+fn first_report(preview: &str, commit_id: &str, error: &str) -> bool {
+    let Ok(mut reported) = REPORTED.lock() else {
+        return false;
+    };
+    let failure = (commit_id.to_string(), error.to_string());
+    if reported.get(preview) == Some(&failure) {
+        return false;
+    }
+    reported.insert(preview.to_string(), failure);
+    true
+}
+
+/// Tells the coordinator that a project's main preview or its deployment
+/// failed to start, once per commit and error, with what each container did
+/// (THIN_CLIENT_PLAN.md, T2). The coordinator tells the project's assistant,
+/// and fixes one failing where its setup work merged.
+async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
+    let target = match status.target {
+        PreviewTarget::Canonical => "canonical",
+        PreviewTarget::Deployment { .. } => "deployment",
+        PreviewTarget::Session { .. } => return,
+    };
+    if status.state != PreviewState::Failed {
+        return;
+    }
+    let error = status.error.clone().unwrap_or_default();
+    let preview = format!("{}#{target}", status.project_id);
+    if !first_report(&preview, &status.commit_id, &error) {
+        return;
+    }
+    let mut body = serde_json::json!({
+        "error": error,
+        "commit_id": status.commit_id,
+        "target": target,
+    });
+    if !status.services.is_empty() {
+        body["evidence"] = serde_json::json!({ "stage": "start", "services": status.services });
+    }
+    let sent = client
+        .post(coordinator_url(&format!(
+            "/api/v1/projects/{}/preview-failure",
+            status.project_id
+        )))
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .json(&body)
+        .timeout(Duration::from_secs(3 * 60))
+        .send()
+        .await;
+    match sent {
+        Ok(response) if response.status().is_success() => {}
+        Ok(response) => eprintln!(
+            "[preview] the coordinator refused the failure of {preview}: HTTP {}",
+            response.status()
+        ),
+        Err(error) => eprintln!("[preview] report the failure of {preview}: {error}"),
+    }
 }
 
 pub async fn stop_preview(
@@ -2020,6 +2087,20 @@ mod tests {
         assert!(kept.contains(&named("prj_todo-live")));
         assert!(kept.contains(&named("prj_todo-fea_open")));
         assert!(!kept.contains(&named("prj_todo-fea_closed")));
+    }
+
+    #[test]
+    fn a_failure_is_reported_once_per_commit_and_error() {
+        let preview = "prj_report_once#canonical";
+        assert!(first_report(preview, "abc", "web exited"));
+        assert!(!first_report(preview, "abc", "web exited"));
+        assert!(first_report(preview, "abc", "api exited"));
+        assert!(first_report(preview, "def", "api exited"));
+        assert!(first_report(
+            "prj_report_once#deployment",
+            "def",
+            "api exited"
+        ));
     }
 
     #[test]

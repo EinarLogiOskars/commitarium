@@ -56,7 +56,7 @@ export function useProjectPages(
   // An app's preview opens in its own window, not the browser.
   const preview = usePreview(id, undefined, project?.app ? project.name : undefined);
   // Follows the background preview setup even when the Preview page is closed.
-  const previewSetup = usePreviewSetup(id, preview);
+  const previewSetup = usePreviewSetup(id);
   const [orderDraft, setOrderDraft] = useState<OrderDraft>();
 
   // Stable so it doesn't re-trigger FeatureView's load effect; refreshes the

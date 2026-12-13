@@ -111,7 +111,6 @@ pub fn run() {
             bootstrap::get_forgejo_viewer_status,
             bootstrap::configure_forgejo_viewer,
             environment::provision_environment_request,
-            environment::run_validation_job,
             desktop_services::load_desktop_settings,
             desktop_services::save_desktop_settings,
             desktop_services::confirm_exit,

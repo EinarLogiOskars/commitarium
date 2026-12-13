@@ -900,8 +900,9 @@ if Forgejo cannot accept it, completion still returns the durable validation
 result with an HTTP `Warning` header and records the warning in session
 activity. Failed setup or an incomplete command result becomes `failed`. For a
 configured project, automatic merge is attempted only after a passing result;
-the manual merge route returns `409 merge_not_ready` until a passing job exists
-for the exact still-approved commit.
+the manual merge route returns `409 validation_not_passed` until a passing job
+exists for the exact still-approved commit, creating the job when there is none
+and saying, in plain words, whether it runs or failed.
 
 An empty-body `POST` to `/api/v1/validation-jobs/{jobID}/retry` creates a new
 pending, auditable job from a terminal job and the project's current command
@@ -2533,18 +2534,25 @@ mark it `"background": true`; the desktop leaves it out of the user's lists.
   - `409 preview_has_compose` when the repository already has a compose file.
   - `503 preview_setup_unavailable` without real agents.
 - `POST /api/v1/projects/{id}/preview-setup/failed` with `{"error": "..."}`
-  reports a preview that failed to start. It starts a background "Fix the
-  preview" with the error, at most two after the latest setup, and answers
-  like the setup. Once the fixes are used up it answers
-  `409 preview_fixes_exhausted`. An optional `evidence` (the preview check's
-  shape below: each container's state, exit code, health, and last log lines)
-  goes into the fix's description. `"chosen": true` is the user's "Set up
-  preview": it starts a fix whatever the count, or the setup when the
-  repository has no compose file.
-- `POST /api/v1/projects/{id}/preview-failure` with the same body tells the
-  project's assistant that the preview failed to start, with what each
-  container did, and wakes it; it starts nothing and answers `204`. A project
-  whose assistant conversation was never started has nobody to tell.
+  is the user's "Set up preview" on a preview that fails: it starts a
+  background "Fix the preview" with the error whatever the count, or the setup
+  when the repository has no compose file, and answers like the setup. An
+  optional `evidence` (the preview check's shape below: each container's
+  state, exit code, health, and last log lines) goes into the fix's
+  description.
+- `POST /api/v1/projects/{id}/preview-failure` is the host's report of a main
+  preview or deployment that failed to start: `error`, optional `evidence`,
+  `commit_id`, and `target` (`canonical` or `deployment`). A repeat for the
+  same project, target and commit is dropped. When the main preview
+  (`canonical`) fails at the commit where the newest setup work merged, and no fix has started since, it starts a
+  background "Fix the preview", at most two after the latest setup. It tells
+  the project's assistant of the failure, with what each container did, and
+  of the fix, or that the automatic fixes are used up, and wakes it; it
+  answers `204`. A project whose assistant conversation was never started has
+  nobody to tell.
+- `GET /api/v1/host/projects` is for the host: per project, when its work
+  last merged (`last_merged_at`), its open sessions, and its newest work
+  setting the preview up (`preview_work`, with its state).
 
 Every such work order, and a project's "Set the project up", carries
 `"preview_check": true` and merges only once a preview check of its exact

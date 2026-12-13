@@ -21,23 +21,20 @@ import (
 // inbox. It deliberately carries navigation identifiers instead of URLs so the
 // desktop app remains responsible for its own routing.
 type attentionItem struct {
-	ID                   string `json:"id"`
-	Kind                 string `json:"kind"`
-	Severity             string `json:"severity"`
-	Actionable           bool   `json:"actionable"`
-	ProjectID            string `json:"project_id"`
-	ProjectName          string `json:"project_name"`
-	FeatureID            string `json:"feature_id"`
-	FeatureTitle         string `json:"feature_title"`
-	RunID                string `json:"run_id,omitempty"`
-	EnvironmentRequestID string `json:"environment_request_id,omitempty"`
-	ValidationJobID      string `json:"validation_job_id,omitempty"`
-	// AutoRun asks the host to run a pending validation job itself: the
-	// run merges automatically once its gates pass.
-	AutoRun   bool      `json:"auto_run,omitempty"`
-	Title     string    `json:"title"`
-	Detail    string    `json:"detail"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID                   string    `json:"id"`
+	Kind                 string    `json:"kind"`
+	Severity             string    `json:"severity"`
+	Actionable           bool      `json:"actionable"`
+	ProjectID            string    `json:"project_id"`
+	ProjectName          string    `json:"project_name"`
+	FeatureID            string    `json:"feature_id"`
+	FeatureTitle         string    `json:"feature_title"`
+	RunID                string    `json:"run_id,omitempty"`
+	EnvironmentRequestID string    `json:"environment_request_id,omitempty"`
+	ValidationJobID      string    `json:"validation_job_id,omitempty"`
+	Title                string    `json:"title"`
+	Detail               string    `json:"detail"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 type attentionResponse struct {
@@ -206,8 +203,6 @@ func (api *API) attentionForFeature(
 			return nil, nil, err
 		}
 		if item, ok := validationAttention(base, jobs); ok {
-			item.AutoRun = item.Kind == "validation_pending" &&
-				currentRun.MergePolicy == project.MergePolicyAutoAfterGates
 			return []attentionItem{item}, nil, nil
 		}
 	}
@@ -422,10 +417,12 @@ func validationAttention(base attentionItem, jobs []validation.Job) (attentionIt
 	base.UpdatedAt = job.UpdatedAt
 	switch job.Status {
 	case validation.StatusPending:
+		// The host runs every pending job by itself (THIN_CLIENT_PLAN.md, T2).
 		base.Kind = "validation_pending"
-		base.Severity = "warning"
-		base.Title = "Validation ready to run"
-		base.Detail = "Run the isolated checks for the approved revision."
+		base.Severity = "info"
+		base.Actionable = false
+		base.Title = "Validation starting"
+		base.Detail = "The isolated checks for the approved revision start by themselves."
 		return base, true
 	case validation.StatusRunning:
 		base.Kind = "validation_running"

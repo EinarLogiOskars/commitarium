@@ -796,23 +796,35 @@ fn container_image(container: &str) -> Result<Option<String>, String> {
     Ok((output.status.success() && !image.is_empty()).then_some(image))
 }
 
-pub async fn run_validation_job(job_id: String) -> Result<ValidationRunResult, String> {
+/// Claims and runs a validation job. `unclaimed` runs when the claim did not
+/// go through, so the job can be tried again.
+pub async fn run_validation_job(
+    job_id: String,
+    unclaimed: impl FnOnce(),
+) -> Result<ValidationRunResult, String> {
     if !safe_id(&job_id) {
         return Err("validation job ID is invalid".into());
     }
     let client = reqwest::Client::new();
-    let job: ValidationJob = response_json(
-        client
-            .post(coordinator_url(&format!(
-                "/api/v1/validation-jobs/{job_id}/claim"
-            )))
-            .bearer_auth(crate::bootstrap::coordinator_token())
-            .body(Vec::new())
-            .send()
-            .await
-            .map_err(|e| format!("claim validation job: {e}"))?,
-    )
-    .await?;
+    let claimed = match client
+        .post(coordinator_url(&format!(
+            "/api/v1/validation-jobs/{job_id}/claim"
+        )))
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .body(Vec::new())
+        .send()
+        .await
+    {
+        Ok(response) => response_json::<ValidationJob>(response).await,
+        Err(error) => Err(format!("claim validation job: {error}")),
+    };
+    let job = match claimed {
+        Ok(job) => job,
+        Err(error) => {
+            unclaimed();
+            return Err(error);
+        }
+    };
     if job.id != job_id
         || (job.status != "running" && job.status != "passed" && job.status != "failed")
         || !safe_id(&job.project_id)
