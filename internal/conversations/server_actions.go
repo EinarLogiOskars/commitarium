@@ -35,6 +35,9 @@ const (
 	// maxOutcomeBytes bounds what a server card's result keeps of the
 	// host's answer.
 	maxOutcomeBytes = 2000
+	// maxCardlessAttempts bounds the tries of a job with no card, such as
+	// forgetting a deleted project, which is safe to run again.
+	maxCardlessAttempts = 5
 )
 
 // hostTexts are why the coordinator ended a card, in words for where the
@@ -207,7 +210,11 @@ func (service *Service) pendingServerActions() ([]serveractions.Job, error) {
 		return nil, ErrUnavailable
 	}
 	pending := []serveractions.Job{}
+	now := service.now()
 	for _, job := range jobs {
+		if job.NotBefore != nil && now.Before(*job.NotBefore) {
+			continue
+		}
 		if job.Status == serveractions.Pending {
 			pending = append(pending, job)
 		}
@@ -288,7 +295,8 @@ func (service *Service) sweepServerActions(ctx context.Context, hostRun string) 
 			reason = texts.restarted
 		case job.Status == serveractions.Claimed && now.Sub(lastBeat(job, service.started)) > heartbeatLimit:
 			reason = texts.stopped
-		case job.Status == serveractions.Pending && now.Sub(job.CreatedAt) > serverWaitLimit:
+		case job.Status == serveractions.Pending && job.Scope != "" && now.Sub(job.CreatedAt) > serverWaitLimit:
+			// A job with no card waits for the host however long it takes.
 			reason = texts.notRunning
 		}
 		if reason != "" {
@@ -327,11 +335,22 @@ func (service *Service) recordServerAction(_ context.Context, job serveractions.
 	now := service.now()
 	if job.Scope == "" {
 		// A job with no card, such as forgetting a deleted project: nothing
-		// shows how it went but the log.
+		// shows how it went but the log. It is safe to run again, so one that
+		// failed is queued again, a while later, a few times.
 		if job.Result.Failed {
-			log.Printf("server action %s: %s", job.ID, job.Result.Outcome)
+			log.Printf("server action %s (try %d): %s", job.ID, job.Attempts+1, job.Result.Outcome)
 		}
-		return service.serverActions.Remove(job.ID, true, now)
+		if !job.Result.Failed || job.Attempts+1 >= maxCardlessAttempts {
+			return service.serverActions.Remove(job.ID, true, now)
+		}
+		if err := service.serverActions.Remove(job.ID, false, now); err != nil {
+			return err
+		}
+		again := job
+		again.Attempts++
+		due := now.Add(time.Duration(again.Attempts) * time.Minute)
+		again.NotBefore = &due
+		return service.serverActions.Add(again, now)
 	}
 	stored, done, err := service.open(job.Scope, job.Chat)
 	if err != nil {

@@ -69,6 +69,10 @@ type Job struct {
 	// host to hand it back for approval rather than move or drop an
 	// address of the app.
 	KeepAddress bool `json:"keep_address,omitempty"`
+	// Attempts counts the earlier tries of a job with no card, queued again
+	// after it failed; it is not handed out before NotBefore.
+	Attempts  int        `json:"attempts,omitempty"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
 
 	Status Status `json:"status"`
 	// HostRun is the host run that claimed it.

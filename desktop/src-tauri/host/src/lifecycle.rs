@@ -13,7 +13,7 @@
 //! Both are safe to repeat: following does nothing at the head, and a prune
 //! keeps what is open.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -53,6 +53,9 @@ pub struct Lifecycle {
     /// Projects whose real app is being moved, and whether more merged
     /// meanwhile.
     following: Arc<Mutex<HashMap<String, bool>>>,
+    /// The projects in the coordinator's latest answer: one deleted
+    /// meanwhile is not moved, so its deployment is not made again.
+    known: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Lifecycle {
@@ -64,6 +67,13 @@ impl Lifecycle {
         let steps = steps(self.seen.as_ref(), &projects.projects, on_a_server, |id| {
             deployments.is_up(id)
         });
+        if let Ok(mut known) = self.known.lock() {
+            *known = projects
+                .projects
+                .iter()
+                .map(|project| project.id.clone())
+                .collect();
+        }
         self.seen = Some(
             projects
                 .projects
@@ -105,9 +115,16 @@ impl Lifecycle {
             }
             following.insert(project_id.clone(), false);
         }
-        let (shared, following) = (shared.clone(), self.following.clone());
+        let (shared, following, known) =
+            (shared.clone(), self.following.clone(), self.known.clone());
         thread::spawn(move || loop {
             shared.wait_for_sweep();
+            if !still_known(&known, &project_id) {
+                if let Ok(mut following) = following.lock() {
+                    following.remove(&project_id);
+                }
+                return;
+            }
             if let Err(error) = block_on(
                 shared
                     .deployments_ref()
@@ -126,6 +143,10 @@ impl Lifecycle {
             return;
         });
     }
+}
+
+fn still_known(known: &Mutex<HashSet<String>>, project_id: &str) -> bool {
+    known.lock().is_ok_and(|known| known.contains(project_id))
 }
 
 /// What to do about the change from `before` to `now`. With no `before`,
@@ -191,6 +212,13 @@ mod tests {
                 project("prj_b", None, &[])
             ]
         );
+    }
+
+    #[test]
+    fn a_project_gone_from_the_latest_answer_is_not_moved() {
+        let known = Mutex::new(HashSet::from(["prj_a".to_string()]));
+        assert!(still_known(&known, "prj_a"));
+        assert!(!still_known(&known, "prj_deleted"));
     }
 
     #[test]
