@@ -1,6 +1,5 @@
-- **Mayka acts while she talks.** She can now do things during her reply, such as add to the vision, create or start a work order, or close one, and hears straight away what happened. She tells you what's done instead of what will happen after her turn. What needs your approval still waits for you as a card.
-- **Agents check web changes in a browser.** Agents that build or review a web change start the app on its own port and check the change in a real browser before they're done.
-- **Projects keep their own docs.** Agents record decisions, keep the README up to date and maintain an architecture map in your project as they work.
-- **Stuck work orders close.** A work order whose agent run was lost, after a restart for example, now closes or stops cleanly instead of hanging.
-- **Launching builds on what's there.** Starting a project whose repository already has code builds the vision on that code instead of failing to set up a new stack.
-- **Smaller fixes.** Signing in to Claude from the Agents page works again, and agents move to the new version after an update even when no extra system packages are approved.
+- **Workspaces.** Group projects that belong together, such as an app and its API, into a workspace with its own chat. Mayka sees every project in it and can plan and start work across them. Move projects in and out from the sidebar or Settings.
+- **Agents can read the other projects.** Agents and Mayka in a workspace get read-only copies of its other projects, so a change to one can follow the code of another.
+- **Work can wait for other work.** A work order can wait until work in another project of the workspace has merged, or has been deployed.
+- **Deployments report when they go down.** Mayka hears when a deployed app stops, so waiting work and her answers stay true to what's live.
+- **Smaller fixes.** Forgejo now comes from its own registry, so starting up no longer fails when Codeberg is slow or down.
