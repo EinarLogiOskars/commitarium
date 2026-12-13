@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -51,6 +52,10 @@ const (
 // land on before they reach main, and stay on when main has its own.
 const BranchPrefix = "linked/"
 
+// AskAgainAfter is how long a pull waits before asking Mayka again to
+// merge the same commit.
+const AskAgainAfter = 24 * time.Hour
+
 // DefaultPushBranch is the branch Push offers before the user has named one.
 const DefaultPushBranch = "commitarium"
 
@@ -65,6 +70,12 @@ type Link struct {
 	PushedAt time.Time `json:"pushed_at,omitzero"`
 	// PushBranch is the branch the user last pushed to.
 	PushBranch string `json:"push_branch,omitempty"`
+	// ToldMergeOf is the linked repository's commit Mayka was last asked
+	// to merge, so a repeat Pull does not ask her twice.
+	ToldMergeOf string `json:"told_merge_of,omitempty"`
+	// ToldMergeAt is when she was asked: past AskAgainAfter, a pull asks
+	// again, in case the work order was cancelled or never opened.
+	ToldMergeAt time.Time `json:"told_merge_at,omitzero"`
 }
 
 // View is a link as the app shows it, without its token.
@@ -79,11 +90,15 @@ type View struct {
 	PushBranch string `json:"push_branch"`
 }
 
-// Pulled is what a pull did, and how many commits it brought.
+// Pulled is what a pull did, and how many commits it brought. Message
+// says it in plain words. ToldMayka is whether Mayka has been asked to
+// merge commits that wait on LocalBranch.
 type Pulled struct {
 	Outcome     string `json:"outcome"`
 	Commits     int    `json:"commits"`
 	LocalBranch string `json:"local_branch"`
+	ToldMayka   bool   `json:"told_mayka"`
+	Message     string `json:"message"`
 }
 
 // Pushed is the branch a push went to, and where to open its pull request.
@@ -104,6 +119,11 @@ type Landing interface {
 	FastForwardBranch(ctx context.Context, owner, repository, base, head, commit, title string) error
 }
 
+// Teller tells a project's Mayka something in its chat and wakes her,
+// starting the chat when the project has none: note is the line the user
+// sees, text what she hears.
+type Teller func(ctx context.Context, projectID, note, text string) error
+
 type Config struct {
 	// CredentialsRoot holds the links file.
 	CredentialsRoot  string
@@ -114,6 +134,9 @@ type Config struct {
 	CacheRoot string
 	Projects  Projects
 	Landing   Landing
+	// Tell asks Mayka to merge a pull that main has diverged from; nil
+	// leaves that to the user.
+	Tell Teller
 }
 
 type Service struct {
@@ -123,6 +146,8 @@ type Service struct {
 	cacheRoot  string
 	projects   Projects
 	landing    Landing
+	tell       Teller
+	now        func() time.Time
 	git        func(ctx context.Context, dir string, env []string, args ...string) (string, error)
 
 	// mu guards the links file; work holds git work to one project at a
@@ -147,6 +172,8 @@ func NewService(config Config) (*Service, error) {
 		cacheRoot:  cacheRoot,
 		projects:   config.Projects,
 		landing:    config.Landing,
+		tell:       config.Tell,
+		now:        time.Now,
 		git:        runGit,
 	}, nil
 }
@@ -200,14 +227,16 @@ func (service *Service) Unlink(projectID string) error {
 
 // Pull brings the linked repository's new commits into main when main has
 // none of its own. Either way they land on the project's linked/ branch,
-// so when main has its own Mayka can merge them from there.
+// so when main has its own Mayka can merge them from there: Pull asks her
+// itself, once for each commit of theirs. Failing to ask leaves the pull
+// done, with a hint for the user instead.
 func (service *Service) Pull(ctx context.Context, projectID string) (Pulled, error) {
 	link, err := service.link(projectID)
 	if err != nil {
 		return Pulled{}, err
 	}
 	local := BranchPrefix + link.Branch
-	pulled := Pulled{Outcome: UpToDate, LocalBranch: local}
+	pulled := Pulled{Outcome: UpToDate, LocalBranch: local, Message: "Nothing new on " + hostName(link.URL) + "."}
 	err = service.withSides(ctx, projectID, link, func(s sides) error {
 		pulled.Commits = s.theirsOnly
 		if s.theirsOnly == 0 {
@@ -217,24 +246,97 @@ func (service *Service) Pull(ctx context.Context, projectID string) (Pulled, err
 			s.theirs+":refs/heads/"+local); err != nil {
 			return fmt.Errorf("the commits could not be copied to the project: %s", gitReason(err))
 		}
+		told := ""
 		if s.oursOnly > 0 {
 			pulled.Outcome = NeedsMerge
+			// Read again under the project's work: a double click waited
+			// for the first, which may have asked already.
+			if current, err := service.link(projectID); err == nil {
+				link = current
+			}
+			asked, already := service.askToMerge(ctx, projectID, link, s.theirs, s.theirsOnly)
+			pulled.ToldMayka = asked || already
+			switch {
+			case already:
+				pulled.Message = fmt.Sprintf("The project's main branch has commits of its own. Mayka was already "+
+					"asked to merge the %s; if nothing happens, ask her again.", commits(s.theirsOnly))
+			case asked:
+				told = s.theirs
+				pulled.Message = fmt.Sprintf("The project's main branch has commits of its own, so Mayka is "+
+					"merging the %s in a work order.", commits(s.theirsOnly))
+			default:
+				pulled.Message = fmt.Sprintf("The %s are on the branch %s, since the project's main branch has "+
+					"commits of its own. Ask Mayka to merge %s into main.", commits(s.theirsOnly), local, local)
+			}
 		} else {
 			err := service.landing.FastForwardBranch(ctx, s.repository.Owner, s.repository.Name,
 				s.repository.DefaultBranch, local, s.theirs,
-				fmt.Sprintf("Pull %d commit%s from %s", s.theirsOnly, plural(s.theirsOnly), link.URL))
+				fmt.Sprintf("Pull %s from %s", commits(s.theirsOnly), link.URL))
 			if err != nil {
 				return err
 			}
 			pulled.Outcome = PulledIn
+			pulled.Message = "Pulled " + commits(s.theirsOnly) + " into the project's main branch."
 		}
 		return service.update(func(links map[string]Link) {
 			stored := links[projectID]
 			stored.PulledAt = time.Now().UTC()
+			if told != "" {
+				stored.ToldMergeOf, stored.ToldMergeAt = told, service.now().UTC()
+			}
 			links[projectID] = stored
 		})
 	})
 	return pulled, err
+}
+
+// askToMerge asks Mayka, in the project's chat, to merge their commits from
+// the linked branch, unless she was asked for the same commit within
+// AskAgainAfter (already). The caller holds the project's work, so two
+// pulls at once ask once.
+func (service *Service) askToMerge(
+	ctx context.Context, projectID string, link Link, theirs string, count int,
+) (asked, already bool) {
+	if link.ToldMergeOf == theirs && service.now().Sub(link.ToldMergeAt) < AskAgainAfter {
+		return false, true
+	}
+	if service.tell == nil {
+		return false, false
+	}
+	local := BranchPrefix + link.Branch
+	note := fmt.Sprintf("You pulled %s from %s. Main has commits of its own, so Mayka merges the two.",
+		commits(count), hostName(link.URL))
+	text := fmt.Sprintf("The user pulled %s from the linked repository %s, but main has commits of its own, "+
+		"so they are on the branch %s of the project's own repository (at commit %s). Open a work order that "+
+		"merges %s into main, keeping the work from both sides, and start it. Say in it that a checkout does "+
+		"not have that branch until it fetches it: `git fetch origin %s:%s`.",
+		commits(count), link.URL, local, theirs, local, local, local)
+	if err := service.tell(ctx, projectID, note, text); err != nil {
+		log.Printf("ask Mayka to merge the pull of project %q: %v", projectID, err)
+		return false, false
+	}
+	return true, false
+}
+
+// hostName names a repository's host as people say it.
+func hostName(raw string) string {
+	host := raw
+	if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
+		host = parsed.Host
+	}
+	switch host {
+	case "github.com":
+		return "GitHub"
+	case "gitlab.com":
+		return "GitLab"
+	case "codeberg.org":
+		return "Codeberg"
+	}
+	return host
+}
+
+func commits(n int) string {
+	return fmt.Sprintf("%d commit%s", n, plural(n))
 }
 
 // Push sends main to the branch the user names on the linked repository,

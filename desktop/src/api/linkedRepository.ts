@@ -15,11 +15,15 @@ export interface LinkedRepository {
 }
 
 /** What a pull did: brought commits into main, found none, or left them on
- * local_branch for Mayka to merge. */
+ * local_branch for Mayka to merge. The coordinator asks her itself, once per
+ * commit; told_mayka is false when it could not, and message, in plain
+ * words, then tells the user to ask her. */
 export interface Pulled {
   outcome: "pulled" | "up_to_date" | "needs_merge";
   commits: number;
   local_branch: string;
+  told_mayka: boolean;
+  message: string;
 }
 
 /** The branch a push went to there, and its pull request page. No

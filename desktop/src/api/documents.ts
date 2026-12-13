@@ -44,3 +44,33 @@ export const previewDocument = (
 
 export const removeDocument = (id: string, name: string): Promise<void> =>
   request(`${documentsPath(id)}/${encodeURIComponent(name)}`, { method: "DELETE" });
+
+/** What a bring-in answers: the stored patch, and the work order that
+ * applies it, which the coordinator creates and starts once per commit. */
+export interface BroughtIn {
+  document: ProjectDocument;
+  work_order_id?: string;
+  started: boolean;
+  chat?: string;
+  message: string;
+}
+
+/** Send the user's confirmed local changes; a retry for the same commit
+ * answers the same document and work order. */
+export const bringInLocalChanges = async (
+  id: string,
+  changes: { headCommitId: string; commits: number; files: string[]; patch: string },
+  chat?: string,
+): Promise<BroughtIn> =>
+  request(`/api/v1/projects/${encodeURIComponent(id)}/bring-in`, {
+    method: "POST",
+    body: {
+      head_commit_id: changes.headCommitId,
+      commits: changes.commits,
+      // The work order names at most 30; the rest would only weigh down the
+      // request, which has room for the patch and little else.
+      files: changes.files.slice(0, 31),
+      patch_base64: await base64Of(new Blob([changes.patch])),
+      ...(chat ? { chat } : {}),
+    },
+  });

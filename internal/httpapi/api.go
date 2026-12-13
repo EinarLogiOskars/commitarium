@@ -266,6 +266,9 @@ type API struct {
 	// previewFixSessions serializes opening a session that fixes a preview
 	// per Idempotency-Key, so a retry finds the session its first try opened.
 	previewFixSessions keyedLocks
+	// bringIns serializes bringing in one local commit, so a second click
+	// finds the work order the first created.
+	bringIns keyedLocks
 	// previewReports is the last commit the host reported failing, by
 	// project and target (reportedBefore).
 	previewReportsMu   sync.Mutex

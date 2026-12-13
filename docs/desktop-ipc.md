@@ -701,9 +701,9 @@ signature.
 - `check_desktop_update() -> DesktopUpdateCheck`
 - `prepare_local_changes(projectId) -> LocalChanges` returns the local commits
   Commitarium has not seen as one patch, with the changed files and the count
-  of uncommitted files, which stay out. The renderer attaches the patch as a
-  project document and asks the assistant for a work order titled
-  `Bring in local changes <commit>`.
+  of uncommitted files, which stay out. Once the user confirms, the renderer
+  sends it to `POST /api/v1/projects/{id}/bring-in`, where the coordinator
+  stores it and starts the work order titled `Bring in local changes <commit>`.
 - `record_local_changes_brought_in(projectId, commitId)` notes the commit taken.
   Once that work order merges and the branch is still at that commit, a project
   sync takes the merged project on top of it instead of applying a patch.

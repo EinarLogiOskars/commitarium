@@ -850,10 +850,16 @@ func run(ctx context.Context, coordinatorConfig config) error {
 
 	// A linked repository on GitHub or another git host, which the user
 	// pulls from and pushes to (S2).
+	// A pull main has diverged from is Mayka's to merge: the coordinator
+	// asks her itself (THIN_CLIENT_PLAN.md, T3).
+	var tellMayka linkedrepo.Teller
+	if projectConversations != nil {
+		tellMayka = projectConversations.Wake
+	}
 	linkedRepositories, err := linkedrepo.NewService(linkedrepo.Config{
 		CredentialsRoot: coordinatorConfig.credentialsRoot,
 		ForgejoURL:      coordinatorConfig.forgejoURL, ForgejoTokenFile: coordinatorConfig.forgejoTokenFile,
-		Projects: projectService, Landing: forgejoClient,
+		Projects: projectService, Landing: forgejoClient, Tell: tellMayka,
 	})
 	if err != nil {
 		return fmt.Errorf("configure linked repositories: %w", err)

@@ -17,6 +17,8 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `POST` | `/api/v1/models/refresh` | Refresh model catalogs from provider workers now |
 | `GET` | `/api/v1/work-choice/suggestion` | Suggest agents and models for new work, which the user or the assistant may change |
 | `POST` | `/api/v1/projects/{projectID}/preview-fix-session` | Open a session that fixes a failing preview with the user, on the suggested agent |
+| `POST` | `/api/v1/projects/{projectID}/bring-in` | Store the patch of the user's local commits and start the work order that applies it, once per commit |
+| `POST` | `/api/v1/projects/{projectID}/linked-repository/pull` | Pull from the linked repository; when main has diverged, ask Mayka to merge, once per commit |
 | `GET` | `/api/v1/projects/{projectID}/usage` | Total a project's token usage and cost, by model and work order |
 | `GET` | `/api/v1/model-guide` | Read the model guide: each model's tier, official or the user's |
 | `PUT` | `/api/v1/model-guide/overrides/{model}` | Rate a model for the user |
@@ -3188,6 +3190,63 @@ The assistant's state lists them.
   `404 document_not_found` for a missing one.
 - `DELETE /api/v1/projects/{id}/documents/{name}` removes one (`204`;
   `404 document_not_found`). Deleting the project removes them all.
+
+### Bringing local changes in
+
+The app prepares a patch of the commits on the user's computer that
+Commitarium has not seen, and shows the user what leaves the computer. Once
+confirmed, one call does the rest:
+
+- `POST /api/v1/projects/{id}/bring-in` with `{"head_commit_id",
+  "commits", "files": [...], "patch_base64", "chat"?}` stores the patch as
+  the document `local-changes-<12>.patch`, then creates and starts the work
+  order titled exactly `Bring in local changes <12>`, where `<12>` is the
+  first 12 characters of `head_commit_id`. The app's Pull finds that title
+  among the merged work orders to know the user's work is in. The work order
+  is Mayka's (`created_by: assistant`), on the suggested agents, with the
+  patch attached and a brief to apply it onto the default branch and resolve
+  any conflicts. Mayka hears of it in `chat`, or the project's most recently
+  used chat, starting the main chat when there is none.
+- It answers `{"document", "work_order_id", "started", "chat", "message"}`:
+  `201` when it created the work order, `200` when one already exists for
+  that commit. A retry or a second click for the same `head_commit_id` gives
+  the same document and work order, and Mayka is told once; a cancelled
+  work order does not count, so the changes get a new one. A work order
+  that could not start stays, with `started: false` and a plain `message`
+  (Mayka hears the reason); a later call for the same commit starts it and
+  tells her. Only the first 30 `files` are used, and the app sends no more
+  than 31. Patches of earlier bring-ins whose work orders all merged or were
+  cancelled are removed from the documents first.
+- `413 bring_in_too_large` when the patch is over 5 MB, in plain words;
+  `400 invalid_bring_in` for a commit that is not hex of at least 12
+  characters, `commits` below 1, or a patch that is empty or not base64;
+  `409 no_agent_available` (and the other refusals of the suggestion) before
+  any work order exists; `409 too_many_documents`, pointing to the
+  Documents page, when the project still holds 30 documents.
+
+## Linked repository
+
+A project can be linked to a repository on GitHub or another git host
+(`PUT`, `GET`, `DELETE /api/v1/projects/{id}/linked-repository`). Both ways
+are the user's to start.
+
+- `POST /api/v1/projects/{id}/linked-repository/pull` answers `{"outcome",
+  "commits", "local_branch", "told_mayka", "message"}`. `outcome` is
+  `up_to_date`, `pulled` (main fast-forwarded), or `needs_merge`: main has
+  commits of its own, so the linked repository's commits wait on
+  `local_branch` (`linked/<branch>`). Then the coordinator asks Mayka itself,
+  in the project's chat (starting it when there is none), to merge them in a
+  work order, once for each head commit of the linked repository: a repeat
+  Pull within 24 hours answers `told_mayka: true` without asking again, and
+  its `message` says she was already asked and to ask her again if nothing
+  happens. After 24 hours a pull asks again, in case the work order was
+  cancelled or never opened. When she cannot be
+  told, the pull still succeeds with `told_mayka: false` and a `message`
+  that tells the user to ask her. `message` says what happened in plain
+  words, for the app to show.
+- `POST /api/v1/projects/{id}/linked-repository/push` with `{"branch"}`
+  sends main to that branch there: `{"branch", "commits",
+  "pull_request_url"?}`.
 
 ## Message attachments
 

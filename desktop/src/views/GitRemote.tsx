@@ -7,7 +7,6 @@ import {
   unlinkRepository,
   type LinkedRepository,
 } from "../api/linkedRepository";
-import { sendToAssistant } from "../api/assistant";
 import { openExternal } from "../ipc";
 
 // A project's linked repository on GitHub or another git host
@@ -54,25 +53,9 @@ export function GitRemote({ projectId, compact }: { projectId: string; compact?:
   const name = linked.url.replace(/^https:\/\//, "").replace(/\.git$/, "");
   const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
   const host = hostName(linked.url);
-  const pull = () =>
-    act("pull", async () => {
-      const pulled = await pullFromLinked(projectId);
-      if (pulled.outcome === "up_to_date") return `Nothing new on ${host}.`;
-      if (pulled.outcome === "pulled")
-        return `Pulled ${commits(pulled.commits)} into the project's main branch.`;
-      // Main has commits of its own: Mayka merges the two.
-      await sendToAssistant(
-        projectId,
-        `I pulled ${commits(pulled.commits)} from the linked repository ${linked.url}, ` +
-          `but main has commits of its own, so they are on the branch ${pulled.local_branch} ` +
-          `of the project's own repository. Please open a work order that merges ` +
-          `${pulled.local_branch} into main, keeping the work from both sides. Say in it that ` +
-          `a checkout does not have that branch until it fetches it: ` +
-          `\`git fetch origin ${pulled.local_branch}:${pulled.local_branch}\`.`,
-        crypto.randomUUID(),
-      );
-      return `The project's main branch has commits of its own, so Mayka is merging the ${commits(pulled.commits)} in a work order.`;
-    });
+  // When main has commits of its own, the coordinator asks Mayka to merge
+  // the two, and its message says so.
+  const pull = () => act("pull", async () => (await pullFromLinked(projectId)).message);
   const push = (branch: string) =>
     act("push", async () => {
       const pushed = await pushToLinked(projectId, branch);
