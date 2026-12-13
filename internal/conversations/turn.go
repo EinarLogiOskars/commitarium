@@ -202,7 +202,7 @@ func (service *Service) launchTurn(
 	}
 	instructions += service.outputsInstructions(ctx, stored)
 	instructions += service.focusInstructions(ctx, scope, stored.Focus)
-	instructions += service.serverFactsFor(stored.Focus)
+	instructions += service.serverFactsFor(scope)
 	instructions += toolInstructions
 	// While the vision is planned, every turn of the chat it is planned in
 	// carries the plan as it stands (ADR-039).

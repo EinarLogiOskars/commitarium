@@ -106,6 +106,8 @@ pub fn serve(data_dir: PathBuf) -> Result<(), String> {
         },
     )?;
     shared.use_gateway(gateway.clone(), gateway_port);
+    // Once it knows it is a server.
+    crate::server_facts::publish(shared.clone());
     let listener = block_on(tokio::net::TcpListener::bind(("0.0.0.0", gateway_port)))
         .map_err(|e| format!("open port {gateway_port}: {e}"))?;
     spawn(async move {
