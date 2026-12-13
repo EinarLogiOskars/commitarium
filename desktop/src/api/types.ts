@@ -785,14 +785,6 @@ export interface EnvironmentRequest {
   completed_at?: string;
 }
 
-// Returned by the native provision_environment_request command.
-export interface EnvironmentProvisionResult {
-  request: EnvironmentRequest;
-  resolved_packages: Record<string, string>;
-  codex_image: string;
-  claude_image: string;
-}
-
 // --- Phase 5: global review inbox ---
 
 export type AttentionKind =

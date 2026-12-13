@@ -31,8 +31,7 @@ export function AgentLogin({
     const unlisten = onLoginProgress((p) => {
       if (p.profileId !== agentId) return;
       setProfile((prev) => (prev ? { ...prev, status: p.status, detail: p.detail } : prev));
-      if (p.status === "connected")
-        void afterAgentConnected(agentId).catch((e) => setError(String(e)));
+      if (p.status === "connected") afterAgentConnected();
     });
     return () => {
       void unlisten.then((fn) => fn());

@@ -208,9 +208,18 @@ async fn response_json<T: for<'de> Deserialize<'de>>(
         .map_err(|e| format!("decode coordinator response: {e}"))
 }
 
+/// How long reporting how provisioning went is tried before giving up:
+/// about ten minutes.
+const COMPLETE_RETRY_LIMIT: Duration = Duration::from_secs(300);
+
+/// Provisions an approved request (THIN_CLIENT_PLAN.md, T2): this host run
+/// claims it from the coordinator, which hands it out once, rebuilds the
+/// images, and reports how it went. Any client may approve; nothing here
+/// waits for one.
 pub async fn provision_environment_request(
     request_id: String,
     manager: &profiles::ProfileManager,
+    host_run: &str,
 ) -> Result<EnvironmentProvisionResult, String> {
     if !safe_id(&request_id) {
         return Err("environment request ID is invalid".into());
@@ -222,14 +231,14 @@ pub async fn provision_environment_request(
                 "/api/v1/environment-requests/{request_id}/provision"
             )))
             .bearer_auth(crate::bootstrap::coordinator_token())
-            .body(Vec::new())
+            .json(&serde_json::json!({ "host_run": host_run }))
             .send()
             .await
             .map_err(|e| format!("begin environment provisioning: {e}"))?,
     )
     .await?;
     if spec.request.id != request_id
-        || (spec.request.status != "provisioning" && spec.request.status != "ready")
+        || spec.request.status != "provisioning"
         || spec.approved_packages.is_empty()
         || spec
             .approved_packages
@@ -249,31 +258,35 @@ pub async fn provision_environment_request(
     let (resolved, codex_image, claude_image) = match provisioned {
         Ok(value) => value,
         Err(error) => {
+            // Until the coordinator hears of it, the request stays
+            // provisioning, so this is tried like completing.
             let detail = bounded_error(&error);
-            let _ = client
-                .post(coordinator_url(&format!(
-                    "/api/v1/environment-requests/{request_id}/fail"
-                )))
-                .bearer_auth(crate::bootstrap::coordinator_token())
-                .json(&FailureBody { reason: &detail })
-                .send()
-                .await;
+            if let Err(report) = report_until_taken(
+                &client,
+                &format!("/api/v1/environment-requests/{request_id}/fail"),
+                &FailureBody { reason: &detail },
+                "record failed environment provisioning",
+            )
+            .await
+            {
+                eprintln!("[environment] {request_id}: {report}");
+            }
             return Err(error);
         }
     };
 
+    // Completing again only resumes the lead again, so it is tried until the
+    // lead hears of it.
     let request: EnvironmentRequest = response_json(
-        client
-            .post(coordinator_url(&format!(
-                "/api/v1/environment-requests/{request_id}/complete"
-            )))
-            .bearer_auth(crate::bootstrap::coordinator_token())
-            .json(&EnvironmentCompletion {
+        report_until_taken(
+            &client,
+            &format!("/api/v1/environment-requests/{request_id}/complete"),
+            &EnvironmentCompletion {
                 resolved_packages: &resolved,
-            })
-            .send()
-            .await
-            .map_err(|e| format!("record completed environment provisioning: {e}"))?,
+            },
+            "record completed environment provisioning",
+        )
+        .await?,
     )
     .await?;
     Ok(EnvironmentProvisionResult {
@@ -282,6 +295,41 @@ pub async fn provision_environment_request(
         codex_image,
         claude_image,
     })
+}
+
+/// Posts how provisioning went until the coordinator takes it, backing off,
+/// for about ten minutes; a refusal other than a conflict ends it.
+async fn report_until_taken(
+    client: &reqwest::Client,
+    path: &str,
+    body: &impl Serialize,
+    what: &str,
+) -> Result<reqwest::Response, String> {
+    let mut wait = Duration::from_secs(1);
+    loop {
+        let sent = client
+            .post(coordinator_url(path))
+            .bearer_auth(crate::bootstrap::coordinator_token())
+            .json(body)
+            .send()
+            .await;
+        match sent {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response)
+                if response.status().is_client_error()
+                    && response.status() != reqwest::StatusCode::CONFLICT =>
+            {
+                return Err(format!("{what}: HTTP {}", response.status()));
+            }
+            _ if wait > COMPLETE_RETRY_LIMIT => {
+                return Err(format!("{what}: the coordinator did not take it"));
+            }
+            _ => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+        }
+    }
 }
 
 fn provision_images(

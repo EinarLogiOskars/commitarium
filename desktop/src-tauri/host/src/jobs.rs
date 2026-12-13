@@ -1,5 +1,5 @@
-//! Starts the jobs nobody clicks for: every validation job, and preview
-//! checks. It also follows the projects
+//! Starts the jobs nobody clicks for: every validation job, approved
+//! environment changes, and preview checks. It also follows the projects
 //! (`lifecycle.rs`). Each job is started once per host run; a job's own claim
 //! keeps a manual run from racing it, and an unreachable coordinator just
 //! means nothing to start yet.
@@ -28,6 +28,7 @@ struct Attention {
 struct AttentionItem {
     kind: String,
     validation_job_id: Option<String>,
+    environment_request_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -66,12 +67,36 @@ struct Started {
     /// again on the next look.
     validation: Arc<Mutex<HashSet<String>>>,
     preview_checks: HashSet<String>,
+    /// Requests this run is provisioning.
+    provisioning: Arc<Mutex<HashSet<String>>>,
 }
 
 async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: &mut Started) {
     let mut validation = Vec::new();
+    let mut environments = Vec::new();
     if let Ok(attention) = pending::<Attention>(client, "/api/v1/attention", "attention").await {
+        environments.extend(environment_changes(&attention, &started.provisioning));
         validation.extend(pending_validation(attention));
+    }
+    for request_id in environments {
+        if let Ok(mut provisioning) = started.provisioning.lock() {
+            provisioning.insert(request_id.clone());
+        }
+        let (shared, provisioning) = (shared.clone(), started.provisioning.clone());
+        thread::spawn(move || {
+            // The coordinator hands an approved request to one run, once,
+            // and fails one a run before this left half done.
+            if let Err(error) = block_on(environment::provision_environment_request(
+                request_id.clone(),
+                shared.profiles(),
+                crate::server_actions::this_run(),
+            )) {
+                eprintln!("[environment] {request_id}: {error}");
+            }
+            if let Ok(mut provisioning) = provisioning.lock() {
+                provisioning.remove(&request_id);
+            }
+        });
     }
     start_validation(validation, &started.validation, |job_id, unclaimed| {
         thread::spawn(move || {
@@ -143,6 +168,28 @@ async fn pending<T: for<'de> Deserialize<'de>>(
     coordinator_json(response, name).await
 }
 
+/// The environment changes to ask for, until the coordinator hands each to
+/// one run: approved, or provisioning for no request this run provisions,
+/// which the coordinator then fails as left by an earlier run.
+fn environment_changes(
+    attention: &Attention,
+    provisioning: &Mutex<HashSet<String>>,
+) -> Vec<String> {
+    let ours = provisioning
+        .lock()
+        .map(|ours| ours.clone())
+        .unwrap_or_default();
+    attention
+        .items
+        .iter()
+        .filter(|item| item.kind == "environment_provisioning")
+        .filter_map(|item| {
+            let request = item.environment_request_id.clone()?;
+            (!ours.contains(&request)).then_some(request)
+        })
+        .collect()
+}
+
 /// The validation jobs waiting to run. Every one runs here, whatever the
 /// merge policy: merging still waits for the user where it says so.
 fn pending_validation(attention: Attention) -> impl Iterator<Item = String> {
@@ -179,6 +226,24 @@ mod tests {
             runs.into_inner(),
             ["val_unclaimed", "val_claimed", "val_unclaimed"]
         );
+    }
+
+    #[test]
+    fn approved_environment_changes_are_asked_for_unless_this_run_has_them() {
+        let attention: Attention = serde_json::from_str(
+            r#"{"items": [
+                {"kind": "environment_provisioning", "environment_request_id": "env_a"},
+                {"kind": "environment_provisioning", "environment_request_id": "env_b"},
+                {"kind": "environment_approval", "environment_request_id": "env_c"},
+                {"kind": "environment_failed", "environment_request_id": "env_d"}
+            ]}"#,
+        )
+        .unwrap();
+        let provisioning = Mutex::new(HashSet::from(["env_b".to_string()]));
+        assert_eq!(environment_changes(&attention, &provisioning), ["env_a"]);
+        // Another run's provisioning is asked for: the coordinator fails it.
+        let none = Mutex::new(HashSet::new());
+        assert_eq!(environment_changes(&attention, &none).len(), 2);
     }
 
     #[test]

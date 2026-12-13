@@ -19,6 +19,11 @@ type environmentCompletionRequest struct {
 	ResolvedPackages map[string]string `json:"resolved_packages"`
 }
 
+// environmentProvisioningClaim names the host run that asks to provision.
+type environmentProvisioningClaim struct {
+	HostRun string `json:"host_run"`
+}
+
 // environmentRejectionResumer gets the lead going again after a rejection,
 // even when its conversation cannot take the message as a reply.
 type environmentRejectionResumer interface {
@@ -84,11 +89,18 @@ func (api *API) rejectEnvironmentRequestHandler(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, request, "rejected environment request")
 }
 
+// beginEnvironmentProvisioningHandler hands an approved request to the
+// host run that asks, once (THIN_CLIENT_PLAN.md, T2); anyone else gets 409.
 func (api *API) beginEnvironmentProvisioningHandler(w http.ResponseWriter, r *http.Request) {
-	if !emptyBody(w, r) {
+	var body environmentProvisioningClaim
+	if !decodeSingleJSON(w, r, &body) {
 		return
 	}
-	request, _, err := api.environments.BeginProvisioning(r.Context(), r.PathValue("id"))
+	if !validHostRun(body.HostRun) {
+		writeError(w, http.StatusBadRequest, "invalid_host_run", "host_run names the host's run")
+		return
+	}
+	request, _, err := api.environments.BeginProvisioning(r.Context(), r.PathValue("id"), body.HostRun)
 	if err != nil {
 		api.writeEnvironmentError(w, err)
 		return

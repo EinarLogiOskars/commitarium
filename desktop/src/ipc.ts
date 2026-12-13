@@ -15,7 +15,6 @@ import type {
   RunningWorkOrder,
   AutonomyPolicy,
   DialogueLimits,
-  EnvironmentProvisionResult,
   MergePolicy,
   Project,
   ProjectDeletionResult,
@@ -476,6 +475,10 @@ export const revokeDevice = (device: string): Promise<null> =>
   hostPost("/v1/devices/revoke", { device });
 
 export const stackStatus = (): Promise<ServiceStatus[]> => hostGet("/v1/stack/status");
+/** How a server's own start of its stack went: it starts it itself. */
+export type StackState =
+  { state: "starting" } | { state: "ready" } | { state: "failed"; error: string };
+export const stackState = (): Promise<StackState> => hostGet("/v1/stack/state");
 export const dockerProbe = (): Promise<DockerProbe> => hostGet("/v1/docker/probe");
 export const diskSpaceProbe = (): Promise<DiskSpaceProbe> => hostGet("/v1/disk/space");
 
@@ -686,10 +689,6 @@ export const getProjectSource = (projectId: string): Promise<string | null> =>
  * claims it, builds and starts the app in isolation, and reports back. */
 export const runPreviewCheck = (checkId: string): Promise<{ check_id: string; status: string }> =>
   invoke("run_preview_check", { checkId });
-
-export const provisionEnvironmentRequest = (
-  requestId: string,
-): Promise<EnvironmentProvisionResult> => invoke("provision_environment_request", { requestId });
 
 /** Delete coordinator-owned project state and its trusted local source mapping
  * as one resumable native operation. Reuse idempotencyKey on retry. */

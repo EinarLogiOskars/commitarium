@@ -819,13 +819,23 @@ request tied to the project, feature, run, session, and attempt. Ordinary
 - `GET /api/v1/projects/{projectID}/environment-requests` returns
   `{ "requests": [...] }` newest first.
 - `GET /api/v1/environment-requests/{requestID}` returns one request.
-- `POST .../{requestID}/approve` and `/provision` require empty bodies.
+- `POST .../{requestID}/approve` requires an empty body. It approves a
+  `requested` request, or a `failed` one again.
 - `POST .../{requestID}/reject` accepts `{ "reason": "..." }`.
-- Trusted Tauri calls `/provision`, receives the request plus the complete
-  installation-wide `approved_packages` union, and builds the fixed managed
-  images. The renderer never sends that package list.
-- Trusted Tauri reports `{ "resolved_packages": {"libvips-dev":"..."} }`
-  to `/complete`, or `{ "reason": "..." }` to `/fail`.
+- The host calls `/provision` with `{ "host_run": "..." }` for each approved
+  request. Only the call that moves the request from `approved` to
+  `provisioning` succeeds (a `failed` one runs again only once approved again); it receives the request plus the complete
+  installation-wide `approved_packages` union and builds the fixed managed
+  images. Every other call answers `409`. A request still `provisioning` for
+  another host run fails with "The server restarted while installing these
+  packages. Approve again to try again." (on the user's computer: "The
+  Commitarium app was closed while ..."); one asked for again by the run that
+  holds it, whose provisioning ended without a report, fails with "Installing
+  these packages stopped before it finished. Approve again to try again." The
+  renderer never sends that package list.
+- The host reports `{ "resolved_packages": {"libvips-dev":"..."} }`
+  to `/complete`, or `{ "reason": "..." }` to `/fail`, each tried for about
+  ten minutes until the coordinator takes it.
 - `GET /api/v1/environment/approved-packages` returns
   `{ "approved_packages": [...] }`, the same union, without changing any
   request. Trusted Tauri uses it to rebuild the managed images when their base
@@ -837,10 +847,10 @@ conversation with a fixed coordinator message. Rejection also resumes it with
 a fixed message so the agent can choose an alternative or explain the blocker.
 An approved request may still be rejected before provisioning, and a failed
 request may be rejected to remove its packages from future approved unions.
-Retries reuse the durable request and continuation-command identities. A
-`/provision` retry may return an already-`ready` request when image creation was
-recorded but resuming the conversation had an uncertain response; replaying
-`/complete` retries only the fixed continuation.
+Retries reuse the durable request and continuation-command identities. When
+image creation was recorded but resuming the conversation had an uncertain
+response, the host replays `/complete`, which retries only the fixed
+continuation.
 
 Project validation is optional. When configured, it is an ordered, non-empty
 list of shell commands:
@@ -1879,7 +1889,7 @@ sign-in):
 {"status": "waiting_for_user", "wait_kind": "blocker", "login_required": {"agent": "claude", "role": "reviewer"}}
 ```
 
-Once the agent is connected again, the desktop calls
+Once the agent is connected again, the host calls
 `POST /api/v1/agents/{agentID}/logged-in`; the coordinator continues every
 run waiting on that agent as if the user chose `continue`, and responds with
 `{"resumed": 1}`. The same happens when any turn on the agent works, and the

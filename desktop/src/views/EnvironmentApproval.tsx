@@ -5,15 +5,15 @@ import {
   listEnvironmentRequests,
   rejectEnvironmentRequest,
 } from "../api/environments";
-import { provisionEnvironmentRequest } from "../ipc";
 import { ApiError } from "../api/client";
 import type { EnvironmentRequest } from "../api/types";
 
 const POLL_MS = 3000;
 
 // When an implementation lead is blocked on missing Debian packages, the user
-// approves or rejects the exact list. Approval triggers a native image rebuild
-// (installation-wide — it applies to every agent + validation container). Shown
+// approves or rejects the exact list. Once approved, the host rebuilds the
+// images by itself, with or without this window (installation-wide — it
+// applies to every agent + validation container). Shown
 // in the work-order view; while a request is active the generic blocker
 // "Re-check" action is suppressed (this panel is the real action).
 export function EnvironmentApproval({
@@ -29,7 +29,7 @@ export function EnvironmentApproval({
 }) {
   const [req, setReq] = useState<EnvironmentRequest | null>(null);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState<null | "approve" | "provision" | "reject">(null);
+  const [busy, setBusy] = useState<null | "approve" | "reject">(null);
   const [error, setError] = useState<string | null>(null);
   const activeRef = useRef(false);
 
@@ -42,13 +42,15 @@ export function EnvironmentApproval({
           .sort((a, b) => b.requested_at.localeCompare(a.requested_at))[0] ?? null;
       setReq(active);
       if (activeRef.current !== !!active) {
+        // Ready or rejected: the run goes on.
+        if (activeRef.current) onResolved();
         activeRef.current = !!active;
         onActiveChange?.(!!active);
       }
     } catch {
       /* transient */
     }
-  }, [projectId, runId, onActiveChange]);
+  }, [projectId, runId, onActiveChange, onResolved]);
 
   useEffect(() => {
     void load();
@@ -56,31 +58,16 @@ export function EnvironmentApproval({
     return () => clearInterval(id);
   }, [load]);
 
-  // Provisioning rebuilds images and can take minutes; the native call resolves
-  // when done (or failed). Then refresh so a ready request resumes the run.
-  const provision = async (id: string) => {
-    setBusy("provision");
-    setError(null);
-    try {
-      await provisionEnvironmentRequest(id);
-      await load();
-      onResolved();
-    } catch (e) {
-      setError(describe(e));
-      await load();
-    } finally {
-      setBusy(null);
-    }
-  };
-
+  // Approving again after a failure tries again: the host provisions it.
   const approve = async (id: string) => {
     setBusy("approve");
     setError(null);
     try {
       await approveEnvironmentRequest(id);
-      await provision(id); // approval then rebuild is one user intent
+      await load();
     } catch (e) {
       setError(describe(e));
+    } finally {
       setBusy(null);
     }
   };
@@ -101,7 +88,7 @@ export function EnvironmentApproval({
 
   if (!req) return null;
 
-  const provisioning = busy === "provision" || req.status === "provisioning";
+  const provisioning = req.status === "approved" || req.status === "provisioning";
   const working = busy !== null || provisioning;
 
   return (
@@ -133,23 +120,14 @@ export function EnvironmentApproval({
         <>
           {req.error && <p className="muted note">{req.error}</p>}
           <div className="row">
-            <button className="primary" onClick={() => void provision(req.id)} disabled={working}>
-              Retry provisioning
+            <button className="primary" onClick={() => void approve(req.id)} disabled={working}>
+              Try again
             </button>
             <button className="ghost danger" onClick={() => void reject(req.id)} disabled={working}>
               Reject
             </button>
           </div>
         </>
-      ) : req.status === "approved" ? (
-        <div className="row">
-          <button className="primary" onClick={() => void provision(req.id)} disabled={working}>
-            Provision now
-          </button>
-          <button className="ghost danger" onClick={() => void reject(req.id)} disabled={working}>
-            Reject
-          </button>
-        </div>
       ) : (
         <>
           <label className="env-approval__reason-input">

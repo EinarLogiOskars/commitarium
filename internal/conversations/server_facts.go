@@ -99,6 +99,12 @@ func (service *Service) SetServerFacts(facts ServerFacts) error {
 	return nil
 }
 
+// OnComputer says the host last reported running on the user's computer.
+func (service *Service) OnComputer() bool {
+	facts := service.serverFacts.Load()
+	return facts != nil && facts.Place == PlaceComputer
+}
+
 // serverFactsFor hands Mayka what the host last reported, in every chat, so
 // she never asks what Commitarium already knows; in a project's chat, with
 // which app is its own.

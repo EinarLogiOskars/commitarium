@@ -386,8 +386,10 @@ func environmentAttention(base attentionItem, request projectenvironment.Request
 	base.UpdatedAt = request.UpdatedAt
 	switch request.Status {
 	case projectenvironment.StatusApproved:
+		// The host provisions it by itself (THIN_CLIENT_PLAN.md, T2).
 		base.Kind = "environment_provisioning"
-		base.Title = "Environment change ready to apply"
+		base.Actionable = false
+		base.Title = "Environment change starting"
 	case projectenvironment.StatusProvisioning:
 		base.Kind = "environment_provisioning"
 		base.Actionable = false
