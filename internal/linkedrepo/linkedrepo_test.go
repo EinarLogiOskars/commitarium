@@ -252,3 +252,67 @@ func TestAddressesAreHTTPSWithoutCredentials(t *testing.T) {
 		t.Fatalf("branch = %q", branch)
 	}
 }
+
+// tellings records what Mayka was told, or fails when told to.
+type tellings struct {
+	texts []string
+	fail  error
+}
+
+func (told *tellings) tell(_ context.Context, projectID, note, text string) error {
+	if told.fail != nil {
+		return told.fail
+	}
+	if projectID != "p1" || note == "" {
+		return errors.New("told the wrong project, or without a note")
+	}
+	told.texts = append(told.texts, text)
+	return nil
+}
+
+func TestADivergedPullAsksMaykaOncePerCommitOfTheirs(t *testing.T) {
+	w := newWorld(t)
+	told := &tellings{}
+	w.service.tell = told.tell
+	w.commit(w.remote, "made on GitHub")
+	w.commit(w.forgejo, "merged work order")
+	for range 2 {
+		pulled, err := w.service.Pull(t.Context(), "p1")
+		if err != nil || pulled.Outcome != NeedsMerge || !pulled.ToldMayka ||
+			!strings.Contains(pulled.Message, "Mayka is merging") {
+			t.Fatalf("pull = %+v, %v", pulled, err)
+		}
+	}
+	if len(told.texts) != 1 || !strings.Contains(told.texts[0], "git fetch origin linked/main:linked/main") {
+		t.Fatalf("told = %q", told.texts)
+	}
+	// A new commit of theirs is a new merge to ask for.
+	w.commit(w.remote, "more on GitHub")
+	if pulled, err := w.service.Pull(t.Context(), "p1"); err != nil || !pulled.ToldMayka || pulled.Commits != 2 {
+		t.Fatalf("pull = %+v, %v", pulled, err)
+	}
+	if len(told.texts) != 2 || !strings.Contains(told.texts[1], w.main(w.remote)) {
+		t.Fatalf("told = %q", told.texts)
+	}
+}
+
+func TestAPullSucceedsWhenMaykaCannotBeTold(t *testing.T) {
+	w := newWorld(t)
+	told := &tellings{fail: errors.New("no chat")}
+	w.service.tell = told.tell
+	w.commit(w.remote, "made on GitHub")
+	w.commit(w.forgejo, "merged work order")
+	pulled, err := w.service.Pull(t.Context(), "p1")
+	if err != nil || pulled.Outcome != NeedsMerge || pulled.ToldMayka ||
+		!strings.Contains(pulled.Message, "Ask Mayka to merge linked/main into main") {
+		t.Fatalf("pull = %+v, %v", pulled, err)
+	}
+	if link, _ := w.service.link("p1"); link.ToldMergeOf != "" || link.PulledAt.IsZero() {
+		t.Fatalf("link = %+v", link)
+	}
+	// Once telling works, the next pull asks.
+	told.fail = nil
+	if pulled, err := w.service.Pull(t.Context(), "p1"); err != nil || !pulled.ToldMayka || len(told.texts) != 1 {
+		t.Fatalf("pull = %+v, %v, told %q", pulled, err, told.texts)
+	}
+}

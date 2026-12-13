@@ -459,6 +459,15 @@ in backend event payloads; the UI maps factual activity to presentation.
   call, `POST /api/v1/projects/{id}/preview-fix-session`, answering
   `{"feature_id"}`.
 
+### Pull and Bring in
+
+- A linked repository's Pull answers a plain `message` to show, and
+  `told_mayka`: when main has diverged the coordinator asks Mayka to merge,
+  once per commit. The app sends nothing to her.
+- Bring in is one call after the user confirms the prepared patch, `POST
+  /api/v1/projects/{id}/bring-in`; the app records its local receipt only
+  after a 2xx and shows the answer's `message`.
+
 ### Token usage
 
 - `GET /api/v1/projects/{projectID}/features/{featureID}/usage` returns

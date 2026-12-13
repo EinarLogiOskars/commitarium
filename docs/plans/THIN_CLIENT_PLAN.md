@@ -187,6 +187,11 @@ so no reason to ship early). Slices, each its own PR:
    /api/v1/projects/{id}/bring-in`: the app prepares the patch from its
    folder and confirms it with the user; the coordinator stores it and
    creates the work order with its exact title, once per head commit.
+   Built 2026-12-13: the coordinator creates and starts that work order
+   itself, as Mayka's, rather than asking her to type the title, and tells
+   her of it. A pull or bring-in Mayka cannot be told of still succeeds. A
+   bring-in whose work order cannot start keeps it, says why, and starts it
+   on the next try for the same commit.
 
 ### T4: The phone (separate plan, after T1–T3)
 

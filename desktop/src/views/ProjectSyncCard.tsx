@@ -19,9 +19,7 @@ import {
   type ProjectSyncState,
   type ProjectUpstreamResult,
 } from "../ipc";
-import { sendToAssistant } from "../api/assistant";
-import { addDocument } from "../api/documents";
-import { bringInDocument, bringInMessage } from "./bringIn";
+import { bringInLocalChanges } from "../api/documents";
 
 const POLL_MS = 5000;
 
@@ -190,16 +188,12 @@ export function CompactProjectSync({
     setBusy("bring-in");
     setActionError(null);
     try {
-      const name = bringInDocument(bringIn.headCommitId);
-      await addDocument(state.projectId, new File([bringIn.patch], name));
-      await sendToAssistant(
-        chat ? { scope: state.projectId, chat } : state.projectId,
-        bringInMessage(bringIn, name),
-        crypto.randomUUID(),
-      );
+      // The coordinator stores the patch and starts its work order, once
+      // per commit; the receipt follows only once it has them.
+      const broughtIn = await bringInLocalChanges(state.projectId, bringIn, chat);
       await recordLocalChangesBroughtIn(state.projectId, bringIn.headCommitId);
       setBringIn(null);
-      setNote("Mayka is bringing your changes in. Pull once that work order merges.");
+      setNote(broughtIn.message);
       await load();
     } catch (e) {
       setActionError(String(e));

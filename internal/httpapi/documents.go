@@ -38,6 +38,9 @@ func (api *API) registerDocumentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/projects/{id}/documents", api.addDocumentHandler)
 	mux.HandleFunc("GET /api/v1/projects/{id}/documents/{name}", api.previewDocumentHandler)
 	mux.HandleFunc("DELETE /api/v1/projects/{id}/documents/{name}", api.deleteDocumentHandler)
+	// Bring in stores the patch from the user's computer as a document and
+	// starts the work order that applies it (bring_in.go).
+	mux.HandleFunc("POST /api/v1/projects/{id}/bring-in", api.bringInHandler)
 	// A message's files are its owner's documents: a project's, a
 	// workspace's (grp_…), or those of the top-level conversation
 	// ("commitarium").
