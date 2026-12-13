@@ -203,7 +203,7 @@ so no reason to ship early). Slices, each its own PR:
    order itself, on the suggested agents. Changed the same day: Mayka
    creates it, so she chooses its agents, models and efforts as before
    (ADR-027); the coordinator asks her once per head commit (again after
-   10 minutes) and starts one of hers that has not started. A pull Mayka
+   10 minutes) and never starts hers itself. A pull Mayka
    cannot be told of still succeeds; a bring-in keeps the patch and asks
    the user to try again.
 

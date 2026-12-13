@@ -3209,16 +3209,18 @@ confirmed, one call does the rest:
   project's most recently used chat, starting the main chat when there is
   none.
 - It answers `{"document", "work_order_id"?, "started", "chat", "message"}`:
-  `202` when Mayka was asked, `200` once a work order exists for that
-  commit. A retry or a second click for the same `head_commit_id` gives the
-  same document and does not ask her again within 10 minutes; once she has
-  made the work order it answers it. A cancelled work order does not count,
-  so she is asked again. A work order of hers that has not started yet is
-  started on the agents she chose; if it cannot start, it stays with
-  `started: false` and a plain `message`. Only the first 30 `files` are
-  used, and the app sends no more than 31. Patches of earlier bring-ins
-  whose work orders all merged or were cancelled are removed from the
-  documents first.
+  `202` when Mayka was asked, `200` once her work order exists. Her work
+  order is found by the 12 characters in a title that starts `Bring in
+  local changes `, as Pull finds it. A retry or a second click for the same
+  `head_commit_id` gives the same document and does not ask her again
+  within 10 minutes; once her work order exists it answers it, and
+  `started` says whether it has left Draft and Ready. The coordinator never
+  starts it: she may hold it back. A cancelled work order does not count,
+  so the next click asks her again. The app records the changes as brought
+  in only once `work_order_id` is present, so Bring in stays offered until
+  then. Only the first 30 `files` are used, and the app sends no more than
+  31. Patches of earlier bring-ins whose work orders all merged or were
+  cancelled are removed from the documents first.
 - `413 bring_in_too_large` when the patch is over 5 MB, in plain words;
   `400 invalid_bring_in` for a commit that is not hex of at least 12
   characters, `commits` below 1, or a patch that is empty or not base64;

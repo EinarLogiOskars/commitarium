@@ -86,7 +86,7 @@ func bringInBrief(commits int, files []string) string {
 // the same document, and the work order once she has made it.
 func (api *API) bringInHandler(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("id")
-	if api.documents == nil || api.features == nil || api.starter == nil {
+	if api.documents == nil || api.features == nil {
 		writeError(w, http.StatusServiceUnavailable, "bring_in_unavailable", "bringing changes in needs real agents")
 		return
 	}
@@ -149,10 +149,18 @@ func (api *API) bringInHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	response := bringInResponse{Document: stored, Chat: api.bringInChat(ctx, projectID, body.Chat)}
 
-	existing, started := api.bringInWorkOrder(ctx, title, listed)
-	if started {
-		response.WorkOrderID, response.Started = existing.ID, true
+	short := head[:12]
+	if existing, found := bringInWorkOrder(short, listed); found {
+		// Mayka made it; she starts it when she sees fit, so a click only
+		// answers it. A later cancel lets the next click ask her again.
+		api.bringIns.forgetTold(lockKey)
+		response.WorkOrderID = existing.ID
+		response.Started = existing.State != feature.StateDraft && existing.State != feature.StateReady
 		response.Message = "Mayka is bringing your changes in. Pull once that work order merges."
+		if !response.Started {
+			response.Message = "Mayka has made the work order “" + existing.Title + "” that brings your changes in, " +
+				"and starts it when its turn comes. Pull once it merges."
+		}
 		writeJSON(w, http.StatusOK, response, "bring in")
 		return
 	}
@@ -160,39 +168,18 @@ func (api *API) bringInHandler(w http.ResponseWriter, r *http.Request) {
 	// No work order yet: Mayka creates it, choosing its agents, models and
 	// efforts as for any work order (ADR-027), and starts it. A second click
 	// soon after does not ask her twice.
-	if existing.ID == "" {
-		if api.bringIns.toldRecently(lockKey, time.Now()) {
-			response.Message = "Mayka is creating the work order that brings your changes in. Pull once it merges."
-			writeJSON(w, http.StatusAccepted, response, "bring in")
-			return
-		}
-		if !api.askToBringIn(ctx, projectID, tellChat(body.Chat, response.Chat), title, name, body.Commits, body.Files) {
-			writeError(w, http.StatusServiceUnavailable, "assistant_unavailable",
-				"Your changes are stored, but Mayka could not be reached. Bring them in again in a moment.")
-			return
-		}
-		api.bringIns.told(lockKey, time.Now())
-		response.Message = "Mayka is creating the work order that brings your changes in. Pull once it merges."
+	response.Message = "Mayka is creating the work order that brings your changes in. Pull once it merges."
+	if api.bringIns.toldRecently(lockKey, time.Now()) {
 		writeJSON(w, http.StatusAccepted, response, "bring in")
 		return
 	}
-
-	// A work order Mayka made that has not started yet: start it on the
-	// agents she chose. A refused start leaves it for her or the user.
-	response.WorkOrderID = existing.ID
-	clarification := false
-	refusal := &capturedResponse{header: http.Header{}}
-	_, response.Started = api.startFeature(refusal, r, existing, bringInStartKey(existing), &startRunRequest{
-		Steps: &workStepsRequest{Clarification: &clarification},
-	})
-	if response.Started {
-		response.Message = "Mayka is bringing your changes in. Pull once that work order merges."
-		api.tellOfBringIn(ctx, projectID, tellChat(body.Chat, response.Chat), existing, name, "")
-	} else {
-		response.Message = "Your changes are in the work order “" + existing.Title + "”, but it could not start " +
-			"yet. Mayka will start it, or you can start it from the work order."
+	if !api.askToBringIn(ctx, projectID, tellChat(body.Chat, response.Chat), title, name, body.Commits, body.Files) {
+		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable",
+			"Your changes are stored, but Mayka could not be reached. Bring them in again in a moment.")
+		return
 	}
-	writeJSON(w, http.StatusOK, response, "bring in")
+	api.bringIns.told(lockKey, time.Now())
+	writeJSON(w, http.StatusAccepted, response, "bring in")
 }
 
 // tellChat is the chat the user brought the changes in from, when it is
@@ -216,6 +203,13 @@ func (locks *keyedLocks) toldRecently(key string, now time.Time) bool {
 	return ok && now.Sub(at) < bringInTellAgain
 }
 
+// forgetTold drops the record of asking, once her work order exists.
+func (locks *keyedLocks) forgetTold(key string) {
+	locks.mu.Lock()
+	defer locks.mu.Unlock()
+	delete(locks.toldAt, key)
+}
+
 // told records that Mayka was asked about this commit.
 func (locks *keyedLocks) told(key string, now time.Time) {
 	locks.mu.Lock()
@@ -232,31 +226,15 @@ func writeBringInTooLarge(w http.ResponseWriter) {
 			"link the project to it, and Pull instead.", documents.MaxBytes/1024/1024))
 }
 
-// bringInStartKey starts one work order once; a work order made after
-// another for the same commit was cancelled starts under its own key.
-func bringInStartKey(workOrder feature.Feature) string {
-	return "bring-in:" + workOrder.ProjectID + ":" + workOrder.ID
-}
-
-// bringInWorkOrder finds the work order an earlier try created for the
-// same commit, and whether it has started. A cancelled one does not count:
-// the changes get a new one.
-func (api *API) bringInWorkOrder(ctx context.Context, title string, listed []feature.Feature) (feature.Feature, bool) {
+// bringInWorkOrder finds the work order Mayka made for a commit: one whose
+// title carries its first 12 characters, as Pull looks for it. A cancelled
+// one does not count: she is asked for a new one.
+func bringInWorkOrder(short string, listed []feature.Feature) (feature.Feature, bool) {
 	for _, candidate := range listed {
-		if candidate.Title != title || candidate.State == feature.StateCancelled {
-			continue
-		}
-		// One still a draft or ready waits for its start, unless its run
-		// already began; any other has started, by Mayka or the user.
-		if candidate.State != feature.StateDraft && candidate.State != feature.StateReady {
+		if strings.HasPrefix(candidate.Title, BringInTitlePrefix) && strings.Contains(candidate.Title, short) &&
+			candidate.State != feature.StateCancelled {
 			return candidate, true
 		}
-		if api.execution != nil {
-			if _, err := api.execution.GetRun(ctx, runIDForKey(bringInStartKey(candidate))); err == nil {
-				return candidate, true
-			}
-		}
-		return candidate, false
 	}
 	return feature.Feature{}, false
 }
@@ -276,10 +254,9 @@ func (api *API) removeDoneBringIns(ctx context.Context, projectID, keep string, 
 		if match == nil || document.Name == keep {
 			continue
 		}
-		_, title := bringInNames(match[1])
 		found, open := false, false
 		for _, workOrder := range listed {
-			if workOrder.Title == title {
+			if strings.HasPrefix(workOrder.Title, BringInTitlePrefix) && strings.Contains(workOrder.Title, match[1]) {
 				found = true
 				open = open || (workOrder.State != feature.StateCompleted && workOrder.State != feature.StateCancelled)
 			}
@@ -317,22 +294,9 @@ func (api *API) askToBringIn(
 	text := fmt.Sprintf("The user brought in %d commit%s from their computer. Commitarium stored the patch at %s/%s. "+
 		"Create a work order titled exactly “%s”, attaching %s, and start it; the app's Pull finds the "+
 		"merge by that title. Choose its agents, models and efforts as for any work order. Its description: %s "+
-		"Do not create another for these changes.",
+		"Make only one for these changes, and if you ask the user first, ask once.",
 		commits, plural, documents.Dir, document, title, document, bringInBrief(commits, files))
 	return api.wakeAbout(ctx, projectID, chat, note, text)
-}
-
-// tellOfBringIn tells Mayka that the work order she made for the user's
-// changes has started. reason is why it could not, when it could not.
-func (api *API) tellOfBringIn(ctx context.Context, projectID, chat string, workOrder feature.Feature, document, reason string) {
-	text := fmt.Sprintf("The user brought in their local changes again, and the work order “%s” (%s), which applies "+
-		"the patch at %s/%s, has now started. See it through to the merge. Do not create another for these changes.",
-		workOrder.Title, workOrder.ID, documents.Dir, document)
-	if reason != "" {
-		text = fmt.Sprintf("The user brought in their local changes again, but the work order “%s” (%s) could not "+
-			"start: %s. Start it when you can. Do not create another for these changes.", workOrder.Title, workOrder.ID, reason)
-	}
-	api.wakeAbout(ctx, projectID, chat, fmt.Sprintf("“%s” has started.", workOrder.Title), text)
 }
 
 // wakeAbout tells Mayka, in the chat when one is named.
@@ -348,13 +312,4 @@ func (api *API) wakeAbout(ctx context.Context, projectID, chat, note, text strin
 		return false
 	}
 	return true
-}
-
-// refusalReason is the refusal a step wrote, as it wrote it, for Mayka.
-func refusalReason(response *capturedResponse) string {
-	var failure errorResponse
-	if json.Unmarshal(response.body.Bytes(), &failure) == nil && failure.Error.Message != "" {
-		return failure.Error.Code + ": " + strings.TrimSuffix(failure.Error.Message, ".")
-	}
-	return fmt.Sprintf("HTTP %d", response.status)
 }

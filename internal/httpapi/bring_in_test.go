@@ -159,23 +159,19 @@ func TestBringInStoresThePatchAndAsksMaykaForTheWorkOrder(t *testing.T) {
 	}
 }
 
-func TestBringInStartsTheWorkOrderAnEarlierTryLeftWaiting(t *testing.T) {
+func TestBringInLeavesMaykasWaitingWorkOrderToHer(t *testing.T) {
 	api, world, told := bringInAPI(t)
-	_, title := bringInNames(bringInHead)
-	world.sessions["fea_waiting"] = feature.Feature{
-		ID: "fea_waiting", ProjectID: "prj_test", Title: title, State: feature.StateReady,
-		AgentProviders: project.AgentProviders{Lead: project.AgentProviderClaude, LeadAgent: "claude",
-			Reviewer: project.AgentProviderClaude, ReviewerAgent: "claude"},
-		AgentModels: project.AgentModels{Lead: "claude-sonnet-5-5", Reviewer: "claude-sonnet-5-5"},
-	}
-	world.workOrders = []feature.Feature{world.sessions["fea_waiting"]}
+	// She may hold it back, or give it a handoff brief first: a click does
+	// not start it.
+	world.workOrders = []feature.Feature{{ID: "fea_waiting", ProjectID: "prj_test",
+		Title: "Bring in local changes 0123456789ab (from the laptop)", State: feature.StateDraft}}
 	recorder := bringIn(api, bringInBody(bringInHead, "patch", ""))
 	var answered bringInResponse
 	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &answered) != nil ||
-		answered.WorkOrderID != "fea_waiting" || !answered.Started || answered.Chat != "main" {
+		answered.WorkOrderID != "fea_waiting" || answered.Started || !strings.Contains(answered.Message, "when its turn comes") {
 		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
 	}
-	if world.created != 0 || len(world.runs) != 1 || len(told.told) != 1 || !strings.Contains(told.told[0], "has now started") {
+	if world.created != 0 || len(world.runs) != 0 || len(told.told) != 0 {
 		t.Fatalf("created %d, runs %d, told %q", world.created, len(world.runs), told.told)
 	}
 }
@@ -207,37 +203,19 @@ func TestBringInRefusesInPlainWords(t *testing.T) {
 
 }
 
-func TestBringInLeavesAWorkOrderThatCouldNotStartToMayka(t *testing.T) {
-	api, world, told := bringInAPI(t)
-	api.starter = refusingStarter{world.fixSessionWorld}
-	_, title := bringInNames(bringInHead)
-	world.sessions["fea_waiting"] = feature.Feature{ID: "fea_waiting", ProjectID: "prj_test", Title: title, State: feature.StateReady}
-	world.workOrders = []feature.Feature{world.sessions["fea_waiting"]}
-	recorder := bringIn(api, bringInBody(bringInHead, "patch", ""))
-	var answered bringInResponse
-	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &answered) != nil ||
-		answered.Started || answered.WorkOrderID != "fea_waiting" || !strings.Contains(answered.Message, "could not start yet") ||
-		strings.Contains(answered.Message, "worker") {
-		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
-	}
-	if len(told.told) != 0 || world.created != 0 {
-		t.Fatalf("told %q, created %d", told.told, world.created)
-	}
-}
-
-type refusingStarter struct{ *fixSessionWorld }
-
-func (refusingStarter) StartWithModels(context.Context, string, string, string, string, project.DialogueLimits,
-	project.AgentProviders, project.AgentModels, project.MergePolicy, ...project.AutonomyPolicy,
-) (execution.Run, bool, error) {
-	return execution.Run{}, false, errors.New("the worker is away")
-}
-
 func TestACancelledBringInAsksMaykaAgain(t *testing.T) {
 	api, world, told := bringInAPI(t)
+	if first := bringIn(api, bringInBody(bringInHead, "patch", "")); first.Code != http.StatusAccepted || len(told.told) != 1 {
+		t.Fatalf("first = %d %s", first.Code, first.Body)
+	}
 	_, title := bringInNames(bringInHead)
-	world.workOrders = []feature.Feature{{ID: "fea_old", ProjectID: "prj_test", Title: title, State: feature.StateCancelled}}
-	if again := bringIn(api, bringInBody(bringInHead, "patch", "")); again.Code != http.StatusAccepted || len(told.told) != 1 {
+	world.workOrders = []feature.Feature{{ID: "fea_old", ProjectID: "prj_test", Title: title, State: feature.StateImplementing}}
+	if seen := bringIn(api, bringInBody(bringInHead, "patch", "")); seen.Code != http.StatusOK {
+		t.Fatalf("seen = %d %s", seen.Code, seen.Body)
+	}
+	// Cancelled within the ten minutes: the next click asks her again.
+	world.workOrders[0].State = feature.StateCancelled
+	if again := bringIn(api, bringInBody(bringInHead, "patch", "")); again.Code != http.StatusAccepted || len(told.told) != 2 {
 		t.Fatalf("again = %d %s, told %d", again.Code, again.Body, len(told.told))
 	}
 }
