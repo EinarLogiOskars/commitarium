@@ -23,6 +23,7 @@ import { AppsView } from "./views/AppsView";
 import { MarketplaceView } from "./views/MarketplaceView";
 import { CoordinatorBanner } from "./views/CoordinatorBanner";
 import { ServerBanner, ServerQuestion } from "./views/ServerSection";
+import { ServerCompatBanner, useServerCompat } from "./views/ServerCompat";
 import { connectedServer } from "./connection";
 import type { AutopilotGoal, LaunchStage } from "./api/assistant";
 import { Launcher } from "./views/Launcher";
@@ -142,9 +143,15 @@ function App() {
 
   // Only poll from inside the workspace: the launcher has nowhere to show it.
   const attention = useAttention(entered && reachable);
-  // Signed desktop updates: check once the stack is usable; the install flow
-  // uses the live `running` count to know when a restart is safe.
-  const update = useDesktopUpdate(entered && reachable, attention.running.length);
+  // Whether this app can work with the server it shows.
+  const compat = useServerCompat(boot.phase === "ready" || reachable);
+  // Signed desktop updates: check once the stack is usable, or at once when
+  // the server needs a newer app; the install flow uses the live `running`
+  // count to know when a restart is safe.
+  const update = useDesktopUpdate(
+    (entered && reachable) || compat.problem?.update === "app",
+    attention.running.length,
+  );
   // An install in progress or a held once-safe retry must stay visible.
   const updateActive =
     update.status === "installing" || (update.status === "blocked" && update.armedOnceSafe);
@@ -162,6 +169,13 @@ function App() {
   }, [update.status, foundVersion, runningCount]);
   const updateNotice =
     update.status === "available" || update.status === "blocked" || update.status === "installing";
+  const compatBanner = (
+    <ServerCompatBanner
+      compat={compat}
+      appUpdate={update.status === "available" || update.status === "blocked"}
+      onUpdateApp={() => setShowUpdate(true)}
+    />
+  );
   const desktop = useDesktopSettings();
   useNotifier({
     items: attention.items,
@@ -272,6 +286,7 @@ function App() {
     if (boot.switched && boot.phase === "probing") return <div className="boot-quiet" />;
     return (
       <>
+        {compatBanner}
         <BootScreen
           phase={boot.phase}
           detail={boot.detail}
@@ -280,6 +295,7 @@ function App() {
           onRetry={boot.retry}
           onLaunchDocker={boot.launchDocker}
         />
+        {showUpdate && <UpdateModal u={update} onClose={() => setShowUpdate(false)} />}
         {exitDialog}
       </>
     );
@@ -303,6 +319,7 @@ function App() {
           {statusPill}
         </header>
 
+        {compatBanner}
         <section className="panel launch">
           <button className="primary" disabled={!reachable} onClick={() => setEntered(true)}>
             Launch Commitarium →
@@ -475,7 +492,8 @@ function App() {
       )}
 
       <CoordinatorBanner />
-      <ServerBanner onOpen={() => setShowSettings(true)} />
+      {compatBanner}
+      {!compat.problem && <ServerBanner onOpen={() => setShowSettings(true)} />}
       <ServerQuestion
         key={connectedServer() ?? "local"}
         onOpenSettings={() => setShowSettings(true)}

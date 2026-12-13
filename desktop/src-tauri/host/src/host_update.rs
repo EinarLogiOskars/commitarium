@@ -91,8 +91,43 @@ pub async fn check() -> Result<HostUpdate, String> {
     })
 }
 
+/// Said when work orders are running: an update restarts the stack under
+/// them.
+pub const WORK_RUNNING: &str = "Work orders are running on the server. Update it once they finish.";
+
+#[derive(Deserialize)]
+struct Attention {
+    #[serde(default)]
+    running: Vec<serde_json::Value>,
+}
+
+/// How many work orders the coordinator says are running. `None` when it
+/// does not answer: a server whose stack is down must still be updatable.
+async fn running_work() -> Option<usize> {
+    let response = reqwest::Client::new()
+        .get(crate::preview::coordinator_url("/api/v1/attention"))
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    crate::preview::coordinator_json::<Attention>(response, "attention")
+        .await
+        .ok()
+        .map(|attention| attention.running.len())
+}
+
+/// Refuses while work runs; an unknown count lets the update go ahead.
+fn refuse_while_running(running: Option<usize>) -> Result<(), String> {
+    match running {
+        Some(count) if count > 0 => Err(WORK_RUNNING.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Replaces this program and leaves. systemd brings the new one up.
 pub async fn install() -> Result<(), String> {
+    refuse_while_running(running_work().await)?;
     let client = reqwest::Client::new();
     let name = format!("commitarium-host-linux-{}", std::env::consts::ARCH);
     let file = fetch(&client, &name)
@@ -143,6 +178,14 @@ mod tests {
         let config = include_str!("../../tauri.conf.json");
         assert!(config.contains(PUBLIC_KEY));
         PublicKey::decode(&String::from_utf8(BASE64.decode(PUBLIC_KEY).unwrap()).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_update_waits_for_running_work() {
+        assert_eq!(refuse_while_running(Some(2)), Err(WORK_RUNNING.to_string()));
+        assert_eq!(refuse_while_running(Some(0)), Ok(()));
+        // Without the coordinator, the server can still be updated.
+        assert_eq!(refuse_while_running(None), Ok(()));
     }
 
     #[test]

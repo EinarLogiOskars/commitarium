@@ -33,8 +33,9 @@ use crate::{bootstrap, disk, docker, preview_check, server_facts};
 /// How often a quiet stream proves it is alive, and notices a client has gone.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// Raised when an app and a host of different versions can no longer work
-/// together. A client that does not match still reaches `/v1/host/update`.
-pub const API_VERSION: u32 = 3;
+/// together (`compat.rs`). A client that does not match still reaches
+/// `/v1/version` and `/v1/host/update`, whose shapes stay stable for good.
+pub use crate::compat::{API_VERSION, MIN_CLIENT_API};
 /// How long a service waits before starting the stack again.
 const STACK_RETRY: Duration = Duration::from_secs(30);
 /// More than any request needs: the longest is a project's open sessions.
@@ -496,14 +497,6 @@ fn with_optional_body<B: DeserializeOwned + Default, T: Serialize>(
 fn respond_to_get(url: &str, shared: &Shared) -> Reply {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     match path {
-        "/v1/version" => json(
-            200,
-            serde_json::json!({
-                "version": env!("CARGO_PKG_VERSION"),
-                "api_version": API_VERSION,
-            })
-            .to_string(),
-        ),
         "/v1/stack/status" => respond_with(docker::stack_status()),
         "/v1/stack/state" => respond_with(shared.stack_state()),
         "/v1/docker/probe" => respond_with(Ok(docker::docker_probe())),
@@ -998,6 +991,10 @@ fn stream_events(request: Request, events: &Bus) {
 fn answer(request: &mut Request, shared: &Shared) -> Reply {
     let path = request.url().to_string();
     match request.method() {
+        // Kept stable for good: how a client learns whether it can work here.
+        Method::Get if path.split('?').next() == Some("/v1/version") => respond_with(Ok(
+            crate::compat::answer(header(request, crate::compat::CLIENT_HEADER)),
+        )),
         Method::Get => respond_to_get(&path, shared),
         Method::Post => match read_body(request) {
             Some(body) => {
