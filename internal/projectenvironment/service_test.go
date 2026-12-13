@@ -133,6 +133,12 @@ func TestAStaleProvisioningFailsAndCanBeApprovedAgain(t *testing.T) {
 	if failed.Status != StatusFailed || failed.Error != RestartedWhileProvisioning {
 		t.Fatalf("the stale request = %#v", failed)
 	}
+	if _, _, err := service.BeginProvisioning(t.Context(), request.ID, "run-2"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a failed request was handed out: %v", err)
+	}
+	if stored, _ := service.Get(t.Context(), request.ID); stored.Status != StatusFailed {
+		t.Fatalf("handing out a failed request changed it: %#v", stored)
+	}
 	approved, changed, err := service.Approve(t.Context(), request.ID)
 	if err != nil || !changed || approved.Status != StatusApproved || approved.Error != "" {
 		t.Fatalf("approve again = %#v, %t, %v", approved, changed, err)

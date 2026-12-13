@@ -823,8 +823,8 @@ request tied to the project, feature, run, session, and attempt. Ordinary
   `requested` request, or a `failed` one again.
 - `POST .../{requestID}/reject` accepts `{ "reason": "..." }`.
 - The host calls `/provision` with `{ "host_run": "..." }` for each approved
-  request. Only the call that moves the request from `approved` (or `failed`)
-  to `provisioning` succeeds; it receives the request plus the complete
+  request. Only the call that moves the request from `approved` to
+  `provisioning` succeeds (a `failed` one runs again only once approved again); it receives the request plus the complete
   installation-wide `approved_packages` union and builds the fixed managed
   images. Every other call answers `409`. A request still `provisioning` for
   another host run fails with "The server restarted while installing these

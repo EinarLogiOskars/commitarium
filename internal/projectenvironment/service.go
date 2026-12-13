@@ -117,7 +117,7 @@ func (service *Service) Reject(ctx context.Context, id, reason string) (Request,
 	return service.store.Transition(ctx, id, request.Status, StatusRejected, map[string]string{}, reason, service.now())
 }
 
-// BeginProvisioning hands an approved (or failed) request to a host run,
+// BeginProvisioning hands an approved request to a host run,
 // once: anyone else gets ErrConflict. A request still provisioning for a run
 // that is gone, or that this coordinator never heard of, failed with it,
 // and is not provisioned again until the user approves it again.
@@ -132,8 +132,9 @@ func (service *Service) BeginProvisioning(ctx context.Context, id, hostRun strin
 		return Request{}, false, err
 	}
 	switch request.Status {
-	case StatusApproved, StatusFailed:
-		claimed, changed, err := service.store.Transition(ctx, id, request.Status, StatusProvisioning, map[string]string{}, "", service.now())
+	case StatusApproved:
+		// A failed request runs again only once the user approves it again.
+		claimed, changed, err := service.store.Transition(ctx, id, StatusApproved, StatusProvisioning, map[string]string{}, "", service.now())
 		if err != nil {
 			return Request{}, false, err
 		}
