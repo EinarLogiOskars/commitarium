@@ -1133,7 +1133,8 @@ that the choice can run.
 - The lead is the agent with the most left in its tightest usage limit; an
   agent with no report counts as fresh. Ties keep the agents' order.
 - The reviewer is the freshest agent of another provider, else another agent,
-  else the lead itself.
+  else the lead itself; agents whose reviewer models are known come first.
+- `reason` gives the lead's percentage left only when it reported one.
 - Each model is the catalog's `suggested_model` for that agent's provider and
   role (see [Available models](#available-models)); empty while the catalog
   is not known.
@@ -2516,7 +2517,9 @@ Create one with `POST /api/v1/projects/{projectID}/features` and
 `{"kind":"session"}`. A session that names no `agent_providers` and
 `agent_models` runs on the [suggested agents](#suggested-agents-and-models)
 (`409 no_agent_available` when none can take it, `503
-model_catalog_unavailable` while their models are not known). The title is
+model_catalog_unavailable` while the lead's models are not known; a session
+never runs its reviewer, so a reviewer without known models gives way to the
+lead). The title is
 optional: a session without one is named
 `Untitled session N`, numbered within the project. Creating a session starts
 it: the coordinator writes its brief, records "Interactive session" as its

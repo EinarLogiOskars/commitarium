@@ -7,6 +7,7 @@ import {
 import { ApiError } from "../api/client";
 import { useAgents } from "./useAgents";
 import { pickModel, useModels } from "./useModels";
+import { forgetCatalogs } from "./useModelName";
 
 // The assistant's agent and model, for the whole app (ASSISTANT_PLAN.md
 // decision 7). One subscription can drive both the assistant and the dev team.
@@ -46,6 +47,7 @@ export function AssistantSettingsSection() {
       // The effort limit is set in the Models section; keep what is saved.
       const { max_effort } = await getAssistantSettings();
       setSettings(await saveAssistantSettings({ ...settings, model, max_effort }));
+      forgetCatalogs();
       setSaved(true);
     } catch (e) {
       setError(describe(e));

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/agent"
 	"github.com/EinarLogiOskars/commitarium/internal/conversations"
@@ -167,17 +168,24 @@ func (api *API) suggestWorkChoice(ctx context.Context) (workChoice, error) {
 		return 0
 	})
 	lead := ranked[0]
-	reviewer := lead
-	if index := slices.IndexFunc(ranked, func(candidate agent.Agent) bool { return candidate.Provider != lead.Provider }); index >= 0 {
-		reviewer = ranked[index]
-	} else if len(ranked) > 1 {
-		reviewer = ranked[1]
-	}
-
 	var catalogs []modelcatalog.Catalog
 	if api.modelCatalog != nil {
 		catalogs = api.modelCatalog.List(ctx)
 	}
+	// A reviewer whose models are known comes first, when any is.
+	reviewers := slices.DeleteFunc(slices.Clone(ranked), func(candidate agent.Agent) bool {
+		return len(catalogModels(catalogs, candidate.Provider, modelcatalog.RoleReviewer)) == 0
+	})
+	if len(reviewers) == 0 {
+		reviewers = ranked
+	}
+	reviewer := lead
+	if index := slices.IndexFunc(reviewers, func(candidate agent.Agent) bool { return candidate.Provider != lead.Provider }); index >= 0 {
+		reviewer = reviewers[index]
+	} else if index := slices.IndexFunc(reviewers, func(candidate agent.Agent) bool { return candidate.ID != lead.ID }); index >= 0 {
+		reviewer = reviewers[index]
+	}
+
 	prefs := api.modelPreferences(ctx, catalogs)
 	return workChoice{
 		providers: project.AgentProviders{
@@ -187,13 +195,19 @@ func (api *API) suggestWorkChoice(ctx context.Context) (workChoice, error) {
 			Lead:     prefs.suggestedModel(catalogModels(catalogs, lead.Provider, modelcatalog.RoleLead)),
 			Reviewer: prefs.suggestedModel(catalogModels(catalogs, reviewer.Provider, modelcatalog.RoleReviewer)),
 		},
-		reason: suggestionReason(lead, reviewer, left(lead)),
+		reason: suggestionReason(lead, reviewer, usageOf, now),
 	}, nil
 }
 
-// suggestionReason says in plain words why these agents.
-func suggestionReason(lead, reviewer agent.Agent, left float64) string {
-	reason := fmt.Sprintf("%s has the most usage left (%d%%)", lead.Name, int(math.Round(left)))
+// suggestionReason says in plain words why these agents; the percentage
+// left only when the lead reported one.
+func suggestionReason(lead, reviewer agent.Agent, usageOf func(string) (AgentUsage, bool), now time.Time) string {
+	reason := lead.Name + " has the most usage left"
+	if reported, ok := usageOf(lead.ID); ok {
+		if left, known := reported.Remaining(now); known {
+			reason += fmt.Sprintf(" (%d%%)", int(math.Round(left)))
+		}
+	}
 	switch {
 	case reviewer.ID == lead.ID:
 		return reason + " and reviews its own work, as no other agent is free."
@@ -204,16 +218,21 @@ func suggestionReason(lead, reviewer agent.Agent, left float64) string {
 	}
 }
 
-// runnableSuggestion is a suggestion that can start work at once: its lead
-// has a model. Work the user starts in one click (a session) runs on it.
+// runnableSuggestion is a suggestion a session can start on at once: its
+// lead has a model. A session never runs its reviewer, so a reviewer without
+// a known model gives way to the lead.
 func (api *API) runnableSuggestion(ctx context.Context) (workChoice, error) {
 	choice, err := api.suggestWorkChoice(ctx)
 	if err != nil {
 		return workChoice{}, err
 	}
-	if choice.models.Lead == "" || choice.models.Reviewer == "" {
+	if choice.models.Lead == "" {
 		return workChoice{}, &choiceError{status: http.StatusServiceUnavailable, code: "model_catalog_unavailable",
-			message: "The agents' models are not known yet. Try again in a moment, once their workers are up."}
+			message: "The agents are still starting. Try again in a moment."}
+	}
+	if choice.models.Reviewer == "" {
+		choice.providers.Reviewer, choice.providers.ReviewerAgent = choice.providers.Lead, choice.providers.LeadAgent
+		choice.models.Reviewer = choice.models.Lead
 	}
 	return choice, nil
 }

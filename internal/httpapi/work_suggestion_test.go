@@ -406,3 +406,59 @@ func TestASessionWithoutAgentsRunsOnTheSuggestion(t *testing.T) {
 		t.Fatalf("no agents = %d %s", recorder.Code, recorder.Body)
 	}
 }
+
+func TestASessionDoesNotWaitOnAReviewerWithoutModels(t *testing.T) {
+	agents := orderedAgents{
+		{ID: "claude", Name: "Claude", Provider: project.AgentProviderClaude},
+		{ID: "codex", Name: "Codex", Provider: project.AgentProviderCodex},
+	}
+	// Codex's models are not known yet; Claude's are.
+	api := &API{agents: agents, modelCatalog: catalogStub{project.AgentProviderClaude: {"claude-sonnet-5-5"}}}
+	choice, err := api.runnableSuggestion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if choice.providers.ReviewerAgent != "claude" || choice.models.Reviewer != "claude-sonnet-5-5" {
+		t.Fatalf("reviewer %q on %q; want the lead", choice.providers.ReviewerAgent, choice.models.Reviewer)
+	}
+	if strings.Contains(choice.reason, "%") {
+		t.Fatalf("the reason claims a percentage without a report: %q", choice.reason)
+	}
+	api.modelCatalog = catalogStub{}
+	if _, err := api.runnableSuggestion(t.Context()); err == nil || !strings.Contains(err.Error(), "still starting") {
+		t.Fatalf("no models: %v", err)
+	}
+}
+
+func TestPreviewFixLocksArePerKey(t *testing.T) {
+	var locks keyedLocks
+	release := locks.lock("a")
+	done := make(chan struct{})
+	go func() {
+		locks.lock("b")()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("another key waited on the first")
+	}
+	waited := make(chan struct{})
+	go func() {
+		locks.lock("a")()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("the same key did not wait")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	<-waited
+	locks.mu.Lock()
+	left := len(locks.locks)
+	locks.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d locks left behind", left)
+	}
+}

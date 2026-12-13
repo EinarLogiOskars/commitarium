@@ -16,6 +16,12 @@ function loadCatalogs(): Promise<ModelCatalog[]> {
   return catalogs;
 }
 
+/** Forgets the stored catalogs, so the next view reads them again: after the
+ * model guide changes, their suggested models may differ. */
+export function forgetCatalogs(): void {
+  catalogs = null;
+}
+
 /** Returns a function naming a model by its display name, or its ID until
  * the catalogs load (or when no catalog lists it). */
 export function useModelName(): (modelId: string | undefined) => string {

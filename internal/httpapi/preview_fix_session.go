@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
@@ -67,8 +68,8 @@ func (api *API) previewFixSessionHandler(w http.ResponseWriter, r *http.Request)
 	startKey := "preview-fix-session:" + key
 	command := worker.Command{ID: startKey, Type: worker.CommandMessage, Message: previewFixMessage(body)}
 
-	api.previewFixSessions.Lock()
-	defer api.previewFixSessions.Unlock()
+	unlock := api.previewFixSessions.lock(startKey)
+	defer unlock()
 
 	// A retry: the first try opened the session; its message is sent again
 	// under the same command, which the session takes once.
@@ -141,6 +142,43 @@ func (api *API) discardSession(ctx context.Context, session feature.Feature, key
 	ctx = context.WithoutCancel(ctx)
 	if _, err := api.featureDeletion.ForceDelete(ctx, session.ProjectID, session.ID, key+":discard"); err != nil {
 		log.Printf("remove the empty session %q: %v", session.ID, err)
+	}
+}
+
+// keyedLocks serializes work per key, so a retry waits for its first try
+// while other keys go on.
+type keyedLocks struct {
+	mu    sync.Mutex
+	locks map[string]*keyedLock
+}
+
+type keyedLock struct {
+	sync.Mutex
+	users int
+}
+
+// lock takes the key's lock and returns its release.
+func (locks *keyedLocks) lock(key string) func() {
+	locks.mu.Lock()
+	if locks.locks == nil {
+		locks.locks = map[string]*keyedLock{}
+	}
+	held, ok := locks.locks[key]
+	if !ok {
+		held = &keyedLock{}
+		locks.locks[key] = held
+	}
+	held.users++
+	locks.mu.Unlock()
+	held.Lock()
+	return func() {
+		held.Unlock()
+		locks.mu.Lock()
+		held.users--
+		if held.users == 0 {
+			delete(locks.locks, key)
+		}
+		locks.mu.Unlock()
 	}
 }
 

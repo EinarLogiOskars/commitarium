@@ -262,9 +262,9 @@ type RealWorkflowStarter interface {
 type API struct {
 	// previewSetup serializes starting background preview setups and fixes.
 	previewSetup sync.Mutex
-	// previewFixSessions serializes opening sessions that fix a preview, so
-	// a retried request finds the session its first try opened.
-	previewFixSessions sync.Mutex
+	// previewFixSessions serializes opening a session that fixes a preview
+	// per Idempotency-Key, so a retry finds the session its first try opened.
+	previewFixSessions keyedLocks
 	// previewReports is the last commit the host reported failing, by
 	// project and target (reportedBefore).
 	previewReportsMu   sync.Mutex
