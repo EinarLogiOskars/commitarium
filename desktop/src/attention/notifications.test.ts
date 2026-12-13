@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { planNotifications, seenIds } from "./notifications";
 import type { AttentionItem, AttentionKind } from "../api/types";
 
+// The coordinator sets `notify`; a fixture without one is quiet.
 function item(
   overrides: Partial<AttentionItem> & { id: string; kind: AttentionKind },
 ): AttentionItem {
@@ -21,14 +22,18 @@ function item(
 
 describe("planNotifications", () => {
   it("adopts the opening snapshot silently", () => {
-    const items = [item({ id: "run_wait:run_one:clarification:t1", kind: "clarification" })];
+    const items = [
+      item({ id: "run_wait:run_one:clarification:t1", kind: "clarification", notify: "attention" }),
+    ];
     expect(planNotifications({ items, seen: new Set(), foreground: null, primed: false })).toEqual(
       [],
     );
   });
 
   it("notifies once for a newly appeared item", () => {
-    const items = [item({ id: "run_wait:run_one:clarification:t1", kind: "clarification" })];
+    const items = [
+      item({ id: "run_wait:run_one:clarification:t1", kind: "clarification", notify: "attention" }),
+    ];
     const first = planNotifications({ items, seen: new Set(), foreground: null, primed: true });
     expect(first).toHaveLength(1);
     expect(first[0].event_id).toBe("run_wait:run_one:clarification:t1");
@@ -44,7 +49,13 @@ describe("planNotifications", () => {
   });
 
   it("stays quiet while the same state persists across many polls", () => {
-    const items = [item({ id: "environment:env_one:requested:t1", kind: "environment_approval" })];
+    const items = [
+      item({
+        id: "environment:env_one:requested:t1",
+        kind: "environment_approval",
+        notify: "attention",
+      }),
+    ];
     let seen = new Set<string>(seenIds(items));
     for (let poll = 0; poll < 5; poll += 1) {
       expect(planNotifications({ items, seen, foreground: null, primed: true })).toEqual([]);
@@ -54,10 +65,20 @@ describe("planNotifications", () => {
 
   it("notifies again when a retry fails a second time", () => {
     const first = [
-      item({ id: "environment:env_one:failed:t1", kind: "environment_failed", severity: "error" }),
+      item({
+        id: "environment:env_one:failed:t1",
+        kind: "environment_failed",
+        notify: "failure",
+        severity: "error",
+      }),
     ];
     const retried = [
-      item({ id: "environment:env_one:failed:t2", kind: "environment_failed", severity: "error" }),
+      item({
+        id: "environment:env_one:failed:t2",
+        kind: "environment_failed",
+        notify: "failure",
+        severity: "error",
+      }),
     ];
     const planned = planNotifications({
       items: retried,
@@ -71,10 +92,16 @@ describe("planNotifications", () => {
 
   it("suppresses the work order the user is already looking at", () => {
     const items = [
-      item({ id: "run_wait:run_one:merge_gate:t1", kind: "merge_approval", feature_id: "fea_one" }),
+      item({
+        id: "run_wait:run_one:merge_gate:t1",
+        kind: "merge_approval",
+        notify: "attention",
+        feature_id: "fea_one",
+      }),
       item({
         id: "run_wait:run_two:clarification:t1",
         kind: "clarification",
+        notify: "attention",
         feature_id: "fea_two",
       }),
     ];
@@ -110,7 +137,9 @@ describe("planNotifications", () => {
     expect(
       planNotifications({ items: handling, seen: new Set(), foreground: null, primed: true }),
     ).toEqual([]);
-    const gaveUp = [item({ id: "run_wait:run_one:blocker:t1", kind: "blocker" })];
+    const gaveUp = [
+      item({ id: "run_wait:run_one:blocker:t1", kind: "blocker", notify: "attention" }),
+    ];
     const planned = planNotifications({
       items: gaveUp,
       seen: seenIds(handling),
@@ -132,6 +161,7 @@ describe("planNotifications", () => {
       item({
         id: "autopilot-stalled:run_wait:run_one:blocker:t1",
         kind: "autopilot_stalled",
+        notify: "attention",
         title: "Autopilot hasn't finished this yet",
       }),
     ];
@@ -151,11 +181,17 @@ describe("planNotifications", () => {
 
   it("categorizes failures and automatic merges apart from attention", () => {
     const items = [
-      item({ id: "run_failed:run_one", kind: "run_failed", severity: "error" }),
-      item({ id: "validation:job_one:failed", kind: "validation_failed", severity: "error" }),
+      item({ id: "run_failed:run_one", kind: "run_failed", notify: "failure", severity: "error" }),
+      item({
+        id: "validation:job_one:failed",
+        kind: "validation_failed",
+        notify: "failure",
+        severity: "error",
+      }),
       item({
         id: "auto_merge_completed:fea_one",
         kind: "auto_merge_completed",
+        notify: "auto_merge",
         severity: "info",
         actionable: false,
       }),
@@ -164,11 +200,28 @@ describe("planNotifications", () => {
     expect(planned.map((p) => p.kind)).toEqual(["failure", "failure", "auto_merge"]);
   });
 
+  it("follows the coordinator's notify, not the kind", () => {
+    const items = [
+      item({ id: "run_wait:run_one:clarification:t1", kind: "clarification", notify: undefined }),
+      item({
+        id: "recovery-exhausted:run_wait:run_two:blocker:t1",
+        kind: "recovery_exhausted",
+        notify: "attention",
+        feature_id: "fea_two",
+      }),
+    ];
+    const planned = planNotifications({ items, seen: new Set(), foreground: null, primed: true });
+    expect(planned.map((p) => [p.event_id, p.kind])).toEqual([
+      ["recovery-exhausted:run_wait:run_two:blocker:t1", "attention"],
+    ]);
+  });
+
   it("clamps text to what the native command accepts", () => {
     const items = [
       item({
         id: "run_failed:run_one",
         kind: "run_failed",
+        notify: "failure",
         project_name: "P".repeat(200),
         detail: "D".repeat(900),
       }),
@@ -190,6 +243,7 @@ describe("planNotifications", () => {
       item({
         id: "run_failed:run_one",
         kind: "run_failed",
+        notify: "failure",
         title: "Keyrsla".padEnd(10, "!"),
         project_name: "þ".repeat(200),
         detail: "þ".repeat(600),
@@ -211,6 +265,7 @@ describe("planNotifications", () => {
       item({
         id: "run_wait:run_one:clarification:t1",
         kind: "clarification",
+        notify: "attention",
         project_id: "prj_two",
         feature_id: "fea_nine",
       }),

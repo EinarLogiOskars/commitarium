@@ -823,13 +823,23 @@ export type AttentionKind =
   // Autopilot has handled a blocked or failed run for a while without
   // finishing it: the user checks in with the assistant (a new ID, so it
   // notifies once).
-  | "autopilot_stalled";
+  | "autopilot_stalled"
+  // Recovering a blocked run ran out: Commitarium couldn't finish it, and
+  // the user decides (report it or start over).
+  | "recovery_exhausted";
+
+/**
+ * How an attention item notifies, decided by the coordinator so every client
+ * agrees. An item without one is quiet.
+ */
+export type AttentionNotify = "attention" | "failure" | "auto_merge";
 
 export interface AttentionItem {
   id: string;
   kind: AttentionKind;
   severity: "info" | "warning" | "error";
   actionable: boolean;
+  notify?: AttentionNotify;
   project_id: string;
   project_name: string;
   feature_id: string;

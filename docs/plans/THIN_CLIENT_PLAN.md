@@ -178,6 +178,9 @@ so no reason to ship early). Slices, each its own PR:
    (`attention`, `failure`, `auto_merge` or none), set where its kind is
    set. The app keeps seen-tracking, the foreground rule and the user's
    switches. `recovery_exhausted`, which never notified, now does.
+   Built 2026-12-13: `recovery_exhausted` notifies as `attention`, since it
+   needs the user. The app's kind table is gone, with no fallback for older
+   coordinators.
 4. **The deploy page from the host.** `GET /v1/publishing/app?project_id=`
    answers everything the page shows: the deployment and its state, the
    published app, the suggested address, versions, the last five deploys
