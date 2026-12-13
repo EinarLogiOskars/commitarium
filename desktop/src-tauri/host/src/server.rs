@@ -527,6 +527,13 @@ fn respond_to_get(url: &str, shared: &Shared) -> Reply {
                         &shared.deployments,
                         &shared.versions,
                         project_id,
+                        // `versions=kept` never waits on the coordinator,
+                        // for opening an app.
+                        if query_value(query, "versions") == Some("kept") {
+                            crate::deploy_page::Read::Kept
+                        } else {
+                            crate::deploy_page::Read::Fresh
+                        },
                     )
                 }))
             }

@@ -269,8 +269,14 @@ async fn find_real_app(app: &AppHandle, project_id: &str) -> Result<RealApp, Str
     valid_project_id(project_id)?;
     let on_server = host::on_server(app);
     let (deployed, address) = if on_server {
-        // The ID is checked above, so it goes in the query as it is.
-        let page = host::get(app, &format!("/v1/publishing/app?project_id={project_id}")).await?;
+        // The ID is checked above, so it goes in the query as it is. Only
+        // the versions already kept: opening an app never waits on the
+        // coordinator.
+        let page = host::get(
+            app,
+            &format!("/v1/publishing/app?project_id={project_id}&versions=kept"),
+        )
+        .await?;
         let deployed = is_deployed(&page);
         (
             deployed,

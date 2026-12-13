@@ -536,6 +536,8 @@ function Address({
           aliases: [],
         };
   const [place, setPlace] = useState<Place>(fresh);
+  // Whether the user typed in a new app's name.
+  const [nameEdited, setNameEdited] = useState(false);
   const [access, setAccess] = useState<Access>(published?.access ?? "private");
   const [password, setPassword] = useState("");
   const [changing, setChanging] = useState(false);
@@ -609,16 +611,19 @@ function Address({
   const named = privateNet ? place.name.trim() !== "" : true;
   if (published) {
     const signIn = companySignIn(published.domain);
-    // A password chosen here makes it private too, in the same change.
+    // A password set while the app is open to anyone also makes it
+    // private, in the same change.
     const save = () =>
       void act(async () => {
-        await setAppPassword(projectId, password, true);
+        await setAppPassword(projectId, password, published.access === "public");
         setChanging(false);
         setChanged(true);
         setPassword("");
       });
     const choose = (next: Access) => {
       setNeedsSignIn(next === "company" && !signIn);
+      // Only private asks for a password.
+      if (next !== "private") setChanging(false);
       if (next === "company" && !signIn) return;
       void act(() =>
         setAppAccess(projectId, next).catch((e: unknown) => {
@@ -849,7 +854,12 @@ function Address({
       </>
     );
   }
-  const signIn = companySignIn(place.domain);
+  // A new app's name follows the suggestion until the user edits it, so a
+  // name that arrives late still fills it, and an empty name is offered
+  // only when the user cleared it: never the domain itself by default.
+  const offer: Place = nameEdited ? place : { ...place, name: suggested?.name ?? "" };
+  const offered = offer.name.trim() !== "" || (!privateNet && nameEdited);
+  const signIn = companySignIn(offer.domain);
   return (
     <div className="deploy-address">
       <p className="muted shell-card__text">
@@ -858,8 +868,11 @@ function Address({
           : "Give it an address so people can open it:"}
       </p>
       <AddressFields
-        place={place}
-        onChange={setPlace}
+        place={offer}
+        onChange={(next) => {
+          if (next.name !== offer.name) setNameEdited(true);
+          setPlace(next);
+        }}
         domains={names}
         privateNet={privateNet}
         suffix={suffix}
@@ -877,10 +890,10 @@ function Address({
         >
           <option value="private">Only with a password</option>
           <option value="public">Anyone, no password</option>
-          {companyOption(place.domain)}
+          {companyOption(offer.domain)}
         </select>
       </label>
-      {setUpSignIn(place.domain)}
+      {setUpSignIn(offer.domain)}
       {access === "private" && (
         <label className="muted">
           Password, to share with the people you want
@@ -893,24 +906,24 @@ function Address({
             onChange={(e) => setPassword(e.target.value)}
           />
           <span>
-            {place.name.trim()
-              ? `They sign in with the username ${place.name.trim().toLowerCase()}.`
-              : `They sign in with the username ${place.domain}.`}
+            {offer.name.trim()
+              ? `They sign in with the username ${offer.name.trim().toLowerCase()}.`
+              : `They sign in with the username ${offer.domain}.`}
           </span>
         </label>
       )}
       <button
         disabled={
-          busy || !named || (access === "private" && empty) || (access === "company" && !signIn)
+          busy || !offered || (access === "private" && empty) || (access === "company" && !signIn)
         }
         onClick={() =>
           void act(() =>
             publishApp(
               projectId,
-              place.name,
+              offer.name,
               access,
               access === "private" ? password : undefined,
-              privateNet ? {} : placing(place),
+              privateNet ? {} : placing(offer),
             ),
           )
         }

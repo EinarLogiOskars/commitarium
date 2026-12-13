@@ -31,6 +31,7 @@ func TestHostProjectsSaysWhatMergedAndWhichSessionsAreOpen(t *testing.T) {
 	var answer struct {
 		Projects []struct {
 			ID           string     `json:"id"`
+			Name         string     `json:"name"`
 			LastMergedAt *time.Time `json:"last_merged_at"`
 			OpenSessions []string   `json:"open_sessions"`
 		} `json:"projects"`
@@ -42,7 +43,7 @@ func TestHostProjectsSaysWhatMergedAndWhichSessionsAreOpen(t *testing.T) {
 		t.Fatalf("projects = %+v", answer.Projects)
 	}
 	got := answer.Projects[0]
-	if got.ID != "prj_one" || got.LastMergedAt == nil || !got.LastMergedAt.Equal(late) {
+	if got.ID != "prj_one" || got.Name != "One" || got.LastMergedAt == nil || !got.LastMergedAt.Equal(late) {
 		t.Fatalf("project = %+v", got)
 	}
 	if len(got.OpenSessions) != 1 || got.OpenSessions[0] != "fea_open" {

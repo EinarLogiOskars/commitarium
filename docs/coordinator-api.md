@@ -2587,7 +2587,7 @@ mark it `"background": true`; the desktop leaves it out of the user's lists.
   of the fix, or that the automatic fixes are used up, and wakes it; it
   answers `204`. A project whose assistant conversation was never started has
   nobody to tell.
-- `GET /api/v1/host/projects` is for the host: per project, when its work
+- `GET /api/v1/host/projects` is for the host: per project, its `name`, when its work
   last merged (`last_merged_at`), its open sessions, and its newest work
   setting the preview up (`preview_work`, with its state).
 

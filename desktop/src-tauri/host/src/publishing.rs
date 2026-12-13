@@ -1127,9 +1127,10 @@ impl Publishing {
         Ok(Published { url, urls })
     }
 
-    /// Changes an app's password and, with `make_private`, makes it open
-    /// only with that password, in one change: never private without one,
-    /// nor open after the password was chosen.
+    /// Changes an app's password and, with `make_private`, makes an app open
+    /// to anyone open only with that password, in one change: never private
+    /// without one, nor open after the password was chosen. An app behind
+    /// company sign-in keeps it.
     pub fn set_app_password(
         &self,
         project_id: &str,
@@ -1145,7 +1146,8 @@ impl Publishing {
             .ok_or("this app is not published")?;
         route.password_hash = Some(hash);
         route.password = Some(password.to_string());
-        if make_private {
+        // Only an app open to anyone: company sign-in stays as it is.
+        if make_private && route.access == Access::Public {
             route.access = Access::Private;
         }
         self.write(&settings)
@@ -2436,6 +2438,14 @@ mod tests {
         assert!(route.password_hash.is_some());
         // Not published: nothing changes.
         assert!(publishing.set_app_password("prj_none", "x", true).is_err());
+        // Company sign-in is left as it is.
+        let mut settings = publishing.read().unwrap();
+        settings.apps.get_mut("prj_a").unwrap().access = Access::Company;
+        publishing.write(&settings).unwrap();
+        publishing.set_app_password("prj_a", "three", true).unwrap();
+        let route = &publishing.read().unwrap().apps["prj_a"];
+        assert_eq!(route.access, Access::Company);
+        assert_eq!(route.password.as_deref(), Some("three"));
     }
 
     #[test]

@@ -115,8 +115,19 @@ struct Key {
 
 struct Cached {
     key: Key,
-    read_at: Instant,
+    /// When to read again, even with the same key.
+    read_again: Instant,
     versions: Option<Vec<Version>>,
+}
+
+/// Whether a page may ask the coordinator for its versions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Read {
+    /// Ask when what is kept is out of date: the deploy page.
+    Fresh,
+    /// Only what is kept: for a caller that must not wait on the
+    /// coordinator, such as opening an app.
+    Kept,
 }
 
 /// The versions last read for each project, and the last merges seen.
@@ -125,26 +136,39 @@ pub struct VersionsCache {
     read: Mutex<HashMap<String, Cached>>,
     /// Each project's last merge, as the host's look at the projects saw it.
     merges: Mutex<HashMap<String, Option<String>>>,
-    /// Each project's name, as last read: kept when a later read fails.
+    /// Each project's name, from the host's look at the projects or a
+    /// versions read: kept when a later read fails.
     names: Mutex<HashMap<String, String>>,
 }
 
 impl VersionsCache {
-    /// Notes each project's last merge, from the host's look at the projects.
-    pub fn saw_merges(&self, merges: impl IntoIterator<Item = (String, Option<String>)>) {
-        if let Ok(mut seen) = self.merges.lock() {
-            seen.extend(merges);
+    /// Notes each project's name and last merge, from the host's look at
+    /// the projects, so the suggested address needs no versions read.
+    pub fn saw_projects(
+        &self,
+        projects: impl IntoIterator<Item = (String, String, Option<String>)>,
+    ) {
+        let (Ok(mut merges), Ok(mut names)) = (self.merges.lock(), self.names.lock()) else {
+            return;
+        };
+        for (project_id, name, last_merged) in projects {
+            if !name.trim().is_empty() {
+                names.insert(project_id.clone(), name);
+            }
+            merges.insert(project_id, last_merged);
         }
     }
 
     /// The project's versions and name: kept ones while nothing changed,
-    /// else read with `fetch`. A failed read answers no versions, and is
-    /// not tried again for a little while.
+    /// else read with `fetch`. A failed read keeps what was read for the
+    /// same key, or answers no versions, and is not tried again for a
+    /// little while.
     fn versions(
         &self,
         project_id: &str,
         current: Option<&str>,
         now: Instant,
+        read: Read,
         fetch: impl FnOnce() -> Result<MergedVersions, String>,
     ) -> (Option<Vec<Version>>, Option<String>) {
         let key = Key {
@@ -156,38 +180,35 @@ impl VersionsCache {
                 .and_then(|merges| merges.get(project_id).cloned())
                 .flatten(),
         };
-        let kept = self.read.lock().ok().and_then(|read| {
-            let cached = read.get(project_id)?;
-            let fresh = cached.key == key
-                && now.saturating_duration_since(cached.read_at)
-                    < if cached.versions.is_some() {
-                        KEEP_VERSIONS
-                    } else {
-                        RETRY_AFTER
-                    };
-            fresh.then(|| cached.versions.clone())
+        // What is kept for this key, and whether it is still in date.
+        let kept = self.read.lock().ok().and_then(|cached| {
+            let cached = cached.get(project_id)?;
+            (cached.key == key).then(|| (cached.versions.clone(), now < cached.read_again))
         });
-        let versions = match kept {
-            Some(versions) => versions,
-            None => {
-                let versions = match fetch() {
+        let versions = match (kept, read) {
+            (Some((versions, true)), _) => versions,
+            (kept, Read::Kept) => kept.and_then(|(versions, _)| versions),
+            (kept, Read::Fresh) => {
+                let (versions, read_again) = match fetch() {
                     Ok(merged) => {
-                        if let Ok(mut names) = self.names.lock() {
-                            names.insert(project_id.to_string(), merged.project_name);
+                        if !merged.project_name.trim().is_empty() {
+                            if let Ok(mut names) = self.names.lock() {
+                                names.insert(project_id.to_string(), merged.project_name);
+                            }
                         }
-                        Some(merged.versions)
+                        (Some(merged.versions), now + KEEP_VERSIONS)
                     }
                     Err(error) => {
                         eprintln!("[deploy page] versions of {project_id}: {error}");
-                        None
+                        (kept.and_then(|(versions, _)| versions), now + RETRY_AFTER)
                     }
                 };
-                if let Ok(mut read) = self.read.lock() {
-                    read.insert(
+                if let Ok(mut cached) = self.read.lock() {
+                    cached.insert(
                         project_id.to_string(),
                         Cached {
                             key,
-                            read_at: now,
+                            read_again,
                             versions: versions.clone(),
                         },
                     );
@@ -213,12 +234,14 @@ pub fn valid_project_id(project_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// The deploy page of one project.
+/// The deploy page of one project. With `Read::Kept` it never waits on the
+/// coordinator.
 pub fn app_page(
     publishing: &Publishing,
     deployments: &Deployments,
     cache: &VersionsCache,
     project_id: &str,
+    read: Read,
 ) -> Result<AppPage, String> {
     if !valid_project_id(project_id) {
         return Err("the project ID is not valid".to_string());
@@ -229,9 +252,10 @@ pub fn app_page(
         .current
         .as_ref()
         .map(|deploy| deploy.commit_id.clone());
-    let (versions, name) = cache.versions(project_id, current.as_deref(), Instant::now(), || {
-        fetch(project_id)
-    });
+    let (versions, name) =
+        cache.versions(project_id, current.as_deref(), Instant::now(), read, || {
+            fetch(project_id)
+        });
     Ok(page(part, deployment, versions, name.as_deref()))
 }
 
@@ -415,6 +439,8 @@ pub fn slug(name: &str) -> String {
         }
     }
     slug.truncate(SLUG_MAX);
+    // A cut between words leaves no dash at the end.
+    slug.truncate(slug.trim_end_matches('-').len());
     slug
 }
 
@@ -452,10 +478,10 @@ mod tests {
     }
 
     #[test]
-    fn a_slug_cut_at_forty_keeps_what_the_app_did() {
-        // Cut after the dashes are joined, as the app cut it.
+    fn a_slug_cut_at_forty_ends_in_a_letter() {
+        // Cut between words: the dash left at the end goes.
         let name = format!("{} {}", "a".repeat(39), "b".repeat(5));
-        assert_eq!(slug(&name), format!("{}-", "a".repeat(39)));
+        assert_eq!(slug(&name), "a".repeat(39));
     }
 
     #[test]
@@ -524,7 +550,7 @@ mod tests {
         let now = Instant::now();
         let mut asked = 0;
         let mut read = |cache: &VersionsCache, current: Option<&str>, at: Duration| {
-            cache.versions("prj_a", current, now + at, || {
+            cache.versions("prj_a", current, now + at, Read::Fresh, || {
                 asked += 1;
                 Ok(merged("Todo", &["a1"]))
             })
@@ -536,7 +562,11 @@ mod tests {
         read(&cache, Some("a1"), Duration::from_secs(5));
         // A new deploy, then a merge, are read again.
         read(&cache, Some("b2"), Duration::from_secs(10));
-        cache.saw_merges([("prj_a".to_string(), Some("2026-12-13T10:00:00Z".into()))]);
+        cache.saw_projects([(
+            "prj_a".to_string(),
+            "Todo".to_string(),
+            Some("2026-12-13T10:00:00Z".into()),
+        )]);
         read(&cache, Some("b2"), Duration::from_secs(15));
         read(&cache, Some("b2"), Duration::from_secs(20));
         // And at the latest after a while, in case a merge went unseen.
@@ -548,29 +578,63 @@ mod tests {
     fn without_the_coordinator_the_page_has_no_versions() {
         let cache = VersionsCache::default();
         let now = Instant::now();
-        let (versions, name) =
-            cache.versions("prj_a", Some("a1"), now, || Ok(merged("Todo", &["a1"])));
+        let fresh = Read::Fresh;
+        let (versions, name) = cache.versions("prj_a", Some("a1"), now, fresh, || {
+            Ok(merged("Todo", &["a1"]))
+        });
         assert!(versions.is_some());
         assert_eq!(name.as_deref(), Some("Todo"));
         // The coordinator goes away and the deployment changes: no
         // versions, and the name it had is kept.
         let down = || Err::<MergedVersions, _>("connection refused".to_string());
-        let (versions, name) = cache.versions("prj_a", Some("b2"), now, down);
+        let (versions, name) = cache.versions("prj_a", Some("b2"), now, fresh, down);
         assert_eq!(versions, None);
         assert_eq!(name.as_deref(), Some("Todo"));
         // Not asked again at once, but soon.
-        let (versions, _) =
-            cache.versions("prj_a", Some("b2"), now + Duration::from_secs(1), || {
-                panic!("asked again at once")
-            });
+        let soon = now + Duration::from_secs(1);
+        let (versions, _) = cache.versions("prj_a", Some("b2"), soon, fresh, || {
+            panic!("asked again at once")
+        });
         assert_eq!(versions, None);
-        let (versions, _) = cache.versions("prj_a", Some("b2"), now + RETRY_AFTER, || {
+        let later = now + RETRY_AFTER;
+        let (versions, _) = cache.versions("prj_a", Some("b2"), later, fresh, || {
             Ok(merged("Todo", &["b2", "a1"]))
         });
+        assert_eq!(versions.map(|v| v.len()), Some(2));
+        // Going away again with nothing changed keeps the versions read,
+        // and asks again only after a while.
+        let stale = later + KEEP_VERSIONS;
+        let (versions, _) = cache.versions("prj_a", Some("b2"), stale, fresh, down);
+        assert_eq!(versions.map(|v| v.len()), Some(2));
+        let (versions, _) = cache.versions(
+            "prj_a",
+            Some("b2"),
+            stale + Duration::from_secs(1),
+            fresh,
+            || panic!("asked again at once"),
+        );
         assert_eq!(versions.map(|v| v.len()), Some(2));
         // With no versions, the page still answers: unknown, not zero.
         let (_, behind, title) = deploys(Some(&deploy("b2", 1)), &[], None);
         assert_eq!((behind, title.as_deref()), (None, Some("b2")));
+    }
+
+    #[test]
+    fn a_caller_that_must_not_wait_never_asks_the_coordinator() {
+        let cache = VersionsCache::default();
+        let now = Instant::now();
+        let never = || -> Result<MergedVersions, String> { panic!("asked the coordinator") };
+        // The name comes from the host's look at the projects, not a read.
+        cache.saw_projects([("prj_a".to_string(), "Simple To-Do".to_string(), None)]);
+        let (versions, name) = cache.versions("prj_a", None, now, Read::Kept, never);
+        assert_eq!((versions, name.as_deref()), (None, Some("Simple To-Do")));
+        // Once read, what is kept is answered, even out of date.
+        cache.versions("prj_a", None, now, Read::Fresh, || Ok(merged("", &["a1"])));
+        let late = now + KEEP_VERSIONS * 2;
+        let (versions, name) = cache.versions("prj_a", None, late, Read::Kept, never);
+        assert_eq!(versions.map(|v| v.len()), Some(1));
+        // An empty name from a read never replaces a known one.
+        assert_eq!(name.as_deref(), Some("Simple To-Do"));
     }
 
     #[test]
