@@ -197,6 +197,7 @@ impl Shared {
     pub fn restore_deployments(&self) {
         self.wait_for_sweep();
         block_on(self.deployments.restore(self.events.clone()));
+        self.facts.settle();
     }
 
     /// Keeps Caddy in step with what is published, on a server.

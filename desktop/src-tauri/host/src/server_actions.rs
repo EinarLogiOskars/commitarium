@@ -84,10 +84,6 @@ impl Answer {
     }
 }
 
-/// When the facts are sent again after a job: what it started has had time
-/// to come up, or to fail.
-const FACTS_AGAIN: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(90)];
-
 /// The overview's apps, as far as the cards need them.
 #[derive(Deserialize)]
 struct Overview {
@@ -495,16 +491,7 @@ pub fn watch(shared: Arc<Shared>) {
                 thread::spawn(move || {
                     let beating = keep_beating(&client, &run, &job.id);
                     let answer = apply(&shared, &job);
-                    shared.facts_nudge().nudge();
-                    // A deployment is still starting when its job is done:
-                    // tell again once it has had time to come up.
-                    let later = shared.clone();
-                    thread::spawn(move || {
-                        for wait in FACTS_AGAIN {
-                            thread::sleep(wait);
-                            later.facts_nudge().nudge();
-                        }
-                    });
+                    shared.facts_nudge().settle();
                     // Still beating until the coordinator has the answer.
                     report(&client, &run, &job.id, &answer);
                     drop(beating);
