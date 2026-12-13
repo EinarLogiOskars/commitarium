@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,11 +20,21 @@ type Store interface {
 type Service struct {
 	store Store
 	now   func() time.Time
+
+	// mu orders claims, so a request is provisioned once.
+	mu sync.Mutex
+	// holders are the host runs provisioning each request, since the
+	// coordinator started (THIN_CLIENT_PLAN.md, T2).
+	holders map[string]string
 }
 
 func NewService(store Store) *Service {
-	return &Service{store: store, now: func() time.Time { return time.Now().UTC() }}
+	return &Service{store: store, now: func() time.Time { return time.Now().UTC() }, holders: map[string]string{}}
 }
+
+// RestartedWhileProvisioning is why a request fails whose provisioning
+// stopped with the host that ran it.
+const RestartedWhileProvisioning = "The server restarted while installing these packages. Approve again to try again."
 
 func (service *Service) Request(ctx context.Context, request Request) (Request, bool, error) {
 	request.SystemPackages, _ = NormalizePackages(request.SystemPackages)
@@ -54,8 +65,18 @@ func (service *Service) ListByProject(ctx context.Context, projectID string) ([]
 	return service.store.ListByProject(ctx, projectID)
 }
 
+// Approve approves a request, or approves again one that failed, so the
+// host provisions it.
 func (service *Service) Approve(ctx context.Context, id string) (Request, bool, error) {
-	return service.store.Transition(ctx, id, StatusRequested, StatusApproved, map[string]string{}, "", service.now())
+	request, err := service.Get(ctx, id)
+	if err != nil {
+		return Request{}, false, err
+	}
+	from := StatusRequested
+	if request.Status == StatusFailed {
+		from = StatusFailed
+	}
+	return service.store.Transition(ctx, id, from, StatusApproved, map[string]string{}, "", service.now())
 }
 
 // DefaultRejectionReason is recorded when the user declines without saying why.
@@ -82,24 +103,40 @@ func (service *Service) Reject(ctx context.Context, id, reason string) (Request,
 	return service.store.Transition(ctx, id, request.Status, StatusRejected, map[string]string{}, reason, service.now())
 }
 
-func (service *Service) BeginProvisioning(ctx context.Context, id string) (Request, bool, error) {
+// BeginProvisioning hands an approved (or failed) request to a host run,
+// once: anyone else gets ErrConflict. A request still provisioning for a run
+// that is gone, or that this coordinator never heard of, failed with it,
+// and is not provisioned again until the user approves it again.
+func (service *Service) BeginProvisioning(ctx context.Context, id, hostRun string) (Request, bool, error) {
+	if strings.TrimSpace(hostRun) == "" {
+		return Request{}, false, ErrInvalid
+	}
+	service.mu.Lock()
+	defer service.mu.Unlock()
 	request, err := service.Get(ctx, id)
 	if err != nil {
 		return Request{}, false, err
 	}
-	if request.Status == StatusProvisioning {
-		return request, false, nil
+	switch request.Status {
+	case StatusApproved, StatusFailed:
+		claimed, changed, err := service.store.Transition(ctx, id, request.Status, StatusProvisioning, map[string]string{}, "", service.now())
+		if err != nil {
+			return Request{}, false, err
+		}
+		if !changed {
+			return Request{}, false, ErrConflict
+		}
+		service.holders[id] = hostRun
+		return claimed, true, nil
+	case StatusProvisioning:
+		if holder := service.holders[id]; holder != hostRun {
+			delete(service.holders, id)
+			if _, _, err := service.store.Transition(ctx, id, StatusProvisioning, StatusFailed, map[string]string{}, RestartedWhileProvisioning, service.now()); err != nil {
+				return Request{}, false, err
+			}
+		}
 	}
-	// Provisioning may have completed durably before the coordinator could
-	// resume the provider conversation. Let the trusted native command replay
-	// the completion path so that fixed continuation command can be retried.
-	if request.Status == StatusReady {
-		return request, false, nil
-	}
-	if request.Status == StatusFailed {
-		return service.store.Transition(ctx, id, StatusFailed, StatusProvisioning, map[string]string{}, "", service.now())
-	}
-	return service.store.Transition(ctx, id, StatusApproved, StatusProvisioning, map[string]string{}, "", service.now())
+	return Request{}, false, ErrConflict
 }
 
 func (service *Service) Complete(ctx context.Context, id string, resolved map[string]string) (Request, bool, error) {
@@ -124,7 +161,14 @@ func (service *Service) Complete(ctx context.Context, id string, resolved map[st
 			return Request{}, false, ErrInvalid
 		}
 	}
+	service.release(id)
 	return service.store.Transition(ctx, id, StatusProvisioning, StatusReady, resolved, "", service.now())
+}
+
+func (service *Service) release(id string) {
+	service.mu.Lock()
+	delete(service.holders, id)
+	service.mu.Unlock()
 }
 
 func (service *Service) Fail(ctx context.Context, id, detail string) (Request, bool, error) {
@@ -135,6 +179,7 @@ func (service *Service) Fail(ctx context.Context, id, detail string) (Request, b
 	if len(detail) > 1000 {
 		detail = detail[:1000]
 	}
+	service.release(id)
 	return service.store.Transition(ctx, id, StatusProvisioning, StatusFailed, map[string]string{}, detail, service.now())
 }
 

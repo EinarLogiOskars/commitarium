@@ -28,7 +28,7 @@ use crate::profiles::{self, ProfileManager};
 use crate::publishing::{Access as PublishAccess, Publishing};
 use crate::runtime::block_on;
 use crate::server_backups::{ServerBackups, Stack};
-use crate::{bootstrap, disk, docker, environment, preview_check, server_facts};
+use crate::{bootstrap, disk, docker, preview_check, server_facts};
 
 /// How often a quiet stream proves it is alive, and notices a client has gone.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -76,11 +76,27 @@ pub struct Shared {
     gateway: std::sync::OnceLock<(Arc<crate::gateway::Gateway>, u16)>,
     /// Wakes the server's facts to be sent again (`server_facts.rs`).
     facts: server_facts::Nudge,
+    /// How the stack's start went, on a server whose host starts it.
+    stack: std::sync::Mutex<StackState>,
+}
+
+/// How a server's own start of its stack went (THIN_CLIENT_PLAN.md, T2): an
+/// app attaching waits on it rather than starting the stack itself. On this
+/// computer the app starts the stack, and this stays `starting`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum StackState {
+    Starting,
+    Ready,
+    /// The last start failed; the host keeps trying.
+    Failed {
+        error: String,
+    },
 }
 
 impl Shared {
     pub fn new(data_dir: PathBuf, bus: Bus) -> Self {
-        Self {
+        let shared = Self {
             deployments: Deployments::new(&data_dir),
             publishing: Publishing::new(&data_dir),
             backups: ServerBackups::new(&data_dir),
@@ -94,7 +110,33 @@ impl Shared {
             #[cfg(unix)]
             gateway: std::sync::OnceLock::new(),
             facts: server_facts::Nudge::default(),
-        }
+            stack: std::sync::Mutex::new(StackState::Starting),
+        };
+        // An agent that signs in gets its worker with the rest of the stack,
+        // and the work waiting on its login continues, with or without an
+        // app (THIN_CLIENT_PLAN.md, T2).
+        let (events, profiles, updater) = (
+            shared.events.clone(),
+            shared.profiles.clone(),
+            shared.updater.clone(),
+        );
+        shared.profiles.when_connected(move |agent| {
+            let (events, profiles, updater) = (events.clone(), profiles.clone(), updater.clone());
+            let agent = agent.to_string();
+            thread::spawn(move || {
+                if let Err(error) = block_on(docker::stack_up(events, &profiles, &updater)) {
+                    eprintln!("[host] start the stack after {agent} signed in: {error}");
+                }
+                // Even when the stack did not start: the agents list then
+                // drops its "needs sign-in".
+                tell_logged_in(&agent);
+            });
+        });
+        shared
+    }
+
+    pub(crate) fn profiles(&self) -> &ProfileManager {
+        &self.profiles
     }
 
     /// What Mayka is told about the server, or that there is none.
@@ -243,11 +285,30 @@ impl Shared {
                 &self.profiles,
                 &self.updater,
             )) {
-                Ok(_) => return,
-                Err(error) => eprintln!("[host] the stack did not start: {error}"),
+                Ok(_) => {
+                    self.set_stack(StackState::Ready);
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("[host] the stack did not start: {error}");
+                    self.set_stack(StackState::Failed { error });
+                }
             }
             thread::sleep(STACK_RETRY);
         }
+    }
+
+    fn set_stack(&self, state: StackState) {
+        if let Ok(mut stack) = self.stack.lock() {
+            *stack = state;
+        }
+    }
+
+    fn stack_state(&self) -> Result<StackState, String> {
+        self.stack
+            .lock()
+            .map(|stack| stack.clone())
+            .map_err(|_| "the stack's state is unavailable".to_string())
     }
 
     pub(crate) fn wait_for_sweep(&self) {
@@ -262,6 +323,39 @@ impl Shared {
         self.deployments.stop_all();
         preview::stop_all(&self.previews);
         self.profiles.shutdown();
+    }
+}
+
+/// Tells the coordinator an agent signed in again, so work paused on its
+/// login continues (ADR-017). Tried again while the coordinator does not
+/// answer; resuming twice resumes nothing more.
+fn tell_logged_in(agent: &str) {
+    let client = reqwest::Client::new();
+    let mut wait = Duration::from_secs(1);
+    loop {
+        let sent = block_on(
+            client
+                .post(crate::preview::coordinator_url(&format!(
+                    "/api/v1/agents/{agent}/logged-in"
+                )))
+                .bearer_auth(bootstrap::coordinator_token())
+                .timeout(Duration::from_secs(30))
+                .send(),
+        );
+        match sent {
+            Ok(response) if response.status().is_success() => return,
+            Ok(response) if response.status().is_client_error() => {
+                eprintln!(
+                    "[host] the coordinator refused that {agent} signed in: HTTP {}",
+                    response.status()
+                );
+                return;
+            }
+            _ => {
+                thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_secs(30));
+            }
+        }
     }
 }
 
@@ -373,6 +467,7 @@ fn respond_to_get(path: &str, shared: &Shared) -> Reply {
             .to_string(),
         ),
         "/v1/stack/status" => respond_with(docker::stack_status()),
+        "/v1/stack/state" => respond_with(shared.stack_state()),
         "/v1/docker/probe" => respond_with(Ok(docker::docker_probe())),
         "/v1/disk/space" => respond_with(disk::disk_space_probe(&shared.data_dir)),
         "/v1/profiles" => respond_with(block_on(profiles::list_profiles(&shared.profiles))),
@@ -530,11 +625,6 @@ struct StartPreview {
 struct PreviewRequest {
     project_id: String,
     feature_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct EnvironmentRequest {
-    request_id: String,
 }
 
 #[derive(Deserialize)]
@@ -780,12 +870,6 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
             respond_with(Ok(()))
         }
 
-        "/v1/environment/provision" => with_body(body, |request: EnvironmentRequest| {
-            block_on(environment::provision_environment_request(
-                request.request_id,
-                logins,
-            ))
-        }),
         "/v1/preview-check/run" => with_body(body, |check: PreviewCheck| {
             shared.wait_for_sweep();
             block_on(preview_check::run_preview_check(check.check_id))
@@ -885,6 +969,26 @@ pub fn serve(server: Server, access: Access, shared: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_servers_stack_says_how_its_start_went() {
+        assert_eq!(
+            serde_json::to_value(StackState::Starting).unwrap(),
+            serde_json::json!({"state": "starting"})
+        );
+        assert_eq!(
+            serde_json::to_value(StackState::Failed {
+                error: "Docker is not running".into()
+            })
+            .unwrap(),
+            serde_json::json!({"state": "failed", "error": "Docker is not running"})
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Shared::new(dir.path().to_path_buf(), Bus::default());
+        assert_eq!(shared.stack_state().unwrap(), StackState::Starting);
+        shared.set_stack(StackState::Ready);
+        assert_eq!(shared.stack_state().unwrap(), StackState::Ready);
+    }
 
     fn access() -> Access {
         Access::new(

@@ -142,7 +142,11 @@ struct ProfileState {
 struct ProfileManagerInner {
     state: Mutex<ProfileState>,
     next_generation: AtomicU64,
+    /// Runs with an agent's ID when a login of it ends connected.
+    on_connected: std::sync::OnceLock<ConnectedHook>,
 }
+
+type ConnectedHook = Box<dyn Fn(&str) + Send + Sync>;
 
 /// Shared in-memory login-process registry. Credentials themselves are never
 /// stored here; only process handles and non-secret progress state are kept.
@@ -160,7 +164,26 @@ impl ProfileManager {
                     active: HashMap::new(),
                 }),
                 next_generation: AtomicU64::new(1),
+                on_connected: std::sync::OnceLock::new(),
             }),
+        }
+    }
+
+    /// Runs `hook` with an agent's ID each time a login of it ends
+    /// connected (THIN_CLIENT_PLAN.md, T2). Set once.
+    pub fn when_connected(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        let _ = self.inner.on_connected.set(Box::new(hook));
+    }
+
+    /// Records a finished login's final check, then runs the connected hook
+    /// when it connected.
+    fn verified(&self, events: &Events, spec: &ProfileSpec, verified: Profile) {
+        let connected = verified.status == ProfileStatus::Connected;
+        self.transition(events, spec, verified.status, verified.detail);
+        if connected {
+            if let Some(hook) = self.inner.on_connected.get() {
+                hook(&spec.id);
+            }
         }
     }
 
@@ -708,8 +731,7 @@ fn provision_api_key(
             ProfileStatus::Verifying,
             Some(detail("Verifying the provider login.")),
         );
-        let verified = probe_profile(spec);
-        manager.transition(&events, spec, verified.status, verified.detail);
+        manager.verified(&events, spec, probe_profile(spec));
     } else {
         let cancelled = manager
             .active(spec)
@@ -880,8 +902,7 @@ fn finish_subscription(
             ProfileStatus::Verifying,
             Some(detail("Verifying the provider login.")),
         );
-        let verified = probe_profile(spec);
-        manager.transition(events, spec, verified.status, verified.detail);
+        manager.verified(events, spec, probe_profile(spec));
     } else {
         manager.transition(
             events,
@@ -1376,6 +1397,28 @@ mod tests {
         fn send(&self, _name: &'static str, data: String) {
             self.0.lock().unwrap().push(data);
         }
+    }
+
+    #[test]
+    fn a_connected_login_runs_the_hook_once_and_nothing_else_does() {
+        let events = Events::new(Sent::default());
+        let manager = ProfileManager::new();
+        let spec = spec("codex", Provider::Codex);
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let hearing = heard.clone();
+        manager.when_connected(move |agent| hearing.lock().unwrap().push(agent.to_string()));
+
+        manager.verified(&events, &spec, profile(&spec, ProfileStatus::Failed, None));
+        manager.transition(&events, &spec, ProfileStatus::Connected, None);
+        assert!(heard.lock().unwrap().is_empty());
+
+        manager.verified(
+            &events,
+            &spec,
+            profile(&spec, ProfileStatus::Connected, None),
+        );
+        assert_eq!(*heard.lock().unwrap(), ["codex"]);
+        assert_eq!(manager.snapshot(&spec).status, ProfileStatus::Connected);
     }
 
     #[test]

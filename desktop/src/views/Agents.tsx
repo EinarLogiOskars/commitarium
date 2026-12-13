@@ -9,7 +9,6 @@ import {
   disconnectProfile,
   onLoginProgress,
   openExternal,
-  stackUp,
   agentCliStatus,
   onAgentCliStatus,
   type CliStatus,
@@ -17,7 +16,6 @@ import {
   type ProfileStatus,
 } from "../ipc";
 import {
-  agentLoggedIn,
   createAgent,
   deleteAgent,
   getAgentLimits,
@@ -68,17 +66,11 @@ function isActive(status: ProfileStatus): boolean {
   ].includes(status);
 }
 
-/** Once an agent is connected, start its worker with the rest of the stack and
- * let work orders that paused on its expired login continue (ADR-017). */
-export async function afterAgentConnected(agentId: string): Promise<void> {
-  try {
-    await stackUp();
-  } finally {
-    // The work waiting on the agent continues even when starting the rest of
-    // the stack failed; the agents list then drops its "needs sign-in".
-    await agentLoggedIn(agentId);
-    await reloadAgents().catch(() => undefined);
-  }
+/** Once an agent is connected, the host starts its worker with the rest of
+ * the stack and lets work that paused on its expired login continue
+ * (ADR-017); the agents list reloads to drop its "needs sign-in". */
+export function afterAgentConnected(): void {
+  void reloadAgents().catch(() => undefined);
 }
 
 /** The steps of a login in progress: the provider's login page and device
@@ -249,8 +241,7 @@ export function Agents({ onClose, focus }: { onClose: () => void; focus?: "assis
           x.id === p.profileId ? { ...x, status: p.status, detail: p.detail } : x,
         ),
       );
-      if (p.status === "connected")
-        void afterAgentConnected(p.profileId).catch((e) => setError(String(e)));
+      if (p.status === "connected") afterAgentConnected();
     });
     return () => {
       void unlisten.then((fn) => fn());

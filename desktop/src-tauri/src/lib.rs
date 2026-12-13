@@ -5,7 +5,6 @@ mod cli_updates;
 mod coordinator_build;
 mod desktop_services;
 mod docker;
-mod environment;
 mod git_providers;
 mod handoff;
 mod host;
@@ -110,7 +109,6 @@ pub fn run() {
             host::forgejo_address,
             bootstrap::get_forgejo_viewer_status,
             bootstrap::configure_forgejo_viewer,
-            environment::provision_environment_request,
             desktop_services::load_desktop_settings,
             desktop_services::save_desktop_settings,
             desktop_services::confirm_exit,

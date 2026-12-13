@@ -451,7 +451,7 @@ fn list_on_apps_page(shared: &Shared, job: &Job) -> Result<Answer, String> {
 pub fn watch(shared: Arc<Shared>) {
     thread::spawn(move || {
         let client = reqwest::Client::new();
-        let run = host_run();
+        let run = this_run().to_string();
         loop {
             let jobs = match block_on(pending(&client, &run)) {
                 Ok(jobs) => jobs,
@@ -481,8 +481,14 @@ pub fn watch(shared: Arc<Shared>) {
     });
 }
 
-/// This run's name, new each time the host starts.
-fn host_run() -> String {
+/// This run's name, new each time the host starts. A claim the coordinator
+/// hands out once names it: server actions and environment provisioning.
+pub(crate) fn this_run() -> &'static str {
+    static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RUN.get_or_init(new_run)
+}
+
+fn new_run() -> String {
     let mut bytes = [0u8; 16];
     if getrandom::fill(&mut bytes).is_err() {
         // Only ever unique per run: the clock does.

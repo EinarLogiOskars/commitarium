@@ -4,6 +4,7 @@ import {
   launchDockerDesktop,
   onStackProgress,
   stackStart,
+  stackState,
   stackStatus,
   type DockerProbe,
   type ServiceStatus,
@@ -190,28 +191,49 @@ export function useBoot() {
         return;
       }
 
-      // Docker is up. Reconcile every core service and provider worker on each
-      // desktop launch; this is idempotent and also starts a provider that was
-      // connected after the previous stack run. The host reports its steps and
-      // answers once the stack is ready.
+      // Docker is up. A server starts its own stack, and keeps trying: the app
+      // waits for it, or shows the server's own error.
       setPhase("starting");
-      setDetail(
-        connectedServer() ? "Starting your server…" : "Pulling images and starting local services…",
-      );
       advanceProgress(30, 96);
-      const stopListening = onStackProgress((step) => {
-        if (!cancelled) setDetail(step);
-      });
-      try {
-        setWarning(await stackStart());
-      } catch (e) {
-        if (cancelled) return;
-        clearInterval(creep);
-        setDetail(String(e));
-        setPhase("failed");
-        return;
-      } finally {
-        void stopListening.then((stop) => stop());
+      if (connectedServer()) {
+        setDetail("Your server is starting…");
+        for (;;) {
+          let state: Awaited<ReturnType<typeof stackState>> | null = null;
+          try {
+            state = await stackState();
+          } catch {
+            // The server's host may be restarting: look again.
+          }
+          if (cancelled) return;
+          if (state?.state === "ready") break;
+          if (state?.state === "failed") {
+            clearInterval(creep);
+            setDetail(state.error);
+            setPhase("failed");
+            return;
+          }
+          await wait(POLL_MS);
+          if (cancelled) return;
+        }
+      } else {
+        // On this computer, reconcile every core service and provider worker
+        // on each launch; this is idempotent. The host reports its steps and
+        // answers once the stack is ready.
+        setDetail("Pulling images and starting local services…");
+        const stopListening = onStackProgress((step) => {
+          if (!cancelled) setDetail(step);
+        });
+        try {
+          setWarning(await stackStart());
+        } catch (e) {
+          if (cancelled) return;
+          clearInterval(creep);
+          setDetail(String(e));
+          setPhase("failed");
+          return;
+        } finally {
+          void stopListening.then((stop) => stop());
+        }
       }
       if (cancelled) return;
 

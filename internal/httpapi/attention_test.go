@@ -33,7 +33,7 @@ func (service *attentionEnvironmentService) Approve(context.Context, string) (pr
 func (service *attentionEnvironmentService) Reject(context.Context, string, string) (projectenvironment.Request, bool, error) {
 	return projectenvironment.Request{}, false, nil
 }
-func (service *attentionEnvironmentService) BeginProvisioning(context.Context, string) (projectenvironment.Request, bool, error) {
+func (service *attentionEnvironmentService) BeginProvisioning(context.Context, string, string) (projectenvironment.Request, bool, error) {
 	return projectenvironment.Request{}, false, nil
 }
 func (service *attentionEnvironmentService) Complete(context.Context, string, map[string]string) (projectenvironment.Request, bool, error) {

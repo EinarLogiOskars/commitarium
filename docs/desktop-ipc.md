@@ -100,6 +100,10 @@ Long work is one long request, with no progress stream yet.
 - `GET /v1/stack/status -> ServiceStatus[]` — one current row per Compose
   service, ordered by service name. If Compose briefly exposes both sides of a
   container replacement, the running/healthy row wins.
+- `GET /v1/stack/state -> {state: "starting" | "ready" | "failed", error?}` —
+  how a server's own start of its stack went. The server's host starts its
+  stack itself and keeps trying; an app attaching to a server waits on this
+  instead of starting the stack. On this computer the app starts the stack.
 
 Routes behind the forwarders:
 
@@ -111,7 +115,6 @@ Routes behind the forwarders:
 | `verify_profile`, `disconnect_profile` | `POST /v1/profiles/verify`, `/disconnect` |
 | `start_preview`, `stop_preview`, `reset_preview_data` | `POST /v1/previews/start`, `/stop`, `/reset` |
 | `get_preview_status`, `get_preview_logs` | `POST /v1/previews/status`, `/logs` |
-| `provision_environment_request` | `POST /v1/environment/provision` |
 | `run_preview_check` | `POST /v1/preview-check/run` |
 | `agent_cli_status` | `GET /v1/agents/cli-status` (an empty list when the host cannot be reached) |
 | `get_forgejo_viewer_status`, `configure_forgejo_viewer` | `GET`, `POST /v1/forgejo/viewer` |
@@ -177,12 +180,14 @@ its startup display from observed Docker and service-health milestones.
 These commands are the native half of the project-environment and isolated
 validation boundary. The backend implementation lands before its frontend.
 
-- `provision_environment_request(requestId) -> EnvironmentProvisionResult`
-  fetches one already-approved request from the coordinator, rebuilds the fixed
-  Codex and Claude derivative images from the durable approved package union,
-  uses that environment for workers and validation, recreates connected
-  workers, and reports resolved Debian versions. The renderer supplies only
-  the opaque request ID.
+- The host provisions every approved environment request by itself: it
+  claims one from the coordinator for its run, rebuilds the fixed Codex and
+  Claude derivative images from the durable approved package union, uses that
+  environment for workers and validation, recreates connected workers, and
+  reports resolved Debian versions. There is no command for it.
+- When an agent's login ends connected, the host starts the stack (for the
+  agent's worker) and tells the coordinator `POST
+  /api/v1/agents/{id}/logged-in`, with or without an app.
 - `run_preview_check(checkId) -> {check_id, status}` claims one preview check
   (ADR-028), fetches its exact commit from the internal Forgejo, validates and
   rewrites its compose file as a preview does, builds and starts it as the
@@ -216,11 +221,9 @@ The renderer integration should:
 Environment provisioning is installation-wide in the current shared-worker
 topology. The UI should describe approval as adding the packages to all real
 agent and validation containers, not as changing the user's host system.
-After `stack_update`, replay `provision_environment_request` with the newest
-`ready` request when any approved packages exist. The native command accepts
-that terminal request deliberately: it rebuilds the derivative environment
-from the newly selected base images and idempotently retries the fixed resume
-message. Base-image pulls always bypass the local derivative overlay.
+After `stack_update`, the host rebuilds the derivative environment from the
+newly selected base images and the approved package union. Base-image pulls
+always bypass the local derivative overlay.
 
 ```ts
 type EnvironmentRequest = {
@@ -238,13 +241,6 @@ type EnvironmentRequest = {
   requested_at: string;
   updated_at: string;
   completed_at?: string;
-};
-
-type EnvironmentProvisionResult = {
-  request: EnvironmentRequest;
-  resolved_packages: Record<string, string>;
-  codex_image: string;
-  claude_image: string;
 };
 
 type ValidationCommandResult = {

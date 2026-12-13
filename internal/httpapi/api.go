@@ -210,7 +210,7 @@ type ProjectEnvironmentService interface {
 	ListByProject(context.Context, string) ([]projectenvironment.Request, error)
 	Approve(context.Context, string) (projectenvironment.Request, bool, error)
 	Reject(context.Context, string, string) (projectenvironment.Request, bool, error)
-	BeginProvisioning(context.Context, string) (projectenvironment.Request, bool, error)
+	BeginProvisioning(context.Context, string, string) (projectenvironment.Request, bool, error)
 	Complete(context.Context, string, map[string]string) (projectenvironment.Request, bool, error)
 	Fail(context.Context, string, string) (projectenvironment.Request, bool, error)
 	ApprovedPackages(context.Context) ([]string, error)

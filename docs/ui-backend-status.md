@@ -207,11 +207,9 @@ Safe UI capabilities:
   command invoked by the renderer.
 - When an implementation attempt returns an environment request, list it from
   the project environment-request route. Approval is a coordinator action;
-  native provisioning is then invoked with only `requestId`. Rejection needs a
-  short user reason. Both outcomes resume the same lead conversation. After a
-  stack image update, replay native provisioning with the newest `ready`
-  request when approved packages exist so the derivative images use the new
-  base; that replay is intentionally idempotent.
+  the host then provisions the request by itself, and approving a failed
+  request again tries again. Rejection needs a short user reason. Both
+  outcomes resume the same lead conversation.
 - At the merge gate, list the run's validation jobs; the host runs every
   pending one by itself. Render per-command exit status, bounded output,
   duration, and the final `passed`/`failed` state. A merge that finds no job

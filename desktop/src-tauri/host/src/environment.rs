@@ -208,9 +208,17 @@ async fn response_json<T: for<'de> Deserialize<'de>>(
         .map_err(|e| format!("decode coordinator response: {e}"))
 }
 
+/// Provisions an approved request (THIN_CLIENT_PLAN.md, T2): this host run
+/// claims it from the coordinator, which hands it out once, rebuilds the
+/// images, and reports how it went. Any client may approve; nothing here
+/// waits for one.
+/// How long completing is tried before giving up: about ten minutes.
+const COMPLETE_RETRY_LIMIT: Duration = Duration::from_secs(300);
+
 pub async fn provision_environment_request(
     request_id: String,
     manager: &profiles::ProfileManager,
+    host_run: &str,
 ) -> Result<EnvironmentProvisionResult, String> {
     if !safe_id(&request_id) {
         return Err("environment request ID is invalid".into());
@@ -222,14 +230,14 @@ pub async fn provision_environment_request(
                 "/api/v1/environment-requests/{request_id}/provision"
             )))
             .bearer_auth(crate::bootstrap::coordinator_token())
-            .body(Vec::new())
+            .json(&serde_json::json!({ "host_run": host_run }))
             .send()
             .await
             .map_err(|e| format!("begin environment provisioning: {e}"))?,
     )
     .await?;
     if spec.request.id != request_id
-        || (spec.request.status != "provisioning" && spec.request.status != "ready")
+        || spec.request.status != "provisioning"
         || spec.approved_packages.is_empty()
         || spec
             .approved_packages
@@ -262,8 +270,11 @@ pub async fn provision_environment_request(
         }
     };
 
-    let request: EnvironmentRequest = response_json(
-        client
+    // Completing again only resumes the lead again, so it is tried until the
+    // lead hears of it.
+    let mut wait = Duration::from_secs(1);
+    let request: EnvironmentRequest = loop {
+        let sent = client
             .post(coordinator_url(&format!(
                 "/api/v1/environment-requests/{request_id}/complete"
             )))
@@ -272,10 +283,32 @@ pub async fn provision_environment_request(
                 resolved_packages: &resolved,
             })
             .send()
-            .await
-            .map_err(|e| format!("record completed environment provisioning: {e}"))?,
-    )
-    .await?;
+            .await;
+        match sent {
+            Ok(response) if response.status().is_success() => {
+                break response_json(response).await?
+            }
+            Ok(response)
+                if response.status().is_client_error()
+                    && response.status() != reqwest::StatusCode::CONFLICT =>
+            {
+                return Err(format!(
+                    "record completed environment provisioning: HTTP {}",
+                    response.status()
+                ));
+            }
+            _ if wait > COMPLETE_RETRY_LIMIT => {
+                return Err(
+                    "record completed environment provisioning: the coordinator did not take it"
+                        .into(),
+                );
+            }
+            _ => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+        }
+    };
     Ok(EnvironmentProvisionResult {
         request,
         resolved_packages: resolved,
