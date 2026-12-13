@@ -77,7 +77,6 @@ pub fn serve(data_dir: PathBuf) -> Result<(), String> {
     let gateway_dir = data_dir.clone();
     let shared = Arc::new(Shared::new(data_dir.clone(), Bus::default()));
     shared.begin_background_work();
-    jobs::watch(shared.clone());
     let access = Access::new(
         Launch {
             token,
@@ -106,9 +105,11 @@ pub fn serve(data_dir: PathBuf) -> Result<(), String> {
         },
     )?;
     shared.use_gateway(gateway.clone(), gateway_port);
-    // Once it knows it is a server.
+    // Once it knows it is a server: a merge must never redeploy here as if
+    // on the user's computer.
     crate::server_facts::publish(shared.clone());
     crate::server_actions::watch(shared.clone());
+    jobs::watch(shared.clone());
     let listener = block_on(tokio::net::TcpListener::bind(("0.0.0.0", gateway_port)))
         .map_err(|e| format!("open port {gateway_port}: {e}"))?;
     spawn(async move {

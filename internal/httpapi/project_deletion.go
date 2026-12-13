@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -63,5 +64,20 @@ func (api *API) deleteProjectHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// The host removes its previews, its deployment and their data
+	// (THIN_CLIENT_PLAN.md, T2). A retry with the same key queues it again
+	// if this failed, and queues nothing more if it did not.
+	if forgetter, ok := api.conversations.(hostForgetter); ok {
+		if err := forgetter.ForgetProjectOnHost(r.Context(), projectID); err != nil {
+			log.Printf("queue the host's part of deleting project %q: %v", projectID, err)
+			writeError(w, http.StatusServiceUnavailable, "project_deletion_unavailable", "project deletion is temporarily unavailable; retry with the same Idempotency-Key")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, result, "project deletion")
+}
+
+// hostForgetter queues the host's part of deleting a project.
+type hostForgetter interface {
+	ForgetProjectOnHost(ctx context.Context, projectID string) error
 }

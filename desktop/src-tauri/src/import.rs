@@ -476,7 +476,7 @@ pub fn get_project_source(app: AppHandle, project_id: String) -> Result<Option<S
 }
 
 /// Delete a project through the coordinator, then forget only its trusted
-/// host-side source mapping. If the local write fails, retrying the same key
+/// source mapping on this computer. If the local write fails, retrying the same key
 /// replays coordinator success and repairs this final host-only step.
 #[tauri::command]
 pub async fn delete_project(
@@ -528,13 +528,9 @@ pub async fn delete_project(
             body
         ));
     }
+    // The host removes the project's previews and deployment by itself: the
+    // coordinator queues that for it.
     let result = serde_json::from_str(&body).map_err(|e| format!("parse project deletion: {e}"))?;
-    crate::host::post(
-        &app,
-        "/v1/previews/delete-project",
-        serde_json::json!({ "project_id": project_id.trim() }),
-    )
-    .await?;
     remove_source(&app, project_id.trim())?;
     crate::handoff::project::remove_project_handoff_state(&app, project_id.trim())?;
     crate::git_providers::remove_project_remote_state(&app, project_id.trim())?;

@@ -35,6 +35,9 @@ const (
 	// maxOutcomeBytes bounds what a server card's result keeps of the
 	// host's answer.
 	maxOutcomeBytes = 2000
+	// maxCardlessAttempts bounds the tries of a job with no card, such as
+	// forgetting a deleted project, which is safe to run again.
+	maxCardlessAttempts = 5
 )
 
 // hostTexts are why the coordinator ended a card, in words for where the
@@ -131,6 +134,22 @@ func (service *Service) queueApplying(scope, chat string, actions []Action) {
 	}
 }
 
+// ForgetProject is the host's job for a deleted project: its previews, its
+// deployment, and their data go (THIN_CLIENT_PLAN.md, T2). It has no card.
+const ForgetProject = "forget_project"
+
+// ForgetProjectOnHost queues the host's part of deleting a project. A
+// repeat of the same delete queues nothing more.
+func (service *Service) ForgetProjectOnHost(_ context.Context, projectID string) error {
+	err := service.serverActions.Add(serveractions.Job{
+		ID: "forget:" + projectID, Type: ForgetProject, ProjectID: projectID,
+	}, service.now())
+	if err != nil && !errors.Is(err, serveractions.ErrConflict) {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 // ApplyOnHost hands a server card the user approved to the host. It waits,
 // applying, until the host reports how it went.
 func (service *Service) ApplyOnHost(ctx context.Context, scope, actionID string) (Conversation, error) {
@@ -191,7 +210,11 @@ func (service *Service) pendingServerActions() ([]serveractions.Job, error) {
 		return nil, ErrUnavailable
 	}
 	pending := []serveractions.Job{}
+	now := service.now()
 	for _, job := range jobs {
+		if job.NotBefore != nil && now.Before(*job.NotBefore) {
+			continue
+		}
 		if job.Status == serveractions.Pending {
 			pending = append(pending, job)
 		}
@@ -272,7 +295,8 @@ func (service *Service) sweepServerActions(ctx context.Context, hostRun string) 
 			reason = texts.restarted
 		case job.Status == serveractions.Claimed && now.Sub(lastBeat(job, service.started)) > heartbeatLimit:
 			reason = texts.stopped
-		case job.Status == serveractions.Pending && now.Sub(job.CreatedAt) > serverWaitLimit:
+		case job.Status == serveractions.Pending && job.Scope != "" && now.Sub(job.CreatedAt) > serverWaitLimit:
+			// A job with no card waits for the host however long it takes.
 			reason = texts.notRunning
 		}
 		if reason != "" {
@@ -309,6 +333,23 @@ func (service *Service) recordServerAction(_ context.Context, job serveractions.
 		return ErrInvalid
 	}
 	now := service.now()
+	if job.Scope == "" {
+		// A job with no card, such as forgetting a deleted project: nothing
+		// shows how it went but the log. It is safe to run again, so one that
+		// failed is queued again, a while later, a few times.
+		if job.Result.Failed {
+			log.Printf("server action %s (try %d): %s", job.ID, job.Attempts+1, job.Result.Outcome)
+		}
+		if !job.Result.Failed || job.Attempts+1 >= maxCardlessAttempts {
+			return service.serverActions.Remove(job.ID, true, now)
+		}
+		due := now.Add(time.Duration(job.Attempts+1) * time.Minute)
+		if _, err := service.serverActions.Requeue(job.ID, due, now); err != nil &&
+			!errors.Is(err, serveractions.ErrConflict) && !errors.Is(err, serveractions.ErrNotFound) {
+			return err
+		}
+		return nil
+	}
 	stored, done, err := service.open(job.Scope, job.Chat)
 	if err != nil {
 		return err

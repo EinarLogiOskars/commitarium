@@ -1176,10 +1176,6 @@ export const agentCliStatus = (): Promise<CliStatus[]> => invoke("agent_cli_stat
 export const onAgentCliStatus = (handler: (statuses: CliStatus[]) => void): Promise<UnlistenFn> =>
   listen<CliStatus[]>("agent_cli_status", (event) => handler(event.payload));
 
-/** Remove the previews of the project's sessions that are no longer open. */
-export const pruneSessionPreviews = (projectId: string, openSessions: string[]): Promise<void> =>
-  invoke("prune_session_previews", { projectId, openSessions });
-
 // --- Coordinator freshness (development) ---
 // Running from source, the coordinator image is built locally; after a pull
 // it can be older than the code the desktop expects.

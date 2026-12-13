@@ -13,6 +13,93 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 )
 
+// Deleting a project queues one job for the host, with no card: a repeat
+// of the delete queues none, and its result touches no chat.
+func TestForgettingAProjectIsOneJobWithNoCard(t *testing.T) {
+	service, _ := newTestService(t)
+	for range 2 {
+		if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := service.PendingServerActions(t.Context(), "run-1", 0)
+	if err != nil || len(jobs) != 1 || jobs[0].ID != "forget:prj_gone" || jobs[0].Type != ForgetProject ||
+		jobs[0].ProjectID != "prj_gone" || jobs[0].Scope != "" {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+	if _, err := service.ClaimServerAction(t.Context(), jobs[0].ID, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.FinishServerAction(t.Context(), jobs[0].ID, "run-1", serveractions.Result{Outcome: "Removed."}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := service.serverActions.List(); err != nil || len(left) != 0 {
+		t.Fatalf("left = %+v, %v", left, err)
+	}
+	if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := service.serverActions.List(); len(left) != 0 {
+		t.Fatalf("queued again: %+v", left)
+	}
+}
+
+// A forget job that failed, or was cut off by a restart, is queued again a
+// while later, a few times; it never times out waiting for the host.
+func TestAFailedForgetJobIsTriedAgain(t *testing.T) {
+	service, _ := newTestService(t)
+	now := time.Now().UTC()
+	service.now = func() time.Time { return now }
+	if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := range maxCardlessAttempts {
+		jobs, err := service.PendingServerActions(t.Context(), "run-1", 0)
+		if err != nil || len(jobs) != 1 || jobs[0].Attempts != attempt {
+			t.Fatalf("try %d: jobs = %+v, %v", attempt, jobs, err)
+		}
+		if _, err := service.ClaimServerAction(t.Context(), jobs[0].ID, "run-1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.FinishServerAction(t.Context(), jobs[0].ID, "run-1", serveractions.Result{Outcome: "Docker is down.", Failed: true}); err != nil {
+			t.Fatal(err)
+		}
+		if jobs, _ := service.PendingServerActions(t.Context(), "run-1", 0); len(jobs) != 0 {
+			t.Fatalf("try %d: handed out again at once: %+v", attempt, jobs)
+		}
+		// Later than the wait, and than the hour a card waits.
+		now = now.Add(2 * serverWaitLimit)
+	}
+	if jobs, err := service.serverActions.List(); err != nil || len(jobs) != 0 {
+		t.Fatalf("after the last try = %+v, %v", jobs, err)
+	}
+}
+
+// Recording the same failed forget job twice queues it again once.
+func TestAFailedForgetJobRecordedTwiceIsQueuedOnce(t *testing.T) {
+	service, _ := newTestService(t)
+	if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+		t.Fatal(err)
+	}
+	now := service.now()
+	if _, err := service.serverActions.Claim("forget:prj_gone", "run-1", now); err != nil {
+		t.Fatal(err)
+	}
+	done, err := service.serverActions.Finish("forget:prj_gone", "run-1", serveractions.Result{Outcome: "Docker is down.", Failed: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := service.recordServerAction(t.Context(), done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := service.serverActions.List()
+	if err != nil || len(jobs) != 1 || jobs[0].Status != serveractions.Pending || jobs[0].Attempts != 1 {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+}
+
 // proposeCards ends a turn on the user's message with these cards.
 func proposeCards(t *testing.T, service *Service, worker *workerStub, actions ...featureartifact.AssistantAction) Conversation {
 	t.Helper()

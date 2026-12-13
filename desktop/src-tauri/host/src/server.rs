@@ -34,7 +34,7 @@ use crate::{bootstrap, disk, docker, environment, preview_check, server_facts};
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// Raised when an app and a host of different versions can no longer work
 /// together. A client that does not match still reaches `/v1/host/update`.
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 /// How long a service waits before starting the stack again.
 const STACK_RETRY: Duration = Duration::from_secs(30);
 /// More than any request needs: the longest is a project's open sessions.
@@ -119,6 +119,24 @@ impl Shared {
 
     pub(crate) fn events(&self) -> Events {
         self.events.clone()
+    }
+
+    pub(crate) fn previews_ref(&self) -> &PreviewManager {
+        &self.previews
+    }
+
+    /// Removes a deleted project's previews, its deployment, and their data.
+    pub(crate) fn forget_project(&self, project_id: &str) -> Result<(), String> {
+        self.wait_for_sweep();
+        block_on(
+            self.deployments
+                .forget(self.events(), project_id.to_string()),
+        )?;
+        block_on(preview::delete_project_data(
+            &self.events(),
+            self.previews.clone(),
+            project_id,
+        ))
     }
 
     #[cfg(unix)]
@@ -515,12 +533,6 @@ struct PreviewRequest {
 }
 
 #[derive(Deserialize)]
-struct PrunePreviews {
-    project_id: String,
-    open_sessions: Vec<String>,
-}
-
-#[derive(Deserialize)]
 struct EnvironmentRequest {
     request_id: String,
 }
@@ -758,14 +770,6 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
                 reset.project_id,
             ))
         }),
-        "/v1/previews/prune" => with_body(body, |prune: PrunePreviews| {
-            block_on(preview::prune_session_previews(
-                events(),
-                previews,
-                prune.project_id,
-                prune.open_sessions,
-            ))
-        }),
         "/v1/previews/status" => with_body(body, |asked: PreviewRequest| {
             preview::get_preview_status(previews, asked.project_id, asked.feature_id)
         }),
@@ -774,19 +778,6 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
                 previews,
                 asked.project_id,
                 asked.feature_id,
-            ))
-        }),
-        "/v1/previews/delete-project" => with_body(body, |project: ProjectRequest| {
-            // Its deployment, the real app on this computer, goes with it.
-            block_on(
-                shared
-                    .deployments
-                    .forget(events(), project.project_id.clone()),
-            )?;
-            block_on(preview::delete_project_data(
-                &events(),
-                previews.clone(),
-                &project.project_id,
             ))
         }),
         "/v1/previews/stop-all" => {

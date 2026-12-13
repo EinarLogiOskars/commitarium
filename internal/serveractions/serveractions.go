@@ -69,6 +69,10 @@ type Job struct {
 	// host to hand it back for approval rather than move or drop an
 	// address of the app.
 	KeepAddress bool `json:"keep_address,omitempty"`
+	// Attempts counts the earlier tries of a job with no card, queued again
+	// after it failed; it is not handed out before NotBefore.
+	Attempts  int        `json:"attempts,omitempty"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
 
 	Status Status `json:"status"`
 	// HostRun is the host run that claimed it.
@@ -209,6 +213,22 @@ func (store *Store) Finish(id, hostRun string, result Result, now time.Time) (Jo
 		}
 		result.FromHost = hostRun != ""
 		job.Status, job.Result, job.UpdatedAt = Done, &result, now.UTC()
+		return nil
+	})
+}
+
+// Requeue queues a finished job with no card again, not before notBefore,
+// counting the try. It acts only while the job is still done, so recording
+// the same result twice queues it once.
+func (store *Store) Requeue(id string, notBefore, now time.Time) (Job, error) {
+	return store.move(id, now, func(job *Job) error {
+		if job.Status != Done {
+			return ErrConflict
+		}
+		due := notBefore.UTC()
+		job.Status, job.HostRun, job.Result = Pending, "", nil
+		job.Attempts++
+		job.NotBefore, job.UpdatedAt = &due, now.UTC()
 		return nil
 	})
 }

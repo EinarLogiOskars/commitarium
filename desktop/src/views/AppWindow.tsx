@@ -100,9 +100,11 @@ export function AppWindow({
     };
   }, [projectId, preview, start]);
 
-  // Work that merges reaches the app: rebuild it from the new head. Its data
-  // volumes are kept. The work fixing the app's setup is followed too. An app
-  // stopped by the user stays stopped; its next run builds the new head.
+  // The host moves the real app to work that merges while it is up, with or
+  // without this window. A preview window rebuilds its preview from the new
+  // head itself, keeping its data. The work fixing the app's setup is
+  // followed too. An app stopped by the user stays stopped; its next run
+  // builds the new head.
   const app = !!project?.app;
   const stopped = isStopped(status, starting, error);
   const merged = useRef<Set<string> | null>(null);
@@ -121,7 +123,9 @@ export function AppWindow({
         const done = new Set(features.filter((f) => f.state === "completed").map((f) => f.id));
         const seen = merged.current;
         merged.current = done;
-        if (app && !stopped && seen && [...done].some((id) => !seen.has(id))) void start();
+        if (preview && app && !stopped && seen && [...done].some((id) => !seen.has(id))) {
+          void start();
+        }
       } catch {
         // The next look tries again.
       }
@@ -129,7 +133,7 @@ export function AppWindow({
     void look();
     const timer = setInterval(() => void look(), MERGE_POLL_MS);
     return () => clearInterval(timer);
-  }, [projectId, start, app, stopped]);
+  }, [projectId, start, app, stopped, preview]);
 
   // While the app is still being built, the window says how far along it is:
   // on the waiting screen until its P0 items are done, then in a corner over

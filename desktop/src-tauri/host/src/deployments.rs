@@ -4,7 +4,8 @@
 //!
 //! On this computer the same stack is the user's real app (HELPERS_PLAN.md,
 //! H7): it follows the default branch, started when its window opens and
-//! moved to the new head when work merges, and stops when the app quits.
+//! moved to the new head when work merges while it is up (`lifecycle.rs`),
+//! and stops when the app quits.
 //! Only a server starts its deployments again by itself.
 
 use crate::events::Events;
@@ -146,6 +147,14 @@ impl Deployments {
             }
         }
         self.deploy(events, project_id, Some(head)).await
+    }
+
+    /// Whether the project's deployment is starting or running.
+    pub fn is_up(&self, project_id: &str) -> bool {
+        preview::deployment_status(&self.manager, project_id)
+            .ok()
+            .flatten()
+            .is_some_and(|status| status.is_up())
     }
 
     /// Stops a deployment and forgets it, for a project being deleted, which
