@@ -59,6 +59,14 @@ pub struct Deployment {
     status: Option<PreviewStatus>,
 }
 
+/// One project's deployment, for its deploy page (`deploy_page.rs`).
+pub struct DeploymentOf {
+    pub current: Option<Deploy>,
+    /// Newest first.
+    pub history: Vec<Deploy>,
+    pub status: Option<PreviewStatus>,
+}
+
 #[derive(Clone)]
 pub struct Deployments {
     manager: PreviewManager,
@@ -199,6 +207,17 @@ impl Deployments {
                 })
             })
             .collect()
+    }
+
+    /// One project's deployment: what is deployed, every deploy newest
+    /// first, and the running copy's state. Empty when never deployed.
+    pub fn of(&self, project_id: &str) -> Result<DeploymentOf, String> {
+        let record = self.read()?.remove(project_id).unwrap_or_default();
+        Ok(DeploymentOf {
+            current: record.current,
+            history: record.history,
+            status: preview::deployment_status(&self.manager, project_id)?,
+        })
     }
 
     /// The local port of each running deployment, by project.

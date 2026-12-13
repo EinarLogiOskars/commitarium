@@ -19,6 +19,7 @@ type recordingWorkspaceService struct {
 	featureID      string
 	result         workspace.Workspace
 	projectHandoff workspace.ProjectHandoff
+	mergedVersions workspace.MergedVersions
 	created        bool
 	err            error
 }

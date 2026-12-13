@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withDefaults, type PublishingOverview } from "./ipc";
+import { hasCode, hostAnswer, HostError, withDefaults, type PublishingOverview } from "./ipc";
 
 const provider = {
   issuer: "https://auth.example.com/application/o/commitarium/",
@@ -77,5 +77,29 @@ describe("withDefaults", () => {
       },
     ];
     expect(withDefaults({ domain: "a.is", domains }).domains).toBe(domains);
+  });
+});
+
+describe("hostAnswer", () => {
+  const answer = (status: number, body: unknown) =>
+    hostAnswer(new Response(JSON.stringify(body), { status }));
+
+  it("keeps a refusal's code, for the app to match instead of the words", async () => {
+    const refused = await answer(409, { error: "choose a password", code: "needs_password" }).catch(
+      (e: unknown) => e,
+    );
+    expect(refused).toBeInstanceOf(HostError);
+    expect((refused as Error).message).toBe("choose a password");
+    expect(hasCode(refused, "needs_password")).toBe(true);
+  });
+
+  it("gives no code to any other error", async () => {
+    const failed = await answer(500, { error: "disk full" }).catch((e: unknown) => e);
+    expect(hasCode(failed, "needs_password")).toBe(false);
+    expect(hasCode(new Error("needs_password"), "needs_password")).toBe(false);
+  });
+
+  it("answers the body when it worked", async () => {
+    await expect(answer(200, { behind: 2 })).resolves.toEqual({ behind: 2 });
   });
 });

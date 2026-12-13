@@ -61,14 +61,14 @@ const hostGet = async <T>(path: string): Promise<T> => {
 /** The host's JSON answer. A host that is restarting, or a server in the
  * middle of an update, may answer with something else for a moment: that is
  * said in words, not as a parsing error. */
-const hostAnswer = async <T>(response: Response): Promise<T> => {
+export const hostAnswer = async <T>(response: Response): Promise<T> => {
   // The bridge answers an empty 502 when the server itself does not.
   if (response.status === 502 && connectedServer()) {
     const hint = throughTailscale() ? ` ${TAILSCALE_HINT}` : "";
     throw new Error(`Commitarium can't reach the server right now.${hint}`);
   }
   const text = await response.text();
-  let body: { error?: string } | null;
+  let body: { error?: string; code?: string } | null;
   try {
     body = JSON.parse(text);
   } catch {
@@ -76,9 +76,23 @@ const hostAnswer = async <T>(response: Response): Promise<T> => {
       "The server didn't answer properly. It may be restarting; try again in a moment.",
     );
   }
-  if (!response.ok) throw new Error(body?.error ?? `host error ${response.status}`);
+  if (!response.ok) throw new HostError(body?.error ?? `host error ${response.status}`, body?.code);
   return body as T;
 };
+
+/** A host's refusal. `code` is set for one a client acts on, such as
+ * `needs_password`: match it, not the words. */
+export class HostError extends Error {
+  readonly code: string | undefined;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Whether `error` is the host's refusal with this code. */
+export const hasCode = (error: unknown, code: string): boolean =>
+  error instanceof HostError && error.code === code;
 
 const hostPost = async <T>(path: string, payload?: unknown): Promise<T> => {
   const { url, token } = await invoke<{ url: string; token: string }>("host_connection");
@@ -237,6 +251,56 @@ export interface AuthentikStatus {
 }
 
 export const deployments = (): Promise<Deployment[]> => hostGet("/v1/deployments");
+
+export type DeployState = "running" | "starting" | "failed" | "stopped";
+
+/** A version merged work left on the default branch. */
+export interface MergedVersion {
+  commit_id: string;
+  /** The work order that merged it. */
+  title: string;
+  merged_at: string;
+}
+
+/** An earlier deploy, named after its version. */
+export interface EarlierDeploy extends Deploy {
+  title: string;
+}
+
+/** Everything a project's deploy page shows, worked out by the host
+ * (THIN_CLIENT_PLAN.md, T3). */
+export interface DeployPage {
+  deployment: {
+    current: Deploy | null;
+    status: PreviewStatus | null;
+    state: DeployState;
+    /** Why it did not start, when it failed. */
+    failure: string | null;
+  };
+  published: PublishedApp | null;
+  reach: Reach;
+  /** Where a new address goes: the first domain, or the Tailscale name once
+   * it is ready; null while there is none. */
+  place_domain: string | null;
+  /** The server's domains; none on the private network. */
+  domains: DomainShown[];
+  /** On the private network, its apps page. */
+  tailnet_apps_page: AppsPage | null;
+  /** The address a new app is offered. */
+  suggested: { domain: string; name: string; www: boolean };
+  /** Newest first; null when the server could not read them. */
+  versions: MergedVersion[] | null;
+  /** Earlier deploys, without the current version, each once, at most five. */
+  history: EarlierDeploy[];
+  /** Merged versions newer than the deployed one; null when unknown. */
+  behind: number | null;
+  /** What the deployed version is called. */
+  current_title: string | null;
+}
+
+/** A server only. */
+export const deployPage = (projectId: string): Promise<DeployPage> =>
+  hostGet(`/v1/publishing/app?project_id=${encodeURIComponent(projectId)}`);
 /** The default branch's head unless a commit is named. */
 export const deploy = (projectId: string, commitId?: string): Promise<PreviewStatus> =>
   hostPost("/v1/deployments/deploy", { project_id: projectId, commit_id: commitId ?? null });
@@ -347,9 +411,20 @@ export const publishApp = (
     ...(placing.www === undefined ? {} : { www: placing.www }),
     ...(placing.aliases === undefined ? {} : { aliases: placing.aliases }),
   });
-export const setAppPassword = (projectId: string, password: string): Promise<void> =>
-  hostPost("/v1/publishing/password", { project_id: projectId, password });
-/** Making an app private again uses the password it had. */
+/** With `makePrivate`, the app is also made open only with this password,
+ * in the same change. */
+export const setAppPassword = (
+  projectId: string,
+  password: string,
+  makePrivate = false,
+): Promise<void> =>
+  hostPost("/v1/publishing/password", {
+    project_id: projectId,
+    password,
+    make_private: makePrivate,
+  });
+/** Making an app private again uses the password it had. One that never
+ * had one is refused with the code `needs_password` (see `hasCode`). */
 export const setAppAccess = (projectId: string, access: Access): Promise<void> =>
   hostPost("/v1/publishing/access", { project_id: projectId, access });
 /** Null for a password set before passwords were kept. */

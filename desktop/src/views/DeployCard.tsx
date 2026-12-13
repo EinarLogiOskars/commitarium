@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { getWorkspace, listFeatures } from "../api/features";
 import { openAssistantOn, startChatOn } from "../attention/askAssistant";
 import {
   deploy,
-  deployments as readDeployments,
+  deployPage,
+  hasCode,
   revealAppPassword,
   setAppAccess,
   setAppGroups,
@@ -13,40 +13,23 @@ import {
   checkAppsPageName,
   openExternal,
   publishApp,
-  publishing as readPublishing,
   stopDeployment,
   unpublishApp,
   type Access,
   type AppAddress,
   type AppsPage,
-  type Deploy,
-  type Deployment,
+  type DeployPage,
   type DomainShown,
+  type EarlierDeploy,
   type PublishedApp,
 } from "../ipc";
 
 const POLL_MS = 5000;
-const SHOWN_HISTORY = 5;
 
-/** A work order merged into main, as a version that can be deployed. */
-interface Version {
-  commitId: string;
-  title: string;
-}
-
-/** A project's deployment, its address, and the versions it can deploy. */
+/** A project's deployment, its address, and the versions it can deploy,
+ * as the server works them out (THIN_CLIENT_PLAN.md, T3). */
 function useDeployment(projectId: string) {
-  const [deployment, setDeployment] = useState<Deployment | null>(null);
-  const [published, setPublished] = useState<PublishedApp | null>(null);
-  // Where addresses go: the domain, or on the private network the
-  // Tailscale name once it is ready (HOMELAB_PLAN.md).
-  const [domain, setDomain] = useState<string | null>(null);
-  // The server's domains, each with its sign-in and apps page.
-  const [domains, setDomains] = useState<DomainShown[]>([]);
-  const [privateNet, setPrivateNet] = useState(false);
-  // On the private network: its apps page, the one there is.
-  const [tailnetAppsPage, setTailnetAppsPage] = useState<AppsPage | null>(null);
-  const [versions, setVersions] = useState<Version[]>([]);
+  const [page, setPage] = useState<DeployPage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A failed read, as while the server restarts for an update: shown until
@@ -56,20 +39,7 @@ function useDeployment(projectId: string) {
 
   const load = useCallback(async () => {
     try {
-      const [all, overview] = await Promise.all([readDeployments(), readPublishing()]);
-      setDeployment(all.find((d) => d.project_id === projectId) ?? null);
-      setPublished(overview.apps.find((app) => app.project_id === projectId) ?? null);
-      const onTailnet = overview.reach === "private";
-      setPrivateNet(onTailnet);
-      setDomain(
-        onTailnet
-          ? overview.tailscale?.state === "ready"
-            ? overview.tailscale.name
-            : null
-          : (overview.domains[0]?.name ?? null),
-      );
-      setDomains(onTailnet ? [] : overview.domains);
-      setTailnetAppsPage(onTailnet ? overview.apps_page : null);
+      setPage(await deployPage(projectId));
       setReadError(null);
     } catch (e) {
       setReadError(String(e));
@@ -81,37 +51,6 @@ function useDeployment(projectId: string) {
     const timer = setInterval(() => void load(), POLL_MS);
     return () => clearInterval(timer);
   }, [load]);
-
-  // The merged work orders, newest first, each the version it left main at.
-  useEffect(() => {
-    let live = true;
-    void listFeatures(projectId)
-      .then((features) =>
-        Promise.all(
-          features
-            .filter((f) => f.state === "completed")
-            .map((f) =>
-              getWorkspace(projectId, f.id)
-                .then((w) => ({
-                  commitId: w.merge?.merge_commit_id ?? "",
-                  title: f.title,
-                  at: w.merge?.merged_at ?? "",
-                }))
-                .catch(() => null),
-            ),
-        ),
-      )
-      .then((found) => {
-        if (!live) return;
-        const merged = found.filter((v): v is Version & { at: string } => !!v?.commitId);
-        merged.sort((a, b) => b.at.localeCompare(a.at));
-        setVersions(merged);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [projectId]);
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -126,32 +65,27 @@ function useDeployment(projectId: string) {
     }
   };
 
-  const label = (commitId: string) =>
-    versions.find((v) => v.commitId === commitId)?.title ?? commitId.slice(0, 8);
-  const current = deployment?.current ?? null;
-  const state = deployment?.status?.state ?? (current ? "starting" : "stopped");
-  const failure = state === "failed" ? deployment?.status?.error : null;
-  // Merged work since the deployed version: what Deploy latest would add.
-  const newer = current
-    ? versions.findIndex((v) => v.commitId === current.commit_id)
-    : versions.length;
-  const behind = newer < 0 ? null : newer;
+  const current = page?.deployment.current ?? null;
   return {
-    deployment,
-    published,
-    domain,
-    domains,
-    privateNet,
-    tailnetAppsPage,
-    versions,
+    published: page?.published ?? null,
+    // Where addresses go: the domain, or on the private network the
+    // Tailscale name once it is ready (HOMELAB_PLAN.md).
+    domain: page?.place_domain ?? null,
+    domains: page?.domains ?? [],
+    privateNet: page?.reach === "private",
+    tailnetAppsPage: page?.tailnet_apps_page ?? null,
+    versions: page?.versions ?? [],
+    suggested: page?.suggested ?? null,
+    history: page?.history ?? [],
+    currentTitle: page?.current_title ?? current?.commit_id.slice(0, 8) ?? "",
     busy,
     error: error ?? readError,
     act,
-    label,
     current,
-    state,
-    failure,
-    behind,
+    state: page?.deployment.state ?? "stopped",
+    failure: page?.deployment.failure ?? null,
+    // Merged work since the deployed version: what Deploy latest would add.
+    behind: page?.behind ?? null,
   };
 }
 
@@ -256,20 +190,21 @@ export function DeployCard({
 
 // Everything about the deployment: version, address and access, earlier
 // versions and roll back, and stopping it.
-export function DeploymentPage({ projectId, name }: { projectId: string; name: string }) {
+export function DeploymentPage({ projectId }: { projectId: string }) {
   const shown = useDeployment(projectId);
   const {
-    deployment,
     published,
     domain,
     domains,
     privateNet,
     tailnetAppsPage,
     versions,
+    suggested,
+    history,
+    currentTitle,
     busy,
     error,
     act,
-    label,
     current,
     failure,
     behind,
@@ -289,8 +224,7 @@ export function DeploymentPage({ projectId, name }: { projectId: string; name: s
         <dl className="deploy-facts">
           <dt>Version</dt>
           <dd>
-            After “{label(current.commit_id)}”
-            <span className="muted"> · {ago(current.deployed_at)}</span>
+            After “{currentTitle}”<span className="muted"> · {ago(current.deployed_at)}</span>
           </dd>
           {published && (
             <>
@@ -348,7 +282,7 @@ export function DeploymentPage({ projectId, name }: { projectId: string; name: s
         >
           <option value="">Deploy an earlier version…</option>
           {versions.map((v) => (
-            <option key={v.commitId} value={v.commitId}>
+            <option key={v.commit_id} value={v.commit_id}>
               After “{v.title}”
             </option>
           ))}
@@ -357,7 +291,7 @@ export function DeploymentPage({ projectId, name }: { projectId: string; name: s
       {current && (
         <Address
           projectId={projectId}
-          name={name}
+          suggested={suggested}
           domain={domain}
           domains={domains}
           privateNet={privateNet}
@@ -369,9 +303,7 @@ export function DeploymentPage({ projectId, name }: { projectId: string; name: s
         />
       )}
       <History
-        history={deployment?.history ?? []}
-        current={current}
-        label={label}
+        earlier={history}
         busy={busy}
         onRollBack={(commit) => void act(() => deploy(projectId, commit))}
       />
@@ -563,7 +495,7 @@ function placing(place: Place) {
 
 function Address({
   projectId,
-  name,
+  suggested,
   domain,
   domains,
   privateNet,
@@ -574,7 +506,8 @@ function Address({
   onStop,
 }: {
   projectId: string;
-  name: string;
+  /** The address a new app is offered, from the server. */
+  suggested: DeployPage["suggested"] | null;
   /** Where addresses go: the first domain, or the Tailscale name. */
   domain: string | null;
   /** The server's domains, with each one's sign-in and apps page. */
@@ -596,7 +529,12 @@ function Address({
           www: published.www,
           aliases: published.aliases.map((alias) => ({ domain: alias.domain, name: alias.name })),
         }
-      : { domain: domain ?? "", name: slug(name), www: true, aliases: [] };
+      : {
+          domain: domain ?? "",
+          name: suggested?.name ?? "",
+          www: suggested?.www ?? true,
+          aliases: [],
+        };
   const [place, setPlace] = useState<Place>(fresh);
   const [access, setAccess] = useState<Access>(published?.access ?? "private");
   const [password, setPassword] = useState("");
@@ -671,11 +609,10 @@ function Address({
   const named = privateNet ? place.name.trim() !== "" : true;
   if (published) {
     const signIn = companySignIn(published.domain);
-    // A password set while the app is open to anyone also makes it private.
+    // A password chosen here makes it private too, in the same change.
     const save = () =>
       void act(async () => {
-        await setAppPassword(projectId, password);
-        if (published.access === "public") await setAppAccess(projectId, "private");
+        await setAppPassword(projectId, password, true);
         setChanging(false);
         setChanged(true);
         setPassword("");
@@ -684,9 +621,9 @@ function Address({
       setNeedsSignIn(next === "company" && !signIn);
       if (next === "company" && !signIn) return;
       void act(() =>
-        setAppAccess(projectId, next).catch((e) => {
+        setAppAccess(projectId, next).catch((e: unknown) => {
           // Never had a password: ask for one, then make it private.
-          if (next === "private") setChanging(true);
+          if (next === "private" && hasCode(e, "needs_password")) setChanging(true);
           else throw e;
         }),
       );
@@ -1105,22 +1042,15 @@ function AppsPageOffer({
 }
 
 function History({
-  history,
-  current,
-  label,
+  earlier,
   busy,
   onRollBack,
 }: {
-  history: Deploy[];
-  current: Deploy | null;
-  label: (commitId: string) => string;
+  /** From the server: without the current version, each once. */
+  earlier: EarlierDeploy[];
   busy: boolean;
   onRollBack: (commitId: string) => void;
 }) {
-  const earlier = history
-    .filter((d) => d.commit_id !== current?.commit_id)
-    .filter((d, i, all) => all.findIndex((o) => o.commit_id === d.commit_id) === i)
-    .slice(0, SHOWN_HISTORY);
   if (earlier.length === 0) return null;
   return (
     <details className="deploy-history">
@@ -1128,7 +1058,7 @@ function History({
       {earlier.map((d) => (
         <div className="row" key={`${d.commit_id}-${d.deployed_at}`}>
           <span className="muted">
-            “{label(d.commit_id)}” · {ago(d.deployed_at)}
+            “{d.title}” · {ago(d.deployed_at)}
           </span>
           <button
             className="shell-card__link"
@@ -1154,17 +1084,6 @@ function stateLabel(state: string): string {
     default:
       return "Stopped";
   }
-}
-
-/** A plain address name from the project's name: "Simple To-Do" → "simple-to-do". */
-export function slug(name: string): string {
-  return name
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
 }
 
 function ago(seconds: number): string {

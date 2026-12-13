@@ -81,6 +81,13 @@ impl Lifecycle {
         let steps = steps(self.seen.as_ref(), &projects.projects, on_a_server, |id| {
             deployments.is_up(id)
         });
+        // A merge makes the deploy page read its versions again.
+        shared.versions().saw_merges(
+            projects
+                .projects
+                .iter()
+                .map(|project| (project.id.clone(), project.last_merged_at.clone())),
+        );
         if let Ok(mut known) = self.known.lock() {
             *known = projects
                 .projects

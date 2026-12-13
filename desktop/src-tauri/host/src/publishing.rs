@@ -709,6 +709,43 @@ pub struct Overview {
     default_password: bool,
 }
 
+/// One app's part of the overview, as its deploy page shows it.
+pub struct AppPublishing {
+    pub published: Option<PublishedApp>,
+    pub reach: Reach,
+    /// Where its address goes: the first domain, or on the private network
+    /// the Tailscale name once it is ready; `None` while there is none.
+    pub place_domain: Option<String>,
+    /// The server's domains; none on the private network.
+    pub domains: Vec<DomainShown>,
+    /// On the private network, its apps page.
+    pub tailnet_apps_page: Option<AppsPageShown>,
+}
+
+impl Overview {
+    pub fn for_app(self, project_id: &str) -> AppPublishing {
+        let published = self
+            .apps
+            .into_iter()
+            .find(|app| app.project_id == project_id);
+        let private = self.reach == Reach::Private;
+        let place_domain = if private {
+            self.tailscale
+                .filter(|status| status.state == tailscale::State::Ready)
+                .and_then(|status| status.name)
+        } else {
+            self.domains.first().map(|domain| domain.name.clone())
+        };
+        AppPublishing {
+            published,
+            reach: self.reach,
+            place_domain,
+            domains: if private { Vec::new() } else { self.domains },
+            tailnet_apps_page: if private { self.apps_page } else { None },
+        }
+    }
+}
+
 /// What publishing an app answers: its address.
 #[derive(Serialize)]
 pub struct Published {
@@ -1090,8 +1127,15 @@ impl Publishing {
         Ok(Published { url, urls })
     }
 
-    /// Changes a private app's password.
-    pub fn set_app_password(&self, project_id: &str, password: &str) -> Result<(), String> {
+    /// Changes an app's password and, with `make_private`, makes it open
+    /// only with that password, in one change: never private without one,
+    /// nor open after the password was chosen.
+    pub fn set_app_password(
+        &self,
+        project_id: &str,
+        password: &str,
+        make_private: bool,
+    ) -> Result<(), String> {
         let hash = hashed(password)?;
         let _held = self.lock()?;
         let mut settings = self.read()?;
@@ -1101,6 +1145,9 @@ impl Publishing {
             .ok_or("this app is not published")?;
         route.password_hash = Some(hash);
         route.password = Some(password.to_string());
+        if make_private {
+            route.access = Access::Private;
+        }
         self.write(&settings)
     }
 
@@ -2099,7 +2146,9 @@ const NOT_YOURS: &str = "You are signed in, but this app is for other groups at 
 const NO_SIGN_IN: &str = "This app opens with company sign-in, which is not set up.";
 const NO_PROVIDER: &str = "connect your company's sign-in in Settings first";
 const NO_DOMAIN: &str = "set this server's domain in Settings first";
-const NO_PASSWORD: &str =
+/// Refused for a private app with no password: the client asks for one,
+/// matching the error's code (`needs_password`), not its words.
+pub(crate) const NO_PASSWORD: &str =
     "choose a password for who may open it, or set a default app password in Settings → Server";
 
 const PRIVATE_NO_COMPANY: &str =
@@ -2352,6 +2401,62 @@ mod tests {
         let todo = route(&config, "todo.example.com");
         assert_eq!(todo["handle"][1]["handler"], "reverse_proxy");
         assert!(settings.apps["prj_todo"].password_hash.is_some());
+    }
+
+    #[test]
+    fn a_password_can_make_an_open_app_private_in_one_change() {
+        let data = tempfile::tempdir().unwrap();
+        let publishing = Publishing::new(data.path());
+        publishing
+            .write(&Settings {
+                reach: Reach::Private,
+                ..Settings::default()
+            })
+            .unwrap();
+        publishing
+            .publish("prj_a", "dice", Access::Public, None, Placing::default())
+            .unwrap();
+        // Never had a password and no default: refused, with the words
+        // the client matches by code.
+        assert_eq!(
+            publishing.set_access("prj_a", Access::Private),
+            Err(NO_PASSWORD.to_string())
+        );
+        // A password alone leaves it open.
+        publishing.set_app_password("prj_a", "one", false).unwrap();
+        assert_eq!(
+            publishing.read().unwrap().apps["prj_a"].access,
+            Access::Public
+        );
+        // With make_private, it is private with the new password at once.
+        publishing.set_app_password("prj_a", "two", true).unwrap();
+        let route = &publishing.read().unwrap().apps["prj_a"];
+        assert_eq!(route.access, Access::Private);
+        assert_eq!(route.password.as_deref(), Some("two"));
+        assert!(route.password_hash.is_some());
+        // Not published: nothing changes.
+        assert!(publishing.set_app_password("prj_none", "x", true).is_err());
+    }
+
+    #[test]
+    fn an_apps_part_of_the_overview_follows_its_reach() {
+        let data = tempfile::tempdir().unwrap();
+        let publishing = Publishing::new(data.path());
+        let deployments = Deployments::new(data.path());
+        // No domain yet: no place for an address.
+        let part = publishing.overview(&deployments).unwrap().for_app("prj_a");
+        assert!(part.published.is_none());
+        assert_eq!(part.place_domain, None);
+        publishing
+            .write(&Settings {
+                domains: vec![Domain::new("example.com".into(), Records::Wildcard)],
+                ..Settings::default()
+            })
+            .unwrap();
+        let part = publishing.overview(&deployments).unwrap().for_app("prj_a");
+        assert_eq!(part.reach, Reach::Internet);
+        assert_eq!(part.place_domain.as_deref(), Some("example.com"));
+        assert_eq!(part.domains.len(), 1);
     }
 
     #[test]

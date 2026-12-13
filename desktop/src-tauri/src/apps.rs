@@ -253,21 +253,14 @@ fn deployment_status(deployments: &Value, project_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Whether a server's list of deployments has the project deployed.
-fn is_deployed(deployments: &Value, project_id: &str) -> bool {
-    deployments.as_array().is_some_and(|all| {
-        all.iter()
-            .any(|d| d["project_id"] == project_id && !d["current"].is_null())
-    })
+/// Whether a server's deploy page has the project deployed.
+fn is_deployed(page: &Value) -> bool {
+    !page["deployment"]["current"].is_null()
 }
 
-/// The project's main address among a server's published apps, http(s) only.
-fn published_address(publishing: &Value, project_id: &str) -> Option<String> {
-    let found = publishing["apps"]
-        .as_array()?
-        .iter()
-        .find(|a| a["project_id"] == project_id)?;
-    let url = Url::parse(found["url"].as_str()?).ok()?;
+/// The project's main published address on its deploy page, http(s) only.
+fn published_address(page: &Value) -> Option<String> {
+    let url = Url::parse(page["published"]["url"].as_str()?).ok()?;
     matches!(url.scheme(), "http" | "https").then(|| url.to_string())
 }
 
@@ -276,14 +269,13 @@ async fn find_real_app(app: &AppHandle, project_id: &str) -> Result<RealApp, Str
     valid_project_id(project_id)?;
     let on_server = host::on_server(app);
     let (deployed, address) = if on_server {
-        let deployments = host::get(app, "/v1/deployments").await?;
-        let deployed = is_deployed(&deployments, project_id);
-        let address = if deployed {
-            published_address(&host::get(app, "/v1/publishing").await?, project_id)
-        } else {
-            None
-        };
-        (deployed, address)
+        // The ID is checked above, so it goes in the query as it is.
+        let page = host::get(app, &format!("/v1/publishing/app?project_id={project_id}")).await?;
+        let deployed = is_deployed(&page);
+        (
+            deployed,
+            deployed.then(|| published_address(&page)).flatten(),
+        )
     } else {
         let deployments = host::get(app, "/v1/deployments").await?;
         (
@@ -411,29 +403,25 @@ mod tests {
 
     #[test]
     fn a_server_app_is_deployed_while_it_has_a_current_version() {
-        let deployments = json!([
-            { "project_id": "prj_a", "current": { "commit_id": "c1", "deployed_at": 1 } },
-            { "project_id": "prj_b", "current": null },
-        ]);
-        assert!(is_deployed(&deployments, "prj_a"));
-        assert!(!is_deployed(&deployments, "prj_b"));
-        assert!(!is_deployed(&deployments, "prj_c"));
+        let deployed = json!({ "deployment": {
+            "current": { "commit_id": "c1", "deployed_at": 1 }, "state": "running"
+        }});
+        let stopped = json!({ "deployment": { "current": null, "state": "stopped" } });
+        assert!(is_deployed(&deployed));
+        assert!(!is_deployed(&stopped));
+        assert!(!is_deployed(&Value::Null));
     }
 
     #[test]
     fn a_server_app_opens_at_its_main_published_address_only() {
-        let publishing = json!({ "apps": [
-            { "project_id": "prj_a", "url": "https://todo.example.com" },
-            { "project_id": "prj_b", "url": "" },
-            { "project_id": "prj_c", "url": "javascript:alert(1)" },
-        ]});
+        let at = |url: &str| json!({ "published": { "project_id": "prj_a", "url": url } });
         assert_eq!(
-            published_address(&publishing, "prj_a").as_deref(),
+            published_address(&at("https://todo.example.com")).as_deref(),
             Some("https://todo.example.com/")
         );
-        assert_eq!(published_address(&publishing, "prj_b"), None);
-        assert_eq!(published_address(&publishing, "prj_c"), None);
-        assert_eq!(published_address(&publishing, "prj_d"), None);
+        assert_eq!(published_address(&at("")), None);
+        assert_eq!(published_address(&at("javascript:alert(1)")), None);
+        assert_eq!(published_address(&json!({ "published": null })), None);
     }
 
     #[test]
