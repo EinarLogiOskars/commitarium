@@ -223,7 +223,7 @@ fn deploy_address(job: &Job) -> String {
 fn access_words(access: Access) -> &'static str {
     match access {
         Access::Public => "open to anyone",
-        Access::Private => "need its password",
+        Access::Private => "behind its password",
         Access::Company => "open with company sign-in",
     }
 }
