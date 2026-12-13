@@ -152,10 +152,13 @@ so no reason to ship early). Slices, each its own PR:
    Once it lands, the other slices need no fallbacks for older servers.
    Built 2026-12-13: `API_VERSION` and `MIN_CLIENT_API` are 4 (`compat.rs`).
    The app checks whenever its window opens on a server, which connecting,
-   pairing and switching all do, and shows a banner with one action (update
-   the server, or the app when an update is out); moving a server to another
-   address refuses a host it cannot work with. The app still reads a host
-   from before this (no `client`) as needing a server update.
+   pairing and switching all do, again once the server is reachable, and
+   every 15 seconds while a check fails. It shows a banner with one action
+   (update the server, or the app when an update is out). A server update
+   waits for running work orders, in the app and in the host's update route.
+   Moving a server to another address does not check: the banner says it
+   after the reload. The app still reads a host from before this (no
+   `client`) as needing a server update.
 2. **Work choice on the coordinator.** `suggestWorkChoice` moves next to
    `checkWorkChoice` (`internal/httpapi/work_choice.go`), from the same
    reads: agents at their limit drop out, the least-used goes first, the

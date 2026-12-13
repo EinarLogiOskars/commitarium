@@ -144,7 +144,7 @@ function App() {
   // Only poll from inside the workspace: the launcher has nowhere to show it.
   const attention = useAttention(entered && reachable);
   // Whether this app can work with the server it shows.
-  const compat = useServerCompat();
+  const compat = useServerCompat(boot.phase === "ready" || reachable);
   // Signed desktop updates: check once the stack is usable, or at once when
   // the server needs a newer app; the install flow uses the live `running`
   // count to know when a restart is safe.
@@ -171,10 +171,7 @@ function App() {
     update.status === "available" || update.status === "blocked" || update.status === "installing";
   const compatBanner = (
     <ServerCompatBanner
-      problem={compat.problem}
-      updating={compat.updating}
-      serverUpdate={compat.serverUpdate}
-      running={runningCount}
+      compat={compat}
       appUpdate={update.status === "available" || update.status === "blocked"}
       onUpdateApp={() => setShowUpdate(true)}
     />

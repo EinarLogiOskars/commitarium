@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { API_VERSION, clientHeader, compatProblem } from "./compat";
+import {
+  API_VERSION,
+  clientHeader,
+  compatProblem,
+  SERVER_UPDATE_WAIT_MS,
+  serverUpdateSettled,
+} from "./compat";
 
 const answer = { version: "0.18.0", api_version: API_VERSION };
 
@@ -37,5 +43,23 @@ describe("compatProblem", () => {
       message: expect.stringMatching(/Update the server/),
     });
     expect(compatProblem(answer)).toBeNull();
+  });
+});
+
+describe("serverUpdateSettled", () => {
+  const started = { version: "0.18.0", at: 1_000 };
+
+  it("waits while the server still runs the version it updated from", () => {
+    expect(serverUpdateSettled(started, "0.18.0", 2_000)).toBe(false);
+  });
+
+  it("is over once the server runs another version, even an older one", () => {
+    expect(serverUpdateSettled(started, "0.18.1", 2_000)).toBe(true);
+    expect(serverUpdateSettled(started, "0.17.0", 2_000)).toBe(true);
+  });
+
+  it("gives up waiting after a few minutes", () => {
+    expect(serverUpdateSettled(started, "0.18.0", 1_000 + SERVER_UPDATE_WAIT_MS)).toBe(true);
+    expect(serverUpdateSettled({ version: null, at: 0 }, "0.18.0", 1)).toBe(false);
   });
 });

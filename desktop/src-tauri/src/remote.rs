@@ -3,7 +3,6 @@
 //! the side last shown. The device's key lives in the OS keychain.
 
 use commitarium_host::bridge::Bridge;
-use commitarium_host::compat;
 use commitarium_host::device_keys::{host_client, pair, Identity, PairedHost};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -319,19 +318,11 @@ pub async fn move_server(
     let client = host_client(&device_identity()?, &fingerprint)?;
     let answer = client
         .get(format!("https://{address}/host/v1/version"))
-        .header(compat::CLIENT_HEADER, client_header())
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await;
-    let reached = match answer {
-        Ok(response) if response.status().is_success() => {
-            // A server this app cannot work with is not moved to.
-            let answer = response.json::<VersionAnswer>().await.unwrap_or_default();
-            if let Some(problem) = answer.problem() {
-                return Err(problem);
-            }
-            true
-        }
+    let reached = match &answer {
+        Ok(response) if response.status().is_success() => true,
         Ok(response) => {
             eprintln!("[remote] {address} answered {}", response.status());
             false
@@ -372,41 +363,6 @@ pub async fn move_server(
         crate::host::show_server(&app, &moved).await;
     }
     Ok(())
-}
-
-/// What this app says about itself on `/v1/version`. The app ships with its
-/// host, so the host's API is the app's.
-fn client_header() -> String {
-    compat::header_value(
-        env!("CARGO_PKG_VERSION"),
-        compat::API_VERSION,
-        compat::Kind::Desktop,
-    )
-}
-
-/// The parts of a server's `/v1/version` answer the app acts on. An answer
-/// without them is not judged here.
-#[derive(Default, Deserialize)]
-struct VersionAnswer {
-    #[serde(default)]
-    client: String,
-    #[serde(default)]
-    message: String,
-}
-
-impl VersionAnswer {
-    /// The words to refuse with, when the server says one side needs an
-    /// update.
-    fn problem(&self) -> Option<String> {
-        match self.client.as_str() {
-            "update_app" | "update_server" if !self.message.is_empty() => {
-                Some(self.message.clone())
-            }
-            "update_app" => Some("Update the app to work with this server.".into()),
-            "update_server" => Some("Update the server to work with this app.".into()),
-            _ => None,
-        }
-    }
 }
 
 /// Forgets a server on this device. The server still lists this device until
@@ -484,27 +440,6 @@ mod tests {
         assert!(saved.hosts.is_empty() && saved.names.is_empty());
         assert_eq!(saved.mode, Mode::Local);
         assert_eq!(saved.active, None);
-    }
-
-    #[test]
-    fn a_server_that_needs_an_update_is_refused_in_its_words() {
-        let answer = |client: &str, message: &str| VersionAnswer {
-            client: client.into(),
-            message: message.into(),
-        };
-        assert_eq!(answer("ok", "").problem(), None);
-        assert_eq!(VersionAnswer::default().problem(), None);
-        assert_eq!(
-            answer("update_server", "Update the server.").problem(),
-            Some("Update the server.".into())
-        );
-        assert!(answer("update_app", "")
-            .problem()
-            .is_some_and(|p| p.contains("Update the app")));
-        // The header reads back as the host reads it.
-        let client = compat::parse(&client_header()).unwrap();
-        assert_eq!(client.api, compat::API_VERSION);
-        assert_eq!(client.kind, compat::Kind::Desktop);
     }
 
     #[test]

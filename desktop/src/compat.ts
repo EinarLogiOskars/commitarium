@@ -48,3 +48,23 @@ export function compatProblem(answer: VersionAnswer): CompatProblem | null {
 
 /** Fired when a server update starts, so whatever offered it stands down. */
 export const SERVER_UPDATED = "commitarium:server-updated";
+
+/** A server update the app started: the version it ran then, and when. */
+export interface ServerUpdateStarted {
+  version: string | null;
+  at: number;
+}
+
+/** How long the app waits for an updating server before saying again what
+ * it found. */
+export const SERVER_UPDATE_WAIT_MS = 5 * 60_000;
+
+/** Whether a server update is over, given the version the server answers
+ * with `now`: it runs another version, or it has taken too long. */
+export const serverUpdateSettled = (
+  started: ServerUpdateStarted,
+  version: string,
+  now: number,
+): boolean =>
+  (started.version !== null && version !== started.version) ||
+  now - started.at >= SERVER_UPDATE_WAIT_MS;

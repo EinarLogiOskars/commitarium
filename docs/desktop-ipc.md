@@ -96,11 +96,14 @@ Long work is one long request, with no progress stream yet.
   empty when `client` is `ok`. A missing or unreadable header answers `ok`.
   This route and `/v1/host/update` keep their shape for good: add fields,
   never rename or remove one. The app sends the header whenever its window
-  opens on a server (connecting, pairing and switching all reload it) and
-  from Server settings, and shows the message with one action: update the
-  server when it has an update, or the app when one is out. `move_server`
-  refuses an address whose host answers `update_app` or `update_server`,
-  with that message.
+  opens on a server (connecting, pairing and switching all reload it), when
+  the server becomes reachable, every 15 seconds while a check fails, and
+  from Server settings. It shows the message with one action: update the
+  server when it has an update, or the app when one is out. While a server
+  update runs it asks again until the server answers with another version,
+  or for five minutes. `POST /v1/host/update` refuses while the coordinator
+  reports running work orders (it goes ahead when the coordinator does not
+  answer), and the app checks the same before asking.
 - `GET /v1/docker/probe -> DockerProbe` — installed / daemon-running /
   compose-available, plus whether a detected Docker Desktop installation can
   be launched. Native probing resolves standard platform installation paths as
