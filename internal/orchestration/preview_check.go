@@ -47,10 +47,11 @@ const (
 		"for the published commit before merging."
 	previewCheckFixingReason = "Commitarium's preview check found that the app does not run. The lead is fixing " +
 		"the app's setup with what the check saw."
-	// previewCheckNoDesktopReason blocks a check no desktop picked up: the
-	// check runs Docker on the user's computer, in the Commitarium app.
-	previewCheckNoDesktopReason = "Open Commitarium to finish checking the app's setup. The check runs on this " +
-		"computer while the Commitarium app is open."
+	// previewCheckNoDesktopReason blocks a check no host picked up: the
+	// host runs it, on the user's computer while the app is open, or on the
+	// server.
+	previewCheckNoDesktopReason = "The check of the app's setup didn't start. It runs on your server, or on " +
+		"this computer while Commitarium is open: open Commitarium, or check that your server is running."
 	previewCheckBlockedPrefix = "The app's setup couldn't be made to run. Here's what's failing: "
 	previewCheckBlockedSuffix = ". Continue to let the agent try again; the details are on the work order page."
 )

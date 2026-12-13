@@ -2600,9 +2600,10 @@ failure leaves the merge gate and hands the evidence to the same lead
 conversation, at most three times; the run stays `running` meanwhile. After
 that the run blocks with one plain reason ("The app's setup couldn't be made
 to run. Here's what's failing: …"); Continue gives the lead one more try with
-the user's guidance. A check no desktop picks up within 15 minutes (or does
-not finish within 45) blocks the run with "Open Commitarium to finish
-checking the app's setup."; a desktop that opens later still finishes it, and
+the user's guidance. The host runs the check: on a server always, on a
+computer while the app is open. A check no host picks up within 15 minutes
+(or does not finish within 45) blocks the run with "The check of the app's
+setup didn't start. …"; a host that starts later still finishes it, and
 Continue asks for a new attempt.
 
 The setup asks the agent to name what the preview opens at the top level of
