@@ -1,15 +1,18 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/orchestration"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
+	"github.com/EinarLogiOskars/commitarium/internal/validation"
 )
 
 func TestMergeRunUsesIdempotentGuardedWorkflow(t *testing.T) {
@@ -38,6 +41,34 @@ func TestMergeRunUsesIdempotentGuardedWorkflow(t *testing.T) {
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil ||
 		response.ID != run.ID || response.Status != execution.RunStatusSucceeded {
 		t.Fatalf("decode merge response: response=%+v err=%v", response, err)
+	}
+}
+
+// ensuringWorkflowStub records the validation job it was asked for.
+type ensuringWorkflowStub struct {
+	*planningStarterStub
+	ensured []string
+}
+
+func (stub *ensuringWorkflowStub) EnsureValidationJob(_ context.Context, runID string) (validation.Job, bool, error) {
+	stub.ensured = append(stub.ensured, runID)
+	return validation.Job{ID: "val_new"}, true, nil
+}
+
+// A merge that waits for validation with no job gets one, and says it runs.
+func TestAMergeWaitingForValidationStartsIt(t *testing.T) {
+	workflow := &ensuringWorkflowStub{planningStarterStub: &planningStarterStub{err: validation.ErrRequired}}
+	handler := NewWithWorkspaceAndRealWorkflowService(
+		nil, nil, nil, planningExecutionStub{}, nil, nil, nil, workflow,
+	)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/runs/run_merge/merge", nil)
+	request.Header.Set("Idempotency-Key", "needs-validation")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusConflict || len(workflow.ensured) != 1 || workflow.ensured[0] != "run_merge" ||
+		!strings.Contains(recorder.Body.String(), `"code":"merge_not_ready"`) ||
+		!strings.Contains(recorder.Body.String(), "It is running now.") {
+		t.Fatalf("merge = %d %s, ensured %v", recorder.Code, recorder.Body.String(), workflow.ensured)
 	}
 }
 

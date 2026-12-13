@@ -22,6 +22,18 @@ func (api *API) mergeRunHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	runID := r.PathValue("id")
 	merged, _, err := api.realWorkflow.Merge(r.Context(), runID, idempotencyKey)
+	if errors.Is(err, validation.ErrRequired) {
+		// Validation configured after the work reached the merge gate has no
+		// job yet: it gets one, which the host runs by itself.
+		if ensurer, ok := api.realWorkflow.(validationJobEnsurer); ok {
+			_, _, ensureErr := ensurer.EnsureValidationJob(r.Context(), runID)
+			if ensureErr == nil {
+				writeError(w, http.StatusConflict, "merge_not_ready", "Validation must pass before this can merge. It is running now.")
+				return
+			}
+			log.Printf("ensure the validation job of run %q: %v", runID, ensureErr)
+		}
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, execution.ErrNotFound):

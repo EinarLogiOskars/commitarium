@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  ensureValidationJob,
-  getRun,
-  getRunValidationJobs,
-  mergeRun,
-  retryValidationJob,
-} from "../api/runs";
+import { getRun, getRunValidationJobs, mergeRun, retryValidationJob } from "../api/runs";
 import { getWorkspace } from "../api/features";
 import { getProjectValidation } from "../api/projects";
-import { openExternal, runValidationJob } from "../ipc";
+import { openExternal } from "../ipc";
 import { ApiError } from "../api/client";
 import { NoValidationWarning } from "./NoValidationWarning";
 import { InterveneBar } from "./InterveneBar";
@@ -90,10 +84,10 @@ export function MergeView({
       onAdvanced();
     } catch (e) {
       if (e instanceof ApiError && e.code === "merge_not_ready") {
-        // Validation hasn't passed for this commit. Surface (or create) the job.
-        setError("Validation must pass before this can merge.");
+        // Validation hasn't passed for this commit: the coordinator starts it
+        // when it has no job, and says so.
+        setError(e.message);
         setConfirm(false);
-        await ensureValidationJob(runId).catch(() => {});
         await poll();
       } else {
         setError(e instanceof ApiError ? `${e.message} (${e.code})` : String(e));
@@ -103,30 +97,14 @@ export function MergeView({
     }
   };
 
-  // Run a pending job (Tauri claims + executes it), then refresh — an
-  // auto_after_gates project may complete the run the moment validation passes.
-  const runValidation = async (jobId: string) => {
-    setValidating(true);
-    setValError(null);
-    try {
-      await runValidationJob(jobId);
-      await poll();
-      onAdvanced();
-    } catch (e) {
-      setValError(e instanceof ApiError ? `${e.message} (${e.code})` : String(e));
-    } finally {
-      setValidating(false);
-    }
-  };
-
+  // A retry is a new pending job, which the host runs by itself like every
+  // validation job; the poll follows it.
   const retryValidation = async (jobId: string) => {
     setValidating(true);
     setValError(null);
     try {
-      const next = await retryValidationJob(jobId);
-      await runValidationJob(next.id);
+      await retryValidationJob(jobId);
       await poll();
-      onAdvanced();
     } catch (e) {
       setValError(e instanceof ApiError ? `${e.message} (${e.code})` : String(e));
     } finally {
@@ -185,7 +163,6 @@ export function MergeView({
           job={latestJob}
           busy={validating}
           error={valError}
-          onRun={() => void runValidation(latestJob.id)}
           onRetry={() => void retryValidation(latestJob.id)}
         />
       )}
@@ -245,7 +222,7 @@ export function MergeView({
 }
 
 const VAL_STATUS: Record<ValidationJob["status"], { label: string; tone: string }> = {
-  pending: { label: "Not run yet", tone: "muted" },
+  pending: { label: "Starting…", tone: "muted" },
   running: { label: "Running…", tone: "warn" },
   passed: { label: "Passed ✓", tone: "ok" },
   failed: { label: "Failed", tone: "bad" },
@@ -255,13 +232,11 @@ function ValidationPanel({
   job,
   busy,
   error,
-  onRun,
   onRetry,
 }: {
   job: ValidationJob;
   busy: boolean;
   error: string | null;
-  onRun: () => void;
   onRetry: () => void;
 }) {
   const st = VAL_STATUS[job.status];
@@ -305,14 +280,9 @@ function ValidationPanel({
         })}
       </ul>
       <div className="row">
-        {job.status === "pending" && (
-          <button className="primary" onClick={onRun} disabled={busy}>
-            {busy ? "Running…" : "Run validation"}
-          </button>
-        )}
         {job.status === "failed" && (
           <button className="primary" onClick={onRetry} disabled={busy}>
-            {busy ? "Running…" : "Retry validation"}
+            {busy ? "Starting…" : "Retry validation"}
           </button>
         )}
       </div>

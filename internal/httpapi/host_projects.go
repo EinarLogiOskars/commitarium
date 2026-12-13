@@ -22,6 +22,14 @@ type hostProject struct {
 	// OpenSessions are its sessions that have neither merged nor been
 	// discarded.
 	OpenSessions []string `json:"open_sessions"`
+	// PreviewWork is its newest work setting the preview up, if any: once
+	// it merges, the host starts the preview (ADR-028).
+	PreviewWork *hostPreviewWork `json:"preview_work,omitempty"`
+}
+
+type hostPreviewWork struct {
+	ID    string        `json:"id"`
+	State feature.State `json:"state"`
 }
 
 func (api *API) hostProjectsHandler(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +53,11 @@ func (api *API) hostProjectsHandler(w http.ResponseWriter, r *http.Request) {
 
 func hostProjectOf(projectID string, features []feature.Feature) hostProject {
 	answer := hostProject{ID: projectID, OpenSessions: []string{}}
-	for _, work := range features {
+	var newestSetup *feature.Feature
+	for index, work := range features {
+		if (work.Background || work.PreviewCheck) && (newestSetup == nil || work.CreatedAt.After(newestSetup.CreatedAt)) {
+			newestSetup = &features[index]
+		}
 		switch {
 		case work.State == feature.StateCompleted:
 			if answer.LastMergedAt == nil || work.UpdatedAt.After(*answer.LastMergedAt) {
@@ -55,6 +67,9 @@ func hostProjectOf(projectID string, features []feature.Feature) hostProject {
 		case work.Kind == feature.KindSession && work.State != feature.StateCancelled:
 			answer.OpenSessions = append(answer.OpenSessions, work.ID)
 		}
+	}
+	if newestSetup != nil {
+		answer.PreviewWork = &hostPreviewWork{ID: newestSetup.ID, State: newestSetup.State}
 	}
 	return answer
 }

@@ -249,12 +249,6 @@ export function PreviewView({
             </div>
           )}
           {setup.error && <div className="banner banner--error">{setup.error}</div>}
-          {setup.exhausted && state === "failed" && !setup.active && (
-            <div className="banner banner--warn">
-              The automatic fixes didn&apos;t get the preview running. Set up preview tries again
-              with what failed, or fix it together with an agent in a session.
-            </div>
-          )}
           {behind && (
             <div className="banner banner--info">
               New work has merged since this preview started.{" "}

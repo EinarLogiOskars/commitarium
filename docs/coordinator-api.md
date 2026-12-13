@@ -2533,18 +2533,25 @@ mark it `"background": true`; the desktop leaves it out of the user's lists.
   - `409 preview_has_compose` when the repository already has a compose file.
   - `503 preview_setup_unavailable` without real agents.
 - `POST /api/v1/projects/{id}/preview-setup/failed` with `{"error": "..."}`
-  reports a preview that failed to start. It starts a background "Fix the
-  preview" with the error, at most two after the latest setup, and answers
-  like the setup. Once the fixes are used up it answers
-  `409 preview_fixes_exhausted`. An optional `evidence` (the preview check's
-  shape below: each container's state, exit code, health, and last log lines)
-  goes into the fix's description. `"chosen": true` is the user's "Set up
-  preview": it starts a fix whatever the count, or the setup when the
-  repository has no compose file.
-- `POST /api/v1/projects/{id}/preview-failure` with the same body tells the
-  project's assistant that the preview failed to start, with what each
-  container did, and wakes it; it starts nothing and answers `204`. A project
-  whose assistant conversation was never started has nobody to tell.
+  is the user's "Set up preview" on a preview that fails: it starts a
+  background "Fix the preview" with the error whatever the count, or the setup
+  when the repository has no compose file, and answers like the setup. An
+  optional `evidence` (the preview check's shape below: each container's
+  state, exit code, health, and last log lines) goes into the fix's
+  description.
+- `POST /api/v1/projects/{id}/preview-failure` is the host's report of a main
+  preview or deployment that failed to start: `error`, optional `evidence`,
+  `commit_id`, `target` (`canonical` or `deployment`), and `after_setup` when
+  the host started the preview because its setup merged. A repeat for the same
+  project, target and commit is dropped. With `after_setup`, it starts a
+  background "Fix the preview", at most two after the latest setup. It tells
+  the project's assistant of the failure, with what each container did, and
+  of the fix, or that the automatic fixes are used up, and wakes it; it
+  answers `204`. A project whose assistant conversation was never started has
+  nobody to tell.
+- `GET /api/v1/host/projects` is for the host: per project, when its work
+  last merged (`last_merged_at`), its open sessions, and its newest work
+  setting the preview up (`preview_work`, with its state).
 
 Every such work order, and a project's "Set the project up", carries
 `"preview_check": true` and merges only once a preview check of its exact

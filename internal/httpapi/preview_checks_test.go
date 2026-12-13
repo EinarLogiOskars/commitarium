@@ -129,6 +129,46 @@ func (stub *reportingConversationStub) Report(_ context.Context, scope, text str
 	return nil
 }
 
+// A preview the host started after its setup merged gets an automatic fix,
+// once per commit; once the fixes are used up, the assistant says so.
+func TestAFailureAfterSetupStartsAFixOnce(t *testing.T) {
+	report := func(api *API, body string) int {
+		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request.SetPathValue("id", "prj_test")
+		recorder := httptest.NewRecorder()
+		api.reportPreviewFailureHandler(recorder, request)
+		return recorder.Code
+	}
+	const failed = `{"error":"web exited","commit_id":"abc123","target":"canonical","after_setup":true}`
+
+	api, features, _ := previewSetupAPI([]project.RepositoryTreeEntry{{Path: "compose.yaml", Type: "blob"}}, nil)
+	api.projects = &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
+	stub := &reportingConversationStub{conversationStub: conversationStub{settings: conversations.Settings{Agent: "codex", Model: "gpt-6-luna"}}}
+	api.conversations = stub
+	if code := report(api, failed); code != http.StatusNoContent || features.createCalls != 1 ||
+		features.receivedTitle != previewFixTitle || len(stub.reported) != 1 ||
+		!strings.Contains(stub.reported[0], "started a fix by itself") {
+		t.Fatalf("first report = %d, creates %d, told %v", code, features.createCalls, stub.reported)
+	}
+	if code := report(api, failed); code != http.StatusNoContent || features.createCalls != 1 || len(stub.reported) != 1 {
+		t.Fatalf("a repeated report = %d, creates %d, told %v", code, features.createCalls, stub.reported)
+	}
+
+	now := time.Date(2026, time.October, 14, 12, 0, 0, 0, time.UTC)
+	used := []feature.Feature{
+		{Title: previewFixTitle, Background: true, State: feature.StateCompleted, CreatedAt: now},
+		{Title: previewFixTitle, Background: true, State: feature.StateCompleted, CreatedAt: now.Add(time.Minute)},
+	}
+	api, features, _ = previewSetupAPI([]project.RepositoryTreeEntry{{Path: "compose.yaml", Type: "blob"}}, used)
+	api.projects = &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
+	stub = &reportingConversationStub{conversationStub: conversationStub{settings: conversations.Settings{Agent: "codex", Model: "gpt-6-luna"}}}
+	api.conversations = stub
+	if code := report(api, failed); code != http.StatusNoContent || features.createCalls != 0 || len(stub.reported) != 1 ||
+		!strings.Contains(stub.reported[0], "The automatic fixes didn't get the preview running") {
+		t.Fatalf("used up = %d, creates %d, told %v", code, features.createCalls, stub.reported)
+	}
+}
+
 func TestAPreviewFailureTellsTheAssistantWhatEachContainerDid(t *testing.T) {
 	stub := &reportingConversationStub{}
 	api := &API{projects: &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}, conversations: stub}

@@ -1,5 +1,5 @@
-//! Starts the jobs nobody clicks for: validation of work orders that merge on
-//! their own, and preview checks. It also follows the projects
+//! Starts the jobs nobody clicks for: every validation job, and preview
+//! checks. It also follows the projects
 //! (`lifecycle.rs`). Each job is started once per host run; a job's own claim
 //! keeps a manual run from racing it, and an unreachable coordinator just
 //! means nothing to start yet.
@@ -27,8 +27,6 @@ struct Attention {
 #[derive(Deserialize)]
 struct AttentionItem {
     kind: String,
-    #[serde(default)]
-    auto_run: bool,
     validation_job_id: Option<String>,
 }
 
@@ -71,7 +69,7 @@ struct Started {
 async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: &mut Started) {
     let mut validation = Vec::new();
     if let Ok(attention) = pending::<Attention>(client, "/api/v1/attention", "attention").await {
-        validation.extend(auto_validation(attention));
+        validation.extend(pending_validation(attention));
     }
     for job_id in validation {
         if started.validation.insert(job_id.clone()) {
@@ -114,10 +112,11 @@ async fn pending<T: for<'de> Deserialize<'de>>(
     coordinator_json(response, name).await
 }
 
-/// The validation jobs of work orders that merge once their gates pass.
-fn auto_validation(attention: Attention) -> impl Iterator<Item = String> {
+/// The validation jobs waiting to run. Every one runs here, whatever the
+/// merge policy: merging still waits for the user where it says so.
+fn pending_validation(attention: Attention) -> impl Iterator<Item = String> {
     attention.items.into_iter().filter_map(|item| {
-        (item.kind == "validation_pending" && item.auto_run)
+        (item.kind == "validation_pending")
             .then_some(item.validation_job_id)
             .flatten()
     })
@@ -128,17 +127,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_auto_run_validation_jobs_start_by_themselves() {
+    fn every_pending_validation_job_starts_by_itself() {
         let attention: Attention = serde_json::from_str(
             r#"{"items": [
-                {"kind": "validation_pending", "auto_run": true, "validation_job_id": "val_auto"},
+                {"kind": "validation_pending", "validation_job_id": "val_auto"},
                 {"kind": "validation_pending", "validation_job_id": "val_manual"},
-                {"kind": "validation_pending", "auto_run": true},
-                {"kind": "merge_ready", "auto_run": true, "validation_job_id": "val_other"}
+                {"kind": "validation_pending"},
+                {"kind": "validation_running", "validation_job_id": "val_running"},
+                {"kind": "merge_ready", "validation_job_id": "val_other"}
             ]}"#,
         )
         .unwrap();
 
-        assert_eq!(auto_validation(attention).collect::<Vec<_>>(), ["val_auto"]);
+        assert_eq!(
+            pending_validation(attention).collect::<Vec<_>>(),
+            ["val_auto", "val_manual"]
+        );
     }
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getAgentsAtWork, getProject } from "../api/projects";
-import { listFeatures, setUpPreview, tellAssistantPreviewFailed } from "../api/features";
+import { listFeatures, setUpPreview } from "../api/features";
 import {
   getPreviewStatus,
   getRealAppStatus,
@@ -171,16 +171,8 @@ export function AppWindow({
   // What each container did, when the app stopped after its containers ran.
   const services = !error && status?.state === "failed" ? status.services : undefined;
 
-  // The assistant hears of each failure once, with what each container did,
-  // so it can fix the app's setup itself (ADR-028).
-  const told = useRef<string | null>(null);
-  useEffect(() => {
-    if (!failure) return;
-    const key = `${status?.commitId ?? ""}\n${failure}`;
-    if (told.current === key) return;
-    told.current = key;
-    void tellAssistantPreviewFailed(projectId, failure, services).catch(() => undefined);
-  }, [projectId, failure, services, status?.commitId]);
+  // The host tells the assistant of each failure once, with what each
+  // container did, so it can fix the app's setup itself (ADR-028).
 
   // "Let Mayka fix it": a checked fix of the app's setup.
   const [fixError, setFixError] = useState<string | null>(null);
