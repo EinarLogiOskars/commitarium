@@ -334,15 +334,17 @@ fn tell_logged_in(agent: &str) {
     let mut wait = Duration::from_secs(1);
     let until = std::time::Instant::now() + Duration::from_secs(10 * 60);
     loop {
-        let sent = block_on(
+        // Built inside the future: the timeout needs the runtime.
+        let sent = block_on(async {
             client
                 .post(crate::preview::coordinator_url(&format!(
                     "/api/v1/agents/{agent}/logged-in"
                 )))
                 .bearer_auth(bootstrap::coordinator_token())
                 .timeout(Duration::from_secs(30))
-                .send(),
-        );
+                .send()
+                .await
+        });
         match sent {
             Ok(response) if response.status().is_success() => return,
             Ok(response) if response.status().is_client_error() => {

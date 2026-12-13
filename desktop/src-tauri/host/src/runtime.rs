@@ -3,6 +3,13 @@
 //! multi-threaded tokio runtime, built on first use. A process that never asks
 //! for it never starts it. As with any tokio runtime, `block_on` panics on a
 //! thread already inside a runtime's async context.
+//!
+//! The runtime is only current inside the future given to `block_on`, never
+//! while its argument is evaluated. Build futures there with an `async fn` or
+//! an `async` block: some tokio-using calls do their work when called, not
+//! when awaited, and panic outside a runtime. reqwest's `send()` with a
+//! timeout starts a tokio timer at once, so `block_on(request.send())` panics
+//! on a plain thread where `block_on(async { request.send().await })` works.
 
 use std::future::Future;
 use std::sync::OnceLock;
