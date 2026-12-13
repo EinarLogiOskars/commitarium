@@ -1,7 +1,7 @@
 # ADR-027: The user and the assistant choose agents; the coordinator only refuses
 
 - Status: Accepted (amends [ADR-016](0016-run-agents-per-provider-account.md) and [ADR-022](0022-one-assistant-that-proposes-and-the-user-approves.md); amended by [ADR-031](0031-choose-models-and-review-where-it-pays.md): the assistant chooses by the model guide, and its efforts are capped; the sections on how the assistant works as a project setting and on building everything waking it are superseded by [ADR-041](0041-one-mayka-with-her-own-say.md): one assistant whose say has a level, Ask first or Build everything, kept in `assistant_mode`, and her own words; she takes or asks per action under hard limits, and building everything no longer takes over the user's work orders)
-- Date: 2026-10-14
+- Date: 2026-10-14; amended 2026-12-13 (the coordinator computes the suggestion)
 
 ## Context
 
@@ -47,15 +47,21 @@ none ("not chosen") until it starts with a choice.
   agent with more usage left or an earlier reset. Its state lists each agent's
   models and usage. Each action gives a one-line reason.
 - The **user** chooses in the Start form (and a new session), which starts
-  from a suggestion computed in the desktop from the existing APIs: the agent
-  with the most usage left leads, another provider reviews when there is one,
-  each on its catalog's first non-premium model. It is a suggestion for the
-  form, not a coordinator rule.
+  from a suggestion: the agent with the most usage left leads, another
+  provider reviews when there is one, each on the model the model guide
+  suggests outside the ones that need approval. It is a suggestion for the
+  form, not a coordinator rule. (Amended 2026-12-13: the coordinator now
+  computes it, `GET /api/v1/work-choice/suggestion` and `suggested_model` on
+  each model catalog, from the usage and limits it already holds, so every
+  client starts from the same suggestion; THIN_CLIENT_PLAN.md, T3. A session
+  opened without agents, and "Fix with an agent" on a failing preview, run on
+  it. It still never imposes: the user and the assistant choose, and Start
+  only refuses a choice that cannot run.)
 - Work Commitarium starts by itself (writing a vision, clarifying a work
   order without agents, setting a project or its preview up) runs on the
   assistant's agent and model: the user's choice in the assistant settings.
 
-**The coordinator never picks.** It only refuses a choice that cannot run,
+**The coordinator never picks.** It suggests (see above) and only refuses a choice that cannot run,
 before anything changes, with a reason the assistant or the user can act on:
 no agents named, an agent that is gone, signed out (a run waits on its
 login), or at its usage limit (a run waits on it, or its latest report says

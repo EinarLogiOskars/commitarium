@@ -3,7 +3,6 @@
 // moves its model (ADR-027).
 
 import type { Agent, AgentProvider, AgentRole, ModelInfo } from "../api/types";
-import { defaultModel } from "./workChoice";
 
 /** The work an applied line names: the action's title without a verb the
  * line says already ("Start: Add sort by" → "Add sort by"). */
@@ -23,8 +22,8 @@ export interface RoleChoice {
 }
 
 /** The role's choice once the user picks another agent: its model stays
- * when the agent's provider offers it, else the catalog's first model that
- * needs no approval. Empty while the provider's models are not known, so the
+ * when the agent's provider offers it, else the coordinator's suggested
+ * model. Empty while the provider's models are not known, so the
  * card waits rather than send a model the agent lacks. */
 export function chooseAgent(
   current: RoleChoice,
@@ -32,14 +31,18 @@ export function chooseAgent(
   agents: Agent[],
   modelsFor: (provider: AgentProvider, role: AgentRole) => ModelInfo[],
   role: AgentRole,
-  askBefore: string[],
+  suggestedFor: (provider: AgentProvider, role: AgentRole) => string,
 ): RoleChoice {
   const provider = agents.find((agent) => agent.id === agentId)?.provider;
   const offered = provider ? modelsFor(provider, role) : [];
   if (offered.some((model) => model.id === current.model)) {
     return { agent: agentId, model: current.model };
   }
-  return { agent: agentId, model: defaultModel(offered, askBefore) };
+  const suggested = provider ? suggestedFor(provider, role) : "";
+  return {
+    agent: agentId,
+    model: offered.some((model) => model.id === suggested) ? suggested : (offered[0]?.id ?? ""),
+  };
 }
 
 /** The changes a card's approval sends: the roles' agents and models that

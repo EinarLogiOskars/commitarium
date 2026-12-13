@@ -6,8 +6,7 @@ import {
 } from "../api/assistant";
 import { ApiError } from "../api/client";
 import { useAgents } from "./useAgents";
-import { useModels } from "./useModels";
-import { defaultModel } from "./workChoice";
+import { pickModel, useModels } from "./useModels";
 
 // The assistant's agent and model, for the whole app (ASSISTANT_PLAN.md
 // decision 7). One subscription can drive both the assistant and the dev team.
@@ -18,7 +17,7 @@ export function AssistantSettingsSection() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const chosen = settings ? agents.find((a) => a.id === settings.agent) : undefined;
   // A worker just added is still starting: its models come a moment later.
-  const { modelsFor, waiting } = useModels(chosen?.provider);
+  const { modelsFor, suggestedFor, waiting } = useModels(chosen?.provider);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +32,8 @@ export function AssistantSettingsSection() {
   const agent = chosen;
   const models = agent ? modelsFor(agent.provider, "lead") : [];
   // Chosen before its models came: the default once they do.
-  const model = settings.model || (agent ? defaultModel(models, settings.ask_before) : "");
+  const model =
+    settings.model || (agent ? pickModel(models, "", suggestedFor(agent.provider, "lead")) : "");
 
   const update = (next: Partial<Settings>) => {
     setSaved(false);
@@ -73,7 +73,11 @@ export function AssistantSettingsSection() {
               update({
                 agent: e.target.value,
                 model: next
-                  ? defaultModel(modelsFor(next.provider, "lead"), settings.ask_before)
+                  ? pickModel(
+                      modelsFor(next.provider, "lead"),
+                      "",
+                      suggestedFor(next.provider, "lead"),
+                    )
                   : "",
               });
             }}

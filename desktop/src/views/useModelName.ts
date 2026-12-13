@@ -50,3 +50,19 @@ export function useCatalogModels(): (provider: AgentProvider, role: AgentRole) =
   return (provider, role) =>
     loaded.find((catalog) => catalog.provider === provider && catalog.role === role)?.models ?? [];
 }
+
+/** The coordinator's suggested model for an agent's provider and role, from
+ * the stored catalogs; empty until they load. */
+export function useSuggestedModel(): (provider: AgentProvider, role: AgentRole) => string {
+  const [loaded, setLoaded] = useState<ModelCatalog[]>([]);
+  useEffect(() => {
+    let active = true;
+    void loadCatalogs().then((catalogs) => active && setLoaded(catalogs));
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (provider, role) =>
+    loaded.find((catalog) => catalog.provider === provider && catalog.role === role)
+      ?.suggested_model ?? "";
+}

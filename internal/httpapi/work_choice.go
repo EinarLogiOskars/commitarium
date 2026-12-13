@@ -17,8 +17,8 @@ import (
 )
 
 // Who chooses a work order's agents and models (ADR-027): the user in the
-// Start form, or the assistant in its actions. The coordinator never picks
-// for them; it only refuses a choice that cannot run, with a reason the
+// Start form, or the assistant in its actions. The coordinator suggests
+// (work_suggestion.go) but never imposes; it only refuses a choice that cannot run, with a reason the
 // assistant (or the user) can act on: no agents named, an agent that is gone,
 // signed out, or at its usage limit, or a model its worker does not offer. A
 // worker that does not answer does not block: it may only be restarting. Premium models still need the user's approval on the

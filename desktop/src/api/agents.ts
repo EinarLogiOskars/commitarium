@@ -2,7 +2,7 @@
 // credentials are connected through the desktop backend, never sent here.
 
 import { request } from "./client";
-import type { Agent, AgentProvider } from "./types";
+import type { Agent, AgentModels, AgentProvider, AgentProviders } from "./types";
 
 export const listAgents = (): Promise<Agent[]> => request("/api/v1/agents");
 
@@ -44,3 +44,16 @@ export interface AgentUsage {
 /** Each connected agent's latest usage report. */
 export const getAgentUsage = (): Promise<{ agents: AgentUsage[] }> =>
   request("/api/v1/agents/usage");
+
+/** The agents and models the coordinator suggests for new work (ADR-027):
+ * a form starts from them, and the user may change them. Refused with
+ * no_agent_available, in plain words, when no agent can take work. */
+export interface WorkSuggestion {
+  agent_providers: AgentProviders;
+  agent_models: AgentModels;
+  /** Why these agents, in plain words. */
+  reason: string;
+}
+
+export const getWorkSuggestion = (): Promise<WorkSuggestion> =>
+  request("/api/v1/work-choice/suggestion");

@@ -121,16 +121,21 @@ func (api *API) createFeatureHandler(
 	overrides.MergePolicy = request.MergePolicy
 	overrides.AutonomyPolicy = request.AutonomyPolicy
 	overrides.Kind = request.Kind
-	if api.toolchains != nil {
-		manifest, err := api.projectToolchain(r.Context(), projectID)
+	if !api.toolchainReady(w, r, projectID) {
+		return
+	}
+	// A session the user opens in one click runs on the suggested agents
+	// (ADR-027, amended); the user may switch them in the session.
+	if request.Kind == feature.KindSession && overrides.AgentProviders == nil && overrides.AgentModels == nil && api.agents != nil {
+		choice, err := api.runnableSuggestion(r.Context())
 		if err != nil {
-			api.writeToolchainError(w, projectID, "check before work-order creation", err)
+			if !writeChoiceError(w, err) {
+				log.Printf("suggest agents for a session of project %q: %v", projectID, err)
+				writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+			}
 			return
 		}
-		if manifest.Status != toolchain.StatusConfigured {
-			writeError(w, http.StatusConflict, "project_toolchain_required", "choose or detect the project toolchain before creating a work order")
-			return
-		}
+		overrides.AgentProviders, overrides.AgentModels = &choice.providers, &choice.models
 	}
 	if overrides.AgentProviders != nil && overrides.AgentModels != nil {
 		providers, models := *overrides.AgentProviders, *overrides.AgentModels
@@ -217,6 +222,24 @@ func (api *API) createFeatureHandler(
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		log.Printf("encode feature response: %v", err)
 	}
+}
+
+// toolchainReady refuses new work in a project without a stack. It writes
+// the error response itself and reports whether to continue.
+func (api *API) toolchainReady(w http.ResponseWriter, r *http.Request, projectID string) bool {
+	if api.toolchains == nil {
+		return true
+	}
+	manifest, err := api.projectToolchain(r.Context(), projectID)
+	if err != nil {
+		api.writeToolchainError(w, projectID, "check before work-order creation", err)
+		return false
+	}
+	if manifest.Status != toolchain.StatusConfigured {
+		writeError(w, http.StatusConflict, "project_toolchain_required", "choose or detect the project toolchain before creating a work order")
+		return false
+	}
+	return true
 }
 
 func (api *API) listFeaturesHandler(w http.ResponseWriter, r *http.Request) {
