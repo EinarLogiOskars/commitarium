@@ -1,7 +1,8 @@
 # Work as a Tech Tree: Implementation Plan
 
-**Status:** proposal written 2026-11-07 from what was agreed on 2026-11-05;
-not started. Needs the user's go-ahead.
+**Status:** proposal written 2026-11-07 from what was agreed on 2026-11-05.
+Go-ahead given 2026-12-10; planned for 0.19.0, after the thin client
+(0.18.0). Not started.
 
 The Work graph should read like a game's tech tree: each work order sits
 under what it builds on, and a line means "needs that first", nothing else.
@@ -91,7 +92,7 @@ records what it builds on, so the graph falls back to time.
 - Live: re-run the Notes dry run. Markdown sits under what it needs and
   merges before the P1 work.
 
-## Open questions for the user
-1. Should a person be able to edit `builds_on` in the inspector, or is it
-   Mayka's alone for now? The proposal is Mayka's alone.
-2. Should there be a faint tint per P level on cards, or only the label?
+## Answered questions (2026-12-10)
+
+1. `builds_on` is Mayka's alone for now; the inspector does not edit it.
+2. Cards show their P level by label only, with no tint.
