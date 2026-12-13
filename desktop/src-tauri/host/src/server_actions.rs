@@ -129,8 +129,10 @@ fn host_of(domain: &str, name: &str) -> String {
     }
 }
 
+/// Where the app opens now: its url's host, which on Homelab is the
+/// Tailscale address and port even when the app keeps a domain.
 fn app_host(app: &App) -> String {
-    if app.domain.is_empty() && !app.url.is_empty() {
+    if !app.url.is_empty() {
         let url = app.url.trim_end_matches('/');
         return url
             .strip_prefix("https://")
@@ -138,6 +140,11 @@ fn app_host(app: &App) -> String {
             .unwrap_or(url)
             .to_string();
     }
+    domain_host(app)
+}
+
+/// The app's address under its domain, whether or not it serves there now.
+fn domain_host(app: &App) -> String {
     host_of(&app.domain, &app.name)
 }
 
@@ -155,6 +162,7 @@ fn find_app<'a>(apps: &'a [App], named: &str, project: &str) -> Option<&'a App> 
     }
     apps.iter().find(|app| {
         app_host(app) == wanted
+            || domain_host(app) == wanted
             || app
                 .aliases
                 .iter()
@@ -172,9 +180,9 @@ fn deploy_change(job: &Job, app: Option<&App>) -> (Option<String>, Vec<String>) 
     let main = host_of(&job.domain, &job.name);
     let mut kept = vec![main.clone()];
     kept.extend(job.aliases.iter().map(|a| host_of(&a.domain, &a.name)));
-    let mut was = vec![app_host(app)];
+    let mut was = vec![domain_host(app)];
     was.extend(app.aliases.iter().map(|a| host_of(&a.domain, &a.name)));
-    let from = (app_host(app) != main).then(|| app_host(app));
+    let from = (domain_host(app) != main).then(|| domain_host(app));
     let dropped = was
         .into_iter()
         .filter(|address| !kept.contains(address))
@@ -632,9 +640,6 @@ fn report(client: &reqwest::Client, run: &str, id: &str, answer: &Answer) {
 mod tests {
     use super::*;
 
-    /// Job threads are plain threads, outside the async runtime: a job's
-    /// heartbeat and result reach the coordinator from there. Sending the
-    /// request outside the future aborted the headless host.
     #[test]
     fn a_homelab_app_is_named_by_its_address() {
         let app: App = serde_json::from_value(serde_json::json!({
@@ -644,13 +649,27 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(app_host(&app), "box.tail1.ts.net:8001");
+        // On Homelab an app keeps its domain but opens at Tailscale.
         let app = App {
             domain: "example.com".into(),
+            ..app
+        };
+        assert_eq!(app_host(&app), "box.tail1.ts.net:8001");
+        assert_eq!(
+            find_app(std::slice::from_ref(&app), "our-week.example.com", "x")
+                .map(|a| a.project_id.as_str()),
+            Some("prj_a")
+        );
+        let app = App {
+            url: String::new(),
             ..app
         };
         assert_eq!(app_host(&app), "our-week.example.com");
     }
 
+    /// Job threads are plain threads, outside the async runtime: a job's
+    /// heartbeat and result reach the coordinator from there. Sending the
+    /// request outside the future aborted the headless host.
     #[test]
     fn a_job_thread_outside_the_runtime_reaches_the_coordinator() {
         use std::io::{Read, Write};
