@@ -84,6 +84,10 @@ impl Answer {
     }
 }
 
+/// When the facts are sent again after a job: what it started has had time
+/// to come up, or to fail.
+const FACTS_AGAIN: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(90)];
+
 /// The overview's apps, as far as the cards need them.
 #[derive(Deserialize)]
 struct Overview {
@@ -104,6 +108,10 @@ struct App {
     name: String,
     access: Access,
     aliases: Vec<Address>,
+    /// Where it opens: on Homelab a Tailscale address and port, with no
+    /// domain to name it by.
+    #[serde(default)]
+    url: String,
 }
 
 fn overview(shared: &Shared) -> Result<Overview, String> {
@@ -122,6 +130,14 @@ fn host_of(domain: &str, name: &str) -> String {
 }
 
 fn app_host(app: &App) -> String {
+    if app.domain.is_empty() && !app.url.is_empty() {
+        let url = app.url.trim_end_matches('/');
+        return url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .unwrap_or(url)
+            .to_string();
+    }
     host_of(&app.domain, &app.name)
 }
 
@@ -472,6 +488,15 @@ pub fn watch(shared: Arc<Shared>) {
                     let beating = keep_beating(&client, &run, &job.id);
                     let answer = apply(&shared, &job);
                     shared.facts_nudge().nudge();
+                    // A deployment is still starting when its job is done:
+                    // tell again once it has had time to come up.
+                    let later = shared.clone();
+                    thread::spawn(move || {
+                        for wait in FACTS_AGAIN {
+                            thread::sleep(wait);
+                            later.facts_nudge().nudge();
+                        }
+                    });
                     // Still beating until the coordinator has the answer.
                     report(&client, &run, &job.id, &answer);
                     drop(beating);
@@ -611,6 +636,22 @@ mod tests {
     /// heartbeat and result reach the coordinator from there. Sending the
     /// request outside the future aborted the headless host.
     #[test]
+    fn a_homelab_app_is_named_by_its_address() {
+        let app: App = serde_json::from_value(serde_json::json!({
+            "project_id": "prj_a", "domain": "", "name": "our-week",
+            "access": "public", "aliases": [],
+            "url": "https://box.tail1.ts.net:8001/"
+        }))
+        .unwrap();
+        assert_eq!(app_host(&app), "box.tail1.ts.net:8001");
+        let app = App {
+            domain: "example.com".into(),
+            ..app
+        };
+        assert_eq!(app_host(&app), "our-week.example.com");
+    }
+
+    #[test]
     fn a_job_thread_outside_the_runtime_reaches_the_coordinator() {
         use std::io::{Read, Write};
         let coordinator = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -651,6 +692,7 @@ mod tests {
                     name: (*name).into(),
                 })
                 .collect(),
+            url: String::new(),
         }
     }
 
