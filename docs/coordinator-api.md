@@ -28,6 +28,7 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `DELETE` | `/api/v1/projects/{projectID}` | Irreversibly delete a project and all project-owned internal artifacts |
 | `GET` | `/api/v1/projects/{projectID}/repository-overview` | Read the internal repository's default-branch head, root tree, and optional README |
 | `GET` | `/api/v1/projects/{projectID}/handoff` | Describe the canonical project head and ordered completed work for trusted-host synchronization |
+| `GET` | `/api/v1/projects/{projectID}/merged-versions` | List the versions merged work left on the default branch, newest first, for the deploy page |
 | `PUT` | `/api/v1/projects/{projectID}/agent-providers` | Select the default lead and reviewer providers for future work orders |
 | `PUT` | `/api/v1/projects/{projectID}/agent-settings` | Atomically select default providers and exact models for future work orders |
 | `PUT` | `/api/v1/projects/{projectID}/merge-policy` | Select the default merge behavior for future work orders |
@@ -1627,6 +1628,32 @@ project returns `409 forgejo_repository_not_bound`; contradictory completed
 state returns `409 handoff_conflict`; and an unreadable Forgejo default branch
 returns `503 repository_unavailable`.
 
+### Merged versions
+
+`GET /api/v1/projects/{projectID}/merged-versions` lists what a deployment can
+be set to (THIN_CLIENT_PLAN.md, T3): each completed work order's merge commit,
+named after the work order, newest first. It reads only the coordinator's own
+records and never contacts Forgejo, so the host can ask on each look at the
+deploy page.
+
+```json
+{
+  "project_name": "Simple To-Do",
+  "versions": [
+    {
+      "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "title": "Add search",
+      "merged_at": "2026-12-13T10:03:00Z"
+    }
+  ]
+}
+```
+
+A work order that merged with nothing to add records an earlier merge's
+commit; each commit appears once, under the work order that merged it first.
+Work orders without a merge commit are left out. An unknown project returns
+`404 project_not_found`.
+
 ### Feature-level compatibility handoff
 
 After the approved Forgejo revision has been merged and the feature is
@@ -2635,7 +2662,7 @@ mark it `"background": true`; the desktop leaves it out of the user's lists.
   of the fix, or that the automatic fixes are used up, and wakes it; it
   answers `204`. A project whose assistant conversation was never started has
   nobody to tell.
-- `GET /api/v1/host/projects` is for the host: per project, when its work
+- `GET /api/v1/host/projects` is for the host: per project, its `name`, when its work
   last merged (`last_merged_at`), its open sessions, and its newest work
   setting the preview up (`preview_work`, with its state).
 

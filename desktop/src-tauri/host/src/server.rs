@@ -66,6 +66,8 @@ pub struct Shared {
     previews: PreviewManager,
     deployments: Deployments,
     publishing: Publishing,
+    /// The deploy page's versions, kept between its polls.
+    versions: crate::deploy_page::VersionsCache,
     backups: ServerBackups,
     updater: Arc<CliUpdater>,
     /// Held for writing until leftovers are swept, because a sweep removes
@@ -99,6 +101,7 @@ impl Shared {
         let shared = Self {
             deployments: Deployments::new(&data_dir),
             publishing: Publishing::new(&data_dir),
+            versions: Default::default(),
             backups: ServerBackups::new(&data_dir),
             data_dir,
             events: Events::new(bus.clone()),
@@ -157,6 +160,10 @@ impl Shared {
 
     pub(crate) fn deployments_ref(&self) -> &Deployments {
         &self.deployments
+    }
+
+    pub(crate) fn versions(&self) -> &crate::deploy_page::VersionsCache {
+        &self.versions
     }
 
     pub(crate) fn events(&self) -> Events {
@@ -433,8 +440,30 @@ fn failure(status: u16, message: &str) -> Reply {
 fn respond_with<T: Serialize>(result: Result<T, String>) -> Reply {
     match result.and_then(|value| serde_json::to_string(&value).map_err(|e| e.to_string())) {
         Ok(body) => json(200, body),
-        Err(error) => failure(500, &error),
+        Err(error) => match error_code(&error) {
+            Some((status, code)) => json(
+                status,
+                serde_json::json!({ "error": error, "code": code }).to_string(),
+            ),
+            None => failure(500, &error),
+        },
     }
+}
+
+/// The stable code of a refusal a client acts on, so it matches the code
+/// and not the words.
+fn error_code(error: &str) -> Option<(u16, &'static str)> {
+    (error == crate::publishing::NO_PASSWORD).then_some((409, "needs_password"))
+}
+
+/// A query's value for `name`, as sent: the deploy page's IDs need no
+/// decoding.
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value)
 }
 
 /// Runs `work` with the request's body. A parser's error can quote what it
@@ -464,7 +493,8 @@ fn with_optional_body<B: DeserializeOwned + Default, T: Serialize>(
     }
 }
 
-fn respond_to_get(path: &str, shared: &Shared) -> Reply {
+fn respond_to_get(url: &str, shared: &Shared) -> Reply {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
     match path {
         "/v1/version" => json(
             200,
@@ -489,6 +519,26 @@ fn respond_to_get(path: &str, shared: &Shared) -> Reply {
                 .on_a_server()
                 .and_then(|()| shared.publishing.overview(&shared.deployments)),
         ),
+        "/v1/publishing/app" => match query_value(query, "project_id") {
+            Some(project_id) if crate::deploy_page::valid_project_id(project_id) => {
+                respond_with(shared.on_a_server().and_then(|()| {
+                    crate::deploy_page::app_page(
+                        &shared.publishing,
+                        &shared.deployments,
+                        &shared.versions,
+                        project_id,
+                        // `versions=kept` never waits on the coordinator,
+                        // for opening an app.
+                        if query_value(query, "versions") == Some("kept") {
+                            crate::deploy_page::Read::Kept
+                        } else {
+                            crate::deploy_page::Read::Fresh
+                        },
+                    )
+                }))
+            }
+            _ => failure(400, "a valid project_id is needed"),
+        },
         "/v1/agents/cli-status" => respond_with(Ok(cli_updates::agent_cli_status(&shared.updater))),
         "/v1/forgejo/viewer" => respond_with(block_on(bootstrap::get_forgejo_viewer_status())),
         #[cfg(unix)]
@@ -613,6 +663,9 @@ struct SetGroups {
 struct SetPassword {
     project_id: String,
     password: String,
+    /// Also make the app open only with this password, in the same change.
+    #[serde(default)]
+    make_private: bool,
 }
 
 #[derive(Deserialize)]
@@ -775,7 +828,7 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
             shared.on_a_server()?;
             shared
                 .publishing
-                .set_app_password(&set.project_id, &set.password)
+                .set_app_password(&set.project_id, &set.password, set.make_private)
         }),
         "/v1/publishing/access" => with_body(body, |set: SetAccess| {
             shared.on_a_server()?;
@@ -1010,6 +1063,50 @@ mod tests {
         assert_eq!(shared.stack_state().unwrap(), StackState::Starting);
         shared.set_stack(StackState::Ready);
         assert_eq!(shared.stack_state().unwrap(), StackState::Ready);
+    }
+
+    #[test]
+    fn a_missing_password_is_refused_with_a_code() {
+        let reply = respond_with::<()>(Err(crate::publishing::NO_PASSWORD.to_string()));
+        assert_eq!(reply.status_code().0, 409);
+        let mut body = String::new();
+        reply.into_reader().read_to_string(&mut body).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["code"], "needs_password");
+        assert_eq!(body["error"], crate::publishing::NO_PASSWORD);
+        // Any other error stays as it was.
+        assert_eq!(respond_with::<()>(Err("no".into())).status_code().0, 500);
+    }
+
+    #[test]
+    fn the_deploy_page_reads_its_project_from_the_query() {
+        assert_eq!(query_value("project_id=prj_a", "project_id"), Some("prj_a"));
+        assert_eq!(
+            query_value("x=1&project_id=prj_b", "project_id"),
+            Some("prj_b")
+        );
+        assert_eq!(query_value("x=1", "project_id"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Shared::new(dir.path().to_path_buf(), Bus::default());
+        assert_eq!(
+            respond_to_get("/v1/publishing/app", &shared)
+                .status_code()
+                .0,
+            400
+        );
+        assert_eq!(
+            respond_to_get("/v1/publishing/app?project_id=../x", &shared)
+                .status_code()
+                .0,
+            400
+        );
+        // On this computer, as /v1/publishing: a server's only.
+        assert_eq!(
+            respond_to_get("/v1/publishing/app?project_id=prj_a", &shared)
+                .status_code()
+                .0,
+            500
+        );
     }
 
     fn access() -> Access {

@@ -166,6 +166,14 @@ impl PreviewStatus {
         &self.commit_id
     }
 
+    pub(crate) fn state(&self) -> &PreviewState {
+        &self.state
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
     /// Whether it is starting or running, rather than failed or stopped.
     pub(crate) fn is_up(&self) -> bool {
         matches!(self.state, PreviewState::Starting | PreviewState::Running)

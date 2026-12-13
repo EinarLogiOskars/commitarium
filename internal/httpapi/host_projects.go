@@ -16,6 +16,8 @@ import (
 // hostProject is what the host needs of one project.
 type hostProject struct {
 	ID string `json:"id"`
+	// Name is what the user calls it, for the address its app is offered.
+	Name string `json:"name"`
 	// LastMergedAt is when its newest completed work order or session
 	// merged, if any did.
 	LastMergedAt *time.Time `json:"last_merged_at,omitempty"`
@@ -46,7 +48,9 @@ func (api *API) hostProjectsHandler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "work_unavailable", "work orders are unavailable")
 			return
 		}
-		answer = append(answer, hostProjectOf(project.ID, features))
+		shown := hostProjectOf(project.ID, features)
+		shown.Name = project.Name
+		answer = append(answer, shown)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"projects": answer}, "host projects")
 }

@@ -29,6 +29,9 @@ use crate::server::Shared;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(crate) struct Project {
     id: String,
+    /// What the user calls it: the deploy page's suggested address.
+    #[serde(default)]
+    name: String,
     #[serde(default)]
     last_merged_at: Option<String>,
     #[serde(default)]
@@ -81,6 +84,17 @@ impl Lifecycle {
         let steps = steps(self.seen.as_ref(), &projects.projects, on_a_server, |id| {
             deployments.is_up(id)
         });
+        // A merge makes the deploy page read its versions again, and its
+        // suggested address needs the name.
+        shared
+            .versions()
+            .saw_projects(projects.projects.iter().map(|project| {
+                (
+                    project.id.clone(),
+                    project.name.clone(),
+                    project.last_merged_at.clone(),
+                )
+            }));
         if let Ok(mut known) = self.known.lock() {
             *known = projects
                 .projects
@@ -226,6 +240,7 @@ mod tests {
     fn project(id: &str, merged: Option<&str>, sessions: &[&str]) -> Project {
         Project {
             id: id.into(),
+            name: String::new(),
             last_merged_at: merged.map(str::to_string),
             open_sessions: sessions.iter().map(|s| s.to_string()).collect(),
             preview_work: None,

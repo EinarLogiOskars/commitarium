@@ -296,7 +296,7 @@ export function ProjectPageBody({
         />
       );
     case "deployment":
-      return <DeploymentPage projectId={id} name={project!.name} />;
+      return <DeploymentPage projectId={id} />;
     case "settings":
       return (
         <ProjectSettings

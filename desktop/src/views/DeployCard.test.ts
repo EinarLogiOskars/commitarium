@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hostOf, placeChanged, slug } from "./DeployCard";
+import { hostOf, placeChanged } from "./DeployCard";
 import type { PublishedApp } from "../ipc";
-
-describe("slug", () => {
-  it("makes an address name from a project's name", () => {
-    expect(slug("Simple To-Do")).toBe("simple-to-do");
-    expect(slug("  Mañana en Islandia! ")).toBe("manana-en-islandia");
-    expect(slug("¡Vamos, Vikingo!")).toBe("vamos-vikingo");
-  });
-});
 
 describe("placeChanged", () => {
   const published = {

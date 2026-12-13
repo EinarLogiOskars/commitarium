@@ -170,6 +170,7 @@ type WorkspaceService interface {
 	Get(ctx context.Context, projectID, featureID string) (workspace.Workspace, error)
 	GetCompletedHandoff(ctx context.Context, projectID, featureID string) (workspace.Workspace, error)
 	GetProjectHandoff(ctx context.Context, projectID string) (workspace.ProjectHandoff, error)
+	MergedVersions(ctx context.Context, projectID string) (workspace.MergedVersions, error)
 	Prepare(
 		ctx context.Context,
 		projectID string,
@@ -808,6 +809,10 @@ func newAPI(
 		mux.HandleFunc(
 			"GET /api/v1/projects/{projectID}/handoff",
 			api.getProjectHandoffHandler,
+		)
+		mux.HandleFunc(
+			"GET /api/v1/projects/{projectID}/merged-versions",
+			api.getMergedVersionsHandler,
 		)
 		mux.HandleFunc(
 			"GET /api/v1/projects/{projectID}/features/{id}/workspace",
