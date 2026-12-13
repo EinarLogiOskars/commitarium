@@ -472,9 +472,9 @@ type Service struct {
 	// chatLocks are held by each chat's work (chats.go).
 	locksMu   sync.Mutex
 	chatLocks map[string]*sync.Mutex
-	// serverFacts is what the user's server last reported through their
-	// app, in memory only: the app sends it with every message.
-	serverFacts atomic.Pointer[string]
+	// serverFacts is what the host last reported about where Commitarium
+	// runs, kept on disk too (server_facts.go).
+	serverFacts atomic.Pointer[ServerFacts]
 	// applyNow runs a watcher look's apply for a scope at once, for an
 	// action Mayka took with her tool (act.go); the watcher sets it.
 	applyNow atomic.Pointer[func(context.Context, string)]
@@ -500,25 +500,6 @@ func (service *Service) SetApplyNow(apply func(ctx context.Context, scope string
 	service.applyNow.Store(&apply)
 }
 
-// SetServerFacts keeps what the user's server last reported about itself,
-// for every chat's next turn.
-func (service *Service) SetServerFacts(facts string) {
-	facts = cleanFacts(facts)
-	if facts == "" {
-		return
-	}
-	service.serverFacts.Store(&facts)
-}
-
-// currentServerFacts is what the server last reported, or else what it
-// reported when a chat opened on it.
-func (service *Service) currentServerFacts(opened string) string {
-	if facts := service.serverFacts.Load(); facts != nil {
-		return *facts
-	}
-	return opened
-}
-
 var scopePattern = regexp.MustCompile(`^(commitarium|prj_[A-Za-z0-9]{1,64}|grp_[A-Za-z0-9]{1,64})$`)
 
 func NewService(config Config) (*Service, error) {
@@ -531,7 +512,9 @@ func NewService(config Config) (*Service, error) {
 	if err := os.MkdirAll(filepath.Join(config.Root, "conversations"), 0o700); err != nil {
 		return nil, fmt.Errorf("%w: create the assistant's storage", ErrUnavailable)
 	}
-	return &Service{config: config, now: func() time.Time { return time.Now().UTC() }, nudge: make(chan struct{}, 1)}, nil
+	service := &Service{config: config, now: func() time.Time { return time.Now().UTC() }, nudge: make(chan struct{}, 1)}
+	service.loadServerFacts()
+	return service, nil
 }
 
 // Settings returns the assistant's settings with the default premium

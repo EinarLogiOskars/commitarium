@@ -39,14 +39,9 @@ type Focus struct {
 	WorkOrderID string    `json:"work_order_id,omitempty"`
 	// Label is what the chip says.
 	Label string `json:"label"`
-	// Facts is what the user's server reported when the app opened a server
-	// focus (its memory, Homelab, domain, sign-in), so the assistant reads
-	// them instead of asking. The app reads them from the host, which the
-	// coordinator cannot reach.
-	Facts string `json:"facts,omitempty"`
 }
 
-// maxFocusFacts bounds a server focus's facts: room for several domains,
+// maxFocusFacts bounds the server's facts: room for several domains,
 // each with its sign-in and apps page, and every app's addresses.
 const maxFocusFacts = 3000
 
@@ -84,9 +79,9 @@ func (service *Service) SetFocus(ctx context.Context, scope string, focus *Focus
 		case FocusStack:
 			*focus = Focus{Kind: FocusStack, Label: "The stack"}
 		case FocusSignIn:
-			*focus = Focus{Kind: FocusSignIn, Label: "Company sign-in", Facts: cleanFacts(focus.Facts)}
+			*focus = Focus{Kind: FocusSignIn, Label: "Company sign-in"}
 		case FocusServing:
-			*focus = Focus{Kind: FocusServing, Label: "Serving your apps", Facts: cleanFacts(focus.Facts)}
+			*focus = Focus{Kind: FocusServing, Label: "Serving your apps"}
 		case FocusWorkOrder:
 			item, err := service.workOrder(ctx, scope, focus.WorkOrderID)
 			if err != nil {
@@ -193,22 +188,4 @@ func (service *Service) focusInstructions(ctx context.Context, scope string, foc
 		return servingInstructions
 	}
 	return ""
-}
-
-// serverFactsFor hands the assistant what the user's server reported, in
-// every chat while their app is connected to one, so it never asks what
-// Commitarium already knows: the latest the app sent, or else what the
-// server reported when this chat opened on it.
-func (service *Service) serverFactsFor(focus *Focus) string {
-	opened := ""
-	if focus != nil && (focus.Kind == FocusServing || focus.Kind == FocusSignIn) {
-		opened = focus.Facts
-	}
-	facts := service.currentServerFacts(opened)
-	if facts == "" {
-		return ""
-	}
-	return "\n\nWhat the user's server last reported about itself: its domains, company sign-in, apps pages, and " +
-		"the deployed apps with their addresses, main first. Use it; never ask the user for any of it, and if " +
-		"something here may have changed since, say what you see and let them correct you:\n" + facts
 }

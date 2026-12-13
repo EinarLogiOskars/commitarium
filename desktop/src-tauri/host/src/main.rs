@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::thread;
 
 use commitarium_host::events::Bus;
-use commitarium_host::jobs;
 use commitarium_host::server::{self, Access, Launch, Ready, Shared};
+use commitarium_host::{jobs, server_facts};
 
 fn main() {
     if let Err(error) = run() {
@@ -79,6 +79,7 @@ fn run_for_the_app() -> Result<(), String> {
     shared.begin_background_work();
     commitarium_host::cleanup::keep_tidy(&launch.data_dir, false);
     jobs::watch(shared.clone());
+    server_facts::publish(shared.clone());
     let access = Access::new(launch, port);
     let serving = shared.clone();
     thread::spawn(move || server::serve(http, access, serving));

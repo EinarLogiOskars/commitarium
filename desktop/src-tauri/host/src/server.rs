@@ -28,7 +28,7 @@ use crate::profiles::{self, ProfileManager};
 use crate::publishing::{Access as PublishAccess, Publishing};
 use crate::runtime::block_on;
 use crate::server_backups::{ServerBackups, Stack};
-use crate::{bootstrap, disk, docker, environment, preview_check};
+use crate::{bootstrap, disk, docker, environment, preview_check, server_facts};
 
 /// How often a quiet stream proves it is alive, and notices a client has gone.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -74,6 +74,8 @@ pub struct Shared {
     /// The gateway and its port, on a headless host only.
     #[cfg(unix)]
     gateway: std::sync::OnceLock<(Arc<crate::gateway::Gateway>, u16)>,
+    /// Wakes the server's facts to be sent again (`server_facts.rs`).
+    facts: server_facts::Nudge,
 }
 
 impl Shared {
@@ -91,7 +93,20 @@ impl Shared {
             swept: Arc::default(),
             #[cfg(unix)]
             gateway: std::sync::OnceLock::new(),
+            facts: server_facts::Nudge::default(),
         }
+    }
+
+    /// What Mayka is told about the server, or that there is none.
+    pub(crate) fn server_facts(&self) -> Result<server_facts::Report, String> {
+        if self.on_a_server().is_err() {
+            return Ok(server_facts::Report::computer());
+        }
+        server_facts::Report::server(&self.publishing.overview(&self.deployments)?)
+    }
+
+    pub(crate) fn facts_nudge(&self) -> &server_facts::Nudge {
+        &self.facts
     }
 
     #[cfg(unix)]
@@ -831,7 +846,14 @@ fn answer(request: &mut Request, shared: &Shared) -> Reply {
     match request.method() {
         Method::Get => respond_to_get(&path, shared),
         Method::Post => match read_body(request) {
-            Some(body) => respond_to_post(&path, &body, shared),
+            Some(body) => {
+                let reply = respond_to_post(&path, &body, shared);
+                // What the server's facts say may have changed.
+                if path.starts_with("/v1/publishing/") || path.starts_with("/v1/deployments/") {
+                    shared.facts.nudge();
+                }
+                reply
+            }
             None => failure(413, "the request is too large"),
         },
         _ => failure(405, "method not allowed"),

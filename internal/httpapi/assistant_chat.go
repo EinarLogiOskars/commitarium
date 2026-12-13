@@ -222,21 +222,6 @@ type conversationMessageRequest struct {
 	// Attachments name the files attached to it, among the scope's
 	// documents (POST /api/v1/attachments/{scope}).
 	Attachments []string `json:"attachments,omitempty"`
-	// ServerFacts is what the server the app is connected to reports about
-	// itself (domains, apps and their addresses, sign-in), which the
-	// coordinator cannot read from the host: Mayka knows it in every chat.
-	ServerFacts string `json:"server_facts,omitempty"`
-}
-
-// serverFactsSetter keeps what the user's server last reported.
-type serverFactsSetter interface {
-	SetServerFacts(facts string)
-}
-
-func (api *API) keepServerFacts(facts string) {
-	if setter, ok := api.conversations.(serverFactsSetter); ok && facts != "" {
-		setter.SetServerFacts(facts)
-	}
 }
 
 // attachedSender sends a message carrying files.
@@ -259,7 +244,6 @@ func (api *API) sendConversationHandler(w http.ResponseWriter, r *http.Request) 
 	if !decodeSingleJSON(w, r, &body) {
 		return
 	}
-	api.keepServerFacts(body.ServerFacts)
 	if setter, ok := api.conversations.(developerModeSetter); ok && body.DeveloperMode != nil {
 		if err := setter.SetDeveloperMode(r.Context(), r.PathValue("scope"), *body.DeveloperMode); err != nil {
 			writeConversationError(w, err)
@@ -379,9 +363,6 @@ type approveActionRequest struct {
 	// result, for Mayka to read (MULTI_DOMAIN_PLAN.md, M5).
 	Outcome string `json:"outcome,omitempty"`
 	Failed  bool   `json:"failed,omitempty"`
-	// ServerFacts is what the server reported, read by the app after it
-	// applied the card (see conversationMessageRequest).
-	ServerFacts string `json:"server_facts,omitempty"`
 }
 
 // maxOutcomeBytes bounds what a server card's result keeps of the host's
@@ -411,7 +392,6 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	if !decodeSingleJSON(w, r, &body) {
 		return
 	}
-	api.keepServerFacts(body.ServerFacts)
 	action, err := api.conversations.Action(r.Context(), scope, actionID)
 	if err != nil {
 		writeConversationError(w, err)

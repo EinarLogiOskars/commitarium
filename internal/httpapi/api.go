@@ -565,6 +565,7 @@ func newAPI(
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/launch", api.startLaunchHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/autopilot", api.startAutopilotHandler)
 		mux.HandleFunc("DELETE /api/v1/assistant/conversations/{scope}/autopilot", api.stopAutopilotHandler)
+		mux.HandleFunc("PUT /api/v1/server/facts", api.reportServerFactsHandler)
 		api.registerChatRoutes(mux)
 	}
 	if toolchainService != nil && projects != nil && features != nil {

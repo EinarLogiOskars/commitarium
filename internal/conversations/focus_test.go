@@ -70,9 +70,10 @@ func TestTheFocusTellsTheAssistantAWorkOrderAlreadyStarted(t *testing.T) {
 // long as the chip stays, and never takes the secret in the chat.
 func TestTheSignInFocusCarriesTheSetup(t *testing.T) {
 	service, worker := newTestService(t)
-	conversation, err := service.SetFocus(t.Context(), "prj_test", &Focus{
-		Kind: FocusSignIn, Facts: "Memory: 7.6 GB\x07\n\nHomelab: off",
-	})
+	if err := service.SetServerFacts(ServerFacts{Place: PlaceServer, Text: "Memory: 7.6 GB\x07\n\nHomelab: off"}); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := service.SetFocus(t.Context(), "prj_test", &Focus{Kind: FocusSignIn})
 	if err != nil || conversation.Focus == nil || conversation.Focus.Label != "Company sign-in" {
 		t.Fatalf("focus = %+v, %v", conversation.Focus, err)
 	}

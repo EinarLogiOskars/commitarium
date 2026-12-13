@@ -6,7 +6,6 @@ import {
   type ChatTarget,
   type Conversation,
 } from "../api/assistant";
-import { serverFacts } from "../attention/serverFacts";
 import { isGroupScope } from "../api/groups";
 import { connectedServer } from "../connection";
 import {
@@ -398,13 +397,10 @@ export function ServerCard({
   const project = cardProject(typeof scope === "string" ? scope : scope.scope, action);
   const app = overview?.apps.find((found) => found.project_id === project);
   const [question, label] = serverCardQuestion(action, overview?.authentik.installed ?? false, app);
-  // What the server reports after the change goes with it, so Mayka's next
-  // turn sees it.
-  const record = async (answer: Answer) =>
+  const record = (answer: Answer) =>
     approveAssistantAction(scope, action.id, {
       outcome: answer.outcome,
       failed: answer.failed,
-      ...(answer.failed ? {} : { server_facts: await serverFacts(project ?? undefined) }),
     }).then(onChanged);
 
   const apply = async (anyway = false) => {

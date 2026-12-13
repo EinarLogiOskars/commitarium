@@ -1,6 +1,5 @@
 import { developerModeOn } from "../devMode";
 import { request } from "./client";
-import { serverFacts } from "../attention/serverFacts";
 
 // The assistant (ASSISTANT_PLAN.md): one conversation at the top level
 // ("commitarium") and one per project, with actions the user approves.
@@ -257,8 +256,6 @@ export interface AssistantFocus {
   work_order_id?: string;
   /** What the chip says; the coordinator fills it in. */
   label?: string;
-  /** For a focus on the server: what it reported when the chat opened. */
-  facts?: string;
 }
 
 export type LaunchStage = "vision" | "setup" | "building";
@@ -294,62 +291,36 @@ export const saveAssistantSettings = (settings: AssistantSettings): Promise<Assi
 export const getConversation = (scope: ChatTarget): Promise<Conversation> =>
   request(conversationPath(scope));
 
-/** The scope a chat target is in. */
-const scopeOf = (target: ChatTarget) => (typeof target === "string" ? target : target.scope);
-
-/** What the connected server reports, for Mayka; nothing on this computer. */
-const factsFor = async (target: ChatTarget) => {
-  const facts = await serverFacts(scopeOf(target));
-  return facts ? { server_facts: facts } : {};
-};
-
-/** A server older than this app refuses the facts it does not know: the
- * request goes again without them. */
-const olderServer = (e: unknown) => String(e).includes("unknown fields");
-
-export const sendToAssistant = async (
+// The server's host tells the coordinator what the server is like, so
+// Mayka knows it with no app open (THIN_CLIENT_PLAN.md, T1).
+export const sendToAssistant = (
   scope: ChatTarget,
   message: string,
   key: string,
   attachments: string[] = [],
-): Promise<Conversation> => {
-  const send = (facts: { server_facts?: string }) =>
-    request<Conversation>(`${conversationPath(scope)}/messages`, {
-      method: "POST",
-      body: {
-        message,
-        developer_mode: developerModeOn(),
-        ...(attachments.length ? { attachments } : {}),
-        ...facts,
-      },
-      idempotencyKey: key,
-    });
-  const facts = await factsFor(scope);
-  return send(facts).catch((e) =>
-    facts.server_facts && olderServer(e) ? send({}) : Promise.reject(e),
-  );
-};
+): Promise<Conversation> =>
+  request<Conversation>(`${conversationPath(scope)}/messages`, {
+    method: "POST",
+    body: {
+      message,
+      developer_mode: developerModeOn(),
+      ...(attachments.length ? { attachments } : {}),
+    },
+    idempotencyKey: key,
+  });
 
 /** Runs again the turn whose automatic retries ran out. */
 export const retryAssistantTurn = (scope: ChatTarget): Promise<Conversation> =>
   request(`${conversationPath(scope)}/retry`, { method: "POST" });
 
 /** Focus the conversation on an item, or clear the focus with null. */
-export const setAssistantFocus = async (
+export const setAssistantFocus = (
   scope: ChatTarget,
   focus: AssistantFocus | null,
-): Promise<Conversation> => {
-  if (!focus) return request(`${conversationPath(scope)}/focus`, { method: "DELETE" });
-  // A focus on the server carries what it reports, so Mayka need not ask. A
-  // server older than this app refuses the field, so it goes without them.
-  const facts =
-    focus.kind === "serving" || focus.kind === "sign_in"
-      ? await serverFacts(scopeOf(scope))
-      : undefined;
-  const put = (body: AssistantFocus): Promise<Conversation> =>
-    request(`${conversationPath(scope)}/focus`, { method: "PUT", body });
-  return facts ? put({ ...focus, facts }).catch(() => put(focus)) : put(focus);
-};
+): Promise<Conversation> =>
+  focus
+    ? request(`${conversationPath(scope)}/focus`, { method: "PUT", body: focus })
+    : request(`${conversationPath(scope)}/focus`, { method: "DELETE" });
 
 export const saveAssistantNotes = (scope: string, notes: string): Promise<Conversation> =>
   request(`${conversationPath(scope)}/notes`, { method: "PUT", body: { notes } });
@@ -372,20 +343,12 @@ export const approveAssistantAction = (
      * answered, and whether it refused. Mayka reads it as the result. */
     outcome?: string;
     failed?: boolean;
-    /** For a server card: what the server reports after it, for Mayka. */
-    server_facts?: string;
   },
-): Promise<Conversation> => {
-  const approve = (body: typeof options) =>
-    request<Conversation>(
-      `${conversationPath(scope)}/actions/${encodeURIComponent(actionId)}/approve`,
-      { method: "POST", body },
-    );
-  return approve(options).catch((e) => {
-    if (!options.server_facts || !olderServer(e)) throw e;
-    return approve({ ...options, server_facts: undefined });
-  });
-};
+): Promise<Conversation> =>
+  request<Conversation>(
+    `${conversationPath(scope)}/actions/${encodeURIComponent(actionId)}/approve`,
+    { method: "POST", body: options },
+  );
 
 export const dismissAssistantAction = (
   scope: ChatTarget,
