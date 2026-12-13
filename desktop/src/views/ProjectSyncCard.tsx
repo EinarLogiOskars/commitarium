@@ -188,10 +188,13 @@ export function CompactProjectSync({
     setBusy("bring-in");
     setActionError(null);
     try {
-      // The coordinator stores the patch and starts its work order, once
-      // per commit; the receipt follows only once it has them.
+      // The coordinator stores the patch and asks Mayka for its work order, once
+      // per commit. The receipt follows only once her work order exists, so
+      // Bring in stays offered until it does.
       const broughtIn = await bringInLocalChanges(state.projectId, bringIn, chat);
-      await recordLocalChangesBroughtIn(state.projectId, bringIn.headCommitId);
+      if (broughtIn.work_order_id) {
+        await recordLocalChangesBroughtIn(state.projectId, bringIn.headCommitId);
+      }
       setBringIn(null);
       setNote(broughtIn.message);
       await load();

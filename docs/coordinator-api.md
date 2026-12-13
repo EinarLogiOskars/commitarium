@@ -3199,29 +3199,33 @@ confirmed, one call does the rest:
 
 - `POST /api/v1/projects/{id}/bring-in` with `{"head_commit_id",
   "commits", "files": [...], "patch_base64", "chat"?}` stores the patch as
-  the document `local-changes-<12>.patch`, then creates and starts the work
-  order titled exactly `Bring in local changes <12>`, where `<12>` is the
-  first 12 characters of `head_commit_id`. The app's Pull finds that title
-  among the merged work orders to know the user's work is in. The work order
-  is Mayka's (`created_by: assistant`), on the suggested agents, with the
-  patch attached and a brief to apply it onto the default branch and resolve
-  any conflicts. Mayka hears of it in `chat`, or the project's most recently
-  used chat, starting the main chat when there is none.
-- It answers `{"document", "work_order_id", "started", "chat", "message"}`:
-  `201` when it created the work order, `200` when one already exists for
-  that commit. A retry or a second click for the same `head_commit_id` gives
-  the same document and work order, and Mayka is told once; a cancelled
-  work order does not count, so the changes get a new one. A work order
-  that could not start stays, with `started: false` and a plain `message`
-  (Mayka hears the reason); a later call for the same commit starts it and
-  tells her. Only the first 30 `files` are used, and the app sends no more
-  than 31. Patches of earlier bring-ins whose work orders all merged or were
+  the document `local-changes-<12>.patch`, then asks Mayka to create and
+  start the work order titled exactly `Bring in local changes <12>`, where
+  `<12>` is the first 12 characters of `head_commit_id`, with the patch
+  attached and a brief to apply it onto the default branch and resolve any
+  conflicts. She chooses its agents, models and efforts as for any work
+  order (ADR-027). The app's Pull finds that title among the merged work
+  orders to know the user's work is in. Mayka hears of it in `chat`, or the
+  project's most recently used chat, starting the main chat when there is
+  none.
+- It answers `{"document", "work_order_id"?, "started", "chat", "message"}`:
+  `202` when Mayka was asked, `200` once her work order exists. Her work
+  order is found by the 12 characters in a title that starts `Bring in
+  local changes `, as Pull finds it. A retry or a second click for the same
+  `head_commit_id` gives the same document and does not ask her again
+  within 10 minutes; once her work order exists it answers it, and
+  `started` says whether it has left Draft and Ready. The coordinator never
+  starts it: she may hold it back. A cancelled work order does not count,
+  so the next click asks her again. The app records the changes as brought
+  in only once `work_order_id` is present, so Bring in stays offered until
+  then. Only the first 30 `files` are used, and the app sends no more than
+  31. Patches of earlier bring-ins whose work orders all merged or were
   cancelled are removed from the documents first.
 - `413 bring_in_too_large` when the patch is over 5 MB, in plain words;
   `400 invalid_bring_in` for a commit that is not hex of at least 12
   characters, `commits` below 1, or a patch that is empty or not base64;
-  `409 no_agent_available` (and the other refusals of the suggestion) before
-  any work order exists; `409 too_many_documents`, pointing to the
+  `503 assistant_unavailable` when Mayka could not be told (the patch is
+  stored; the next try asks her); `409 too_many_documents`, pointing to the
   Documents page, when the project still holds 30 documents.
 
 ## Linked repository

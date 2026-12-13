@@ -110,28 +110,28 @@ func bringInBody(head, patch, chat string) string {
 
 const bringInHead = "0123456789abcdef0123456789abcdef01234567"
 
-func TestBringInStoresThePatchAndStartsOneWorkOrder(t *testing.T) {
+func TestBringInStoresThePatchAndAsksMaykaForTheWorkOrder(t *testing.T) {
 	api, world, told := bringInAPI(t)
 	first := bringIn(api, bringInBody(bringInHead, "diff --git a/x b/x\n", "chat_1"))
 	var answered bringInResponse
-	if first.Code != http.StatusCreated || json.Unmarshal(first.Body.Bytes(), &answered) != nil {
+	if first.Code != http.StatusAccepted || json.Unmarshal(first.Body.Bytes(), &answered) != nil {
 		t.Fatalf("bring in = %d %s", first.Code, first.Body)
 	}
-	if answered.Document.Name != "local-changes-0123456789ab.patch" || !answered.Started ||
-		answered.WorkOrderID == "" || answered.Chat != "chat_1" || answered.Message == "" {
+	if answered.Document.Name != "local-changes-0123456789ab.patch" || answered.Started ||
+		answered.WorkOrderID != "" || answered.Chat != "chat_1" || answered.Message == "" {
 		t.Fatalf("answer %+v", answered)
 	}
-	created := world.workOrders[0]
+	// Mayka creates it, on the agents she chooses: the coordinator makes
+	// and starts nothing itself.
+	if world.created != 0 || len(world.runs) != 0 {
+		t.Fatalf("created %d, runs %d", world.created, len(world.runs))
+	}
 	// The app's Pull finds the merge by this exact title (handoff/project.rs).
-	if created.Title != "Bring in local changes 0123456789ab" || created.CreatedBy != feature.CreatedByAssistant ||
-		!strings.Contains(created.Description, documents.Dir+"/local-changes-0123456789ab.patch") ||
-		!strings.Contains(created.Description, "src/app.ts") {
-		t.Fatalf("work order %+v", created)
-	}
-	if _, started := world.runs[runIDForKey(bringInStartKey(created))]; !started {
-		t.Fatalf("runs %+v", world.runs)
-	}
-	if len(told.told) != 1 || !strings.HasPrefix(told.told[0], "chat_1:") || !strings.Contains(told.told[0], created.ID) {
+	if len(told.told) != 1 || !strings.HasPrefix(told.told[0], "chat_1:") ||
+		!strings.Contains(told.told[0], "titled exactly “Bring in local changes 0123456789ab”") ||
+		!strings.Contains(told.told[0], "attaching local-changes-0123456789ab.patch") ||
+		!strings.Contains(told.told[0], "Choose its agents, models and efforts") ||
+		!strings.Contains(told.told[0], "src/app.ts") {
 		t.Fatalf("told %q", told.told)
 	}
 	stored, err := api.documents.Read(t.Context(), "prj_test", answered.Document.Name)
@@ -139,39 +139,39 @@ func TestBringInStoresThePatchAndStartsOneWorkOrder(t *testing.T) {
 		t.Fatalf("document %q %v", stored, err)
 	}
 
-	// A retry or a second click: the same work order, nothing new, and
-	// Mayka is not told twice.
+	// A retry or a second click soon after: the same document, and Mayka is
+	// not asked twice.
 	again := bringIn(api, bringInBody(strings.ToUpper(bringInHead), "diff --git a/x b/x\n", "chat_1"))
-	var retried bringInResponse
-	if again.Code != http.StatusOK || json.Unmarshal(again.Body.Bytes(), &retried) != nil ||
-		retried.WorkOrderID != answered.WorkOrderID || !retried.Started {
-		t.Fatalf("retry = %d %s", again.Code, again.Body)
-	}
-	if world.created != 1 || len(world.runs) != 1 || len(told.told) != 1 {
-		t.Fatalf("created %d, runs %d, told %d", world.created, len(world.runs), len(told.told))
+	if again.Code != http.StatusAccepted || len(told.told) != 1 {
+		t.Fatalf("retry = %d %s, told %d", again.Code, again.Body, len(told.told))
 	}
 	if listed, _ := api.documents.List(t.Context(), "prj_test"); len(listed) != 1 {
 		t.Fatalf("documents %+v", listed)
 	}
+
+	// Once she has made and started it, a click answers it.
+	_, title := bringInNames(bringInHead)
+	world.workOrders = []feature.Feature{{ID: "fea_hers", ProjectID: "prj_test", Title: title, State: feature.StateImplementing}}
+	var made bringInResponse
+	if late := bringIn(api, bringInBody(bringInHead, "patch", "")); late.Code != http.StatusOK ||
+		json.Unmarshal(late.Body.Bytes(), &made) != nil || made.WorkOrderID != "fea_hers" || !made.Started {
+		t.Fatalf("late = %d %s", late.Code, late.Body)
+	}
 }
 
-func TestBringInStartsTheWorkOrderAnEarlierTryLeftWaiting(t *testing.T) {
+func TestBringInLeavesMaykasWaitingWorkOrderToHer(t *testing.T) {
 	api, world, told := bringInAPI(t)
-	_, title := bringInNames(bringInHead)
-	world.sessions["fea_waiting"] = feature.Feature{
-		ID: "fea_waiting", ProjectID: "prj_test", Title: title, State: feature.StateReady,
-		AgentProviders: project.AgentProviders{Lead: project.AgentProviderClaude, LeadAgent: "claude",
-			Reviewer: project.AgentProviderClaude, ReviewerAgent: "claude"},
-		AgentModels: project.AgentModels{Lead: "claude-sonnet-5-5", Reviewer: "claude-sonnet-5-5"},
-	}
-	world.workOrders = []feature.Feature{world.sessions["fea_waiting"]}
+	// She may hold it back, or give it a handoff brief first: a click does
+	// not start it.
+	world.workOrders = []feature.Feature{{ID: "fea_waiting", ProjectID: "prj_test",
+		Title: "Bring in local changes 0123456789ab (from the laptop)", State: feature.StateDraft}}
 	recorder := bringIn(api, bringInBody(bringInHead, "patch", ""))
 	var answered bringInResponse
 	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &answered) != nil ||
-		answered.WorkOrderID != "fea_waiting" || !answered.Started || answered.Chat != "main" {
+		answered.WorkOrderID != "fea_waiting" || answered.Started || !strings.Contains(answered.Message, "when its turn comes") {
 		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
 	}
-	if world.created != 0 || len(world.runs) != 1 || len(told.told) != 1 || !strings.Contains(told.told[0], "has now started") {
+	if world.created != 0 || len(world.runs) != 0 || len(told.told) != 0 {
 		t.Fatalf("created %d, runs %d, told %q", world.created, len(world.runs), told.told)
 	}
 }
@@ -201,51 +201,36 @@ func TestBringInRefusesInPlainWords(t *testing.T) {
 		t.Fatalf("created %d", world.created)
 	}
 
-	// No agent: refused before any work order exists.
-	api.agents = orderedAgents{}
-	if recorder := bringIn(api, bringInBody(bringInHead, "patch", "")); recorder.Code != http.StatusConflict ||
-		!strings.Contains(recorder.Body.String(), "no_agent_available") || world.created != 0 {
-		t.Fatalf("no agents = %d %s", recorder.Code, recorder.Body)
+}
+
+func TestACancelledBringInAsksMaykaAgain(t *testing.T) {
+	api, world, told := bringInAPI(t)
+	if first := bringIn(api, bringInBody(bringInHead, "patch", "")); first.Code != http.StatusAccepted || len(told.told) != 1 {
+		t.Fatalf("first = %d %s", first.Code, first.Body)
+	}
+	_, title := bringInNames(bringInHead)
+	world.workOrders = []feature.Feature{{ID: "fea_old", ProjectID: "prj_test", Title: title, State: feature.StateImplementing}}
+	if seen := bringIn(api, bringInBody(bringInHead, "patch", "")); seen.Code != http.StatusOK {
+		t.Fatalf("seen = %d %s", seen.Code, seen.Body)
+	}
+	// Cancelled within the ten minutes: the next click asks her again.
+	world.workOrders[0].State = feature.StateCancelled
+	if again := bringIn(api, bringInBody(bringInHead, "patch", "")); again.Code != http.StatusAccepted || len(told.told) != 2 {
+		t.Fatalf("again = %d %s, told %d", again.Code, again.Body, len(told.told))
 	}
 }
 
-func TestBringInKeepsAWorkOrderThatCouldNotStart(t *testing.T) {
-	api, world, told := bringInAPI(t)
-	api.starter = refusingStarter{world.fixSessionWorld}
+func TestBringInSaysWhenMaykaCannotBeReached(t *testing.T) {
+	api, _, _ := bringInAPI(t)
+	api.conversations = nil
 	recorder := bringIn(api, bringInBody(bringInHead, "patch", ""))
-	var answered bringInResponse
-	if recorder.Code != http.StatusCreated || json.Unmarshal(recorder.Body.Bytes(), &answered) != nil ||
-		answered.Started || answered.WorkOrderID == "" || !strings.Contains(answered.Message, "could not start yet") || strings.Contains(answered.Message, "worker") {
+	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "stored") {
 		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
 	}
-	if len(told.told) != 1 || !strings.Contains(told.told[0], "Start it when you can") || !strings.Contains(told.told[0], "internal_error") {
-		t.Fatalf("told %q", told.told)
-	}
-}
-
-type refusingStarter struct{ *fixSessionWorld }
-
-func (refusingStarter) StartWithModels(context.Context, string, string, string, string, project.DialogueLimits,
-	project.AgentProviders, project.AgentModels, project.MergePolicy, ...project.AutonomyPolicy,
-) (execution.Run, bool, error) {
-	return execution.Run{}, false, errors.New("the worker is away")
-}
-
-func TestACancelledBringInGetsANewWorkOrder(t *testing.T) {
-	api, world, _ := bringInAPI(t)
-	first := bringIn(api, bringInBody(bringInHead, "patch", ""))
-	if first.Code != http.StatusCreated {
-		t.Fatalf("bring in = %d %s", first.Code, first.Body)
-	}
-	world.workOrders[0].State = feature.StateCancelled
-	again := bringIn(api, bringInBody(bringInHead, "patch", ""))
-	var answered bringInResponse
-	if again.Code != http.StatusCreated || json.Unmarshal(again.Body.Bytes(), &answered) != nil ||
-		answered.WorkOrderID == world.workOrders[0].ID || !answered.Started {
-		t.Fatalf("again = %d %s", again.Code, again.Body)
-	}
-	if world.created != 2 || len(world.runs) != 2 {
-		t.Fatalf("created %d, runs %d", world.created, len(world.runs))
+	// The next click asks her, as she was not told.
+	api.conversations = &toldStub{}
+	if recorder := bringIn(api, bringInBody(bringInHead, "patch", "")); recorder.Code != http.StatusAccepted {
+		t.Fatalf("retry = %d %s", recorder.Code, recorder.Body)
 	}
 }
 
@@ -265,7 +250,7 @@ func TestBringInRemovesThePatchesOfDoneBringIns(t *testing.T) {
 	if _, err := api.documents.Add(ctx, "prj_test", "local-changes-dddddddddddd.patch", []byte("no work order")); err != nil {
 		t.Fatal(err)
 	}
-	if recorder := bringIn(api, bringInBody(bringInHead, "patch", "")); recorder.Code != http.StatusCreated {
+	if recorder := bringIn(api, bringInBody(bringInHead, "patch", "")); recorder.Code != http.StatusAccepted {
 		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
 	}
 	listed, _ := api.documents.List(ctx, "prj_test")

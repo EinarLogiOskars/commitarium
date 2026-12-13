@@ -46,7 +46,8 @@ export const removeDocument = (id: string, name: string): Promise<void> =>
   request(`${documentsPath(id)}/${encodeURIComponent(name)}`, { method: "DELETE" });
 
 /** What a bring-in answers: the stored patch, and the work order that
- * applies it, which the coordinator creates and starts once per commit. */
+ * applies it once Mayka has made it; the coordinator asks her once per
+ * commit. */
 export interface BroughtIn {
   document: ProjectDocument;
   work_order_id?: string;
@@ -56,7 +57,7 @@ export interface BroughtIn {
 }
 
 /** Send the user's confirmed local changes; a retry for the same commit
- * answers the same document and work order. */
+ * answers the same document, and the work order once Mayka made it. */
 export const bringInLocalChanges = async (
   id: string,
   changes: { headCommitId: string; commits: number; files: string[]; patch: string },

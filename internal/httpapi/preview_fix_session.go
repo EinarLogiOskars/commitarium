@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
@@ -150,6 +151,8 @@ func (api *API) discardSession(ctx context.Context, session feature.Feature, key
 type keyedLocks struct {
 	mu    sync.Mutex
 	locks map[string]*keyedLock
+	// toldAt is when Mayka was last asked about a key (bring-in).
+	toldAt map[string]time.Time
 }
 
 type keyedLock struct {
