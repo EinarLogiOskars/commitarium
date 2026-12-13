@@ -2543,8 +2543,8 @@ mark it `"background": true`; the desktop leaves it out of the user's lists.
 - `POST /api/v1/projects/{id}/preview-failure` is the host's report of a main
   preview or deployment that failed to start: `error`, optional `evidence`,
   `commit_id`, and `target` (`canonical` or `deployment`). A repeat for the
-  same project, target and commit is dropped. When the commit is where the
-  newest setup work merged, and no fix has started since, it starts a
+  same project, target and commit is dropped. When the main preview
+  (`canonical`) fails at the commit where the newest setup work merged, and no fix has started since, it starts a
   background "Fix the preview", at most two after the latest setup. It tells
   the project's assistant of the failure, with what each container did, and
   of the fix, or that the automatic fixes are used up, and wakes it; it

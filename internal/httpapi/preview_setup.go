@@ -366,8 +366,9 @@ type previewFailureReporter interface {
 }
 
 // reportPreviewFailureHandler takes the host's report of a preview or
-// deployment that failed to start (THIN_CLIENT_PLAN.md, T2). One failing
-// where its setup work merged gets an automatic fix while any remain. The project's assistant hears of every failure, with what each
+// deployment that failed to start (THIN_CLIENT_PLAN.md, T2). The main
+// preview failing where its setup work merged gets an automatic fix while
+// any remain. The project's assistant hears of every failure, with what each
 // container did, and of the fix, or that the fixes are used up.
 func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Request) {
 	var body previewFailureRequest
@@ -390,7 +391,7 @@ func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	next := previewProposeFix
-	if api.canSetUpPreviews() && api.failsWhereSetupMerged(r.Context(), projectID, body.CommitID) {
+	if body.Target == "canonical" && api.canSetUpPreviews() && api.failsWhereSetupMerged(r.Context(), projectID, body.CommitID) {
 		// The host waits for this; the fix starts whether or not it does.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), previewSetupTimeout)
 		started, err := api.fixPreview(ctx, projectID, body.Error, body.Evidence, false)

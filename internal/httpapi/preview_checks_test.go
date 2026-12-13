@@ -135,8 +135,12 @@ func (stub *reportingConversationStub) Report(_ context.Context, scope, text str
 // A failure where the newest setup work merged starts a fix, once; the
 // coordinator decides it from where that work merged, not the host.
 func TestAFailureWhereSetupMergedStartsAFixOnce(t *testing.T) {
+	var reportTarget func(api *API, commit, target string) int
 	report := func(api *API, commit string) int {
-		body := `{"error":"web exited","commit_id":"` + commit + `","target":"canonical"}`
+		return reportTarget(api, commit, "canonical")
+	}
+	reportTarget = func(api *API, commit, target string) int {
+		body := `{"error":"web exited","commit_id":"` + commit + `","target":"` + target + `"}`
 		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 		request.SetPathValue("id", "prj_test")
 		recorder := httptest.NewRecorder()
@@ -162,6 +166,13 @@ func TestAFailureWhereSetupMergedStartsAFixOnce(t *testing.T) {
 	}
 	if code := report(api, "abc123"); code != http.StatusNoContent || features.createCalls != 1 || len(stub.reported) != 1 {
 		t.Fatalf("a repeated report = %d, creates %d, told %v", code, features.createCalls, stub.reported)
+	}
+
+	// Only the main preview counts: the deployment failing there starts none.
+	api, features, stub = setUp(merged)
+	if code := reportTarget(api, "abc123", "deployment"); code != http.StatusNoContent || features.createCalls != 0 ||
+		len(stub.reported) != 1 || !strings.Contains(stub.reported[0], "Propose set_up_preview") {
+		t.Fatalf("deployment = %d, creates %d, told %v", code, features.createCalls, stub.reported)
 	}
 
 	// A later commit, or a fix already started since, is not after setup.
