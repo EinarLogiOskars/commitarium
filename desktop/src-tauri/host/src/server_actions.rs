@@ -356,9 +356,24 @@ fn set_homelab(shared: &Shared, job: &Job) -> Result<Answer, String> {
         ));
     }
     shared.publishing().set_reach(Reach::Internet)?;
-    Ok(Answer::done(
-        "Homelab is off: apps are at the server's domains again.",
-    ))
+    // Open to anyone on the Tailscale network is open to the whole internet
+    // now: say which, so Mayka asks the user about them.
+    let open: Vec<String> = overview(shared)?
+        .apps
+        .iter()
+        .filter(|app| app.access == Access::Public)
+        .map(app_host)
+        .collect();
+    if open.is_empty() {
+        return Ok(Answer::done(
+            "Homelab is off: apps are at the server's domains again.",
+        ));
+    }
+    Ok(Answer::done(format!(
+        "Homelab is off: apps are at the server's domains again. Open to anyone on the internet \
+         now: {}. Ask the user whether each should stay open or go behind a password.",
+        open.join(", ")
+    )))
 }
 
 /// Deploys the latest version, then, when the card names an address, gives
@@ -386,6 +401,17 @@ fn deploy(shared: &Shared, job: &Job, on_a_server: bool) -> Result<Answer, Strin
     let before = overview(shared)?.apps;
     let app = before.iter().find(|app| app.project_id == job.project_id);
     if job.keep_address {
+        // A new app at the domain itself takes over its website.
+        if app.is_none() && job.name.is_empty() {
+            return Ok(Answer {
+                needs_approval: true,
+                ..Answer::done(format!(
+                    "This puts the app at {} itself, the domain's own website, so it waits for \
+                     your approval.",
+                    job.domain
+                ))
+            });
+        }
         if let Some(reason) = moves_an_address(job, app) {
             return Ok(Answer {
                 needs_approval: true,

@@ -1645,7 +1645,14 @@ function DefaultPasswordSection() {
             Save
           </button>
           {editing && (
-            <button className="ghost" disabled={busy} onClick={() => setEditing(false)}>
+            <button
+              className="ghost"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false);
+                setPassword("");
+              }}
+            >
               Cancel
             </button>
           )}
@@ -1854,7 +1861,7 @@ function ConnectedServer({
       <PerDomain privateToo>
         {(domain, several) => <AppsPageSection domain={domain} several={several} />}
       </PerDomain>
-      <DefaultPasswordSection />
+      <DefaultPasswordSection key={server} />
 
       <section className="set__section">
         <h3 className="set__heading">Devices</h3>
