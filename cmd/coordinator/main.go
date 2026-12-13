@@ -840,6 +840,8 @@ func run(ctx context.Context, coordinatorConfig config) error {
 			watcher.ApplyTaken(ctx, scope)
 		})
 		go assistantWatcher.Run(ctx)
+		// The server's cards wait for its host (THIN_CLIENT_PLAN.md, T1).
+		go assistantWatcher.Service.KeepServerActions(ctx)
 	}
 
 	// A merged work order's checkouts go a day after the merge (S6).

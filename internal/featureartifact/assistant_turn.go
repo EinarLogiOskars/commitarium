@@ -316,9 +316,9 @@ type AssistantAction struct {
 	// open it with company sign-in; none is anyone at the company.
 	App    string   `json:"app,omitempty"`
 	Groups []string `json:"groups,omitempty"`
-	// Asked, for a card the user's app applies (AppliedByTheApp), says the
+	// Asked, for a card the server's host applies (AppliedOnHost), says the
 	// user's own message asked for exactly this change, with nothing Mayka
-	// had to guess: the app then applies it at once, without asking again,
+	// had to guess: it is then applied at once, without asking again,
 	// unless it removes, stops, hides or moves something, or turns Homelab.
 	Asked bool `json:"asked,omitempty"`
 	// TestApp, for delegate, has the helper test the project's app: it gets
@@ -355,10 +355,10 @@ const (
 	maxAccessGroups = 20
 )
 
-// AppliedByTheApp reports a card the user's app applies through the
-// server's host before it is recorded, with what the host answered as its
-// result: the server cards, deploying, and the apps page's.
-func AppliedByTheApp(kind AssistantActionType) bool {
+// AppliedOnHost reports a card the server's host applies, with what the
+// host answered as its result (THIN_CLIENT_PLAN.md, T1): the server cards,
+// deploying, and the apps page's.
+func AppliedOnHost(kind AssistantActionType) bool {
 	switch kind {
 	case AssistantDeployApp, AssistantSetAppsPage, AssistantListOnAppsPage:
 		return true
@@ -366,8 +366,7 @@ func AppliedByTheApp(kind AssistantActionType) bool {
 	return ServerCard(kind)
 }
 
-// ServerCard reports a card the user's app applies through the server's
-// host before it is recorded, with what the host answered as its result.
+// ServerCard reports a card that sets the server up, applied by its host.
 func ServerCard(kind AssistantActionType) bool {
 	switch kind {
 	case AssistantAddDomain, AssistantInstallAuthentik, AssistantSetAppAccess, AssistantSetHomelab:

@@ -28,6 +28,7 @@ pub mod profiles;
 pub mod publishing;
 pub mod runtime;
 pub mod server;
+pub mod server_actions;
 pub mod server_backups;
 pub mod server_facts;
 #[cfg(unix)]

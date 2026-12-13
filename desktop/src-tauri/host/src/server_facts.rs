@@ -18,11 +18,12 @@ use crate::runtime::block_on;
 use crate::server::Shared;
 
 /// How often the facts are rebuilt with no nudge, for what changes on its
-/// own: an app that stops, DNS, Tailscale.
-const REBUILD_EVERY: Duration = Duration::from_secs(30);
-/// How often they are sent even when nothing changed, in case the
-/// coordinator lost them.
-const RESEND_EVERY: Duration = Duration::from_secs(10 * 60);
+/// own (an app that stops, DNS, Tailscale), and sent even when nothing
+/// changed, in case the coordinator lost them. Building them looks up DNS,
+/// so not more often.
+const REBUILD_EVERY: Duration = Duration::from_secs(10 * 60);
+/// How soon facts that could not be built or sent are tried again.
+const RETRY: Duration = Duration::from_secs(30);
 
 /// What this computer, with no server, tells Mayka.
 const NO_SERVER: &str = "No server: Commitarium runs on the user's own computer. Each app's real version \
@@ -347,7 +348,7 @@ impl Nudge {
 }
 
 /// Sends the facts to the coordinator until the process ends: right away,
-/// on every nudge, when they change, and now and then regardless. An
+/// on every nudge when they changed, and every ten minutes regardless. An
 /// unreachable coordinator is tried again on the next round.
 pub fn publish(shared: Arc<Shared>) {
     thread::spawn(move || {
@@ -355,6 +356,7 @@ pub fn publish(shared: Arc<Shared>) {
         let mut sent: Option<(String, Instant)> = None;
         let mut last_error = String::new();
         loop {
+            let mut wait = RETRY;
             let report = shared.server_facts();
             let body = report
                 .as_ref()
@@ -363,12 +365,15 @@ pub fn publish(shared: Arc<Shared>) {
             if let Some(body) = body {
                 let due = sent
                     .as_ref()
-                    .is_none_or(|(last, at)| *last != body || at.elapsed() >= RESEND_EVERY);
-                if due {
+                    .is_none_or(|(last, at)| *last != body || at.elapsed() >= REBUILD_EVERY);
+                if !due {
+                    wait = REBUILD_EVERY;
+                } else {
                     match block_on(send(&client, body.clone())) {
                         Ok(()) => {
                             sent = Some((body, Instant::now()));
                             last_error.clear();
+                            wait = REBUILD_EVERY;
                         }
                         Err(error) if error != last_error => {
                             eprintln!("[server facts] {error}");
@@ -378,7 +383,7 @@ pub fn publish(shared: Arc<Shared>) {
                     }
                 }
             }
-            shared.facts_nudge().wait(REBUILD_EVERY);
+            shared.facts_nudge().wait(wait);
         }
     });
 }

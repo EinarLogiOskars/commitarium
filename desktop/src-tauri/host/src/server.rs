@@ -34,7 +34,7 @@ use crate::{bootstrap, disk, docker, environment, preview_check, server_facts};
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// Raised when an app and a host of different versions can no longer work
 /// together. A client that does not match still reaches `/v1/host/update`.
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 /// How long a service waits before starting the stack again.
 const STACK_RETRY: Duration = Duration::from_secs(30);
 /// More than any request needs: the longest is a project's open sessions.
@@ -109,6 +109,18 @@ impl Shared {
         &self.facts
     }
 
+    pub(crate) fn publishing(&self) -> &Publishing {
+        &self.publishing
+    }
+
+    pub(crate) fn deployments_ref(&self) -> &Deployments {
+        &self.deployments
+    }
+
+    pub(crate) fn events(&self) -> Events {
+        self.events.clone()
+    }
+
     #[cfg(unix)]
     pub fn previews(&self) -> PreviewManager {
         self.previews.clone()
@@ -165,7 +177,7 @@ impl Shared {
     }
 
     /// Publishing is for a server: an app on this computer opens in windows.
-    fn on_a_server(&self) -> Result<(), String> {
+    pub(crate) fn on_a_server(&self) -> Result<(), String> {
         #[cfg(unix)]
         if self.gateway.get().is_some() {
             return Ok(());

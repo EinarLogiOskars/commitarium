@@ -155,7 +155,8 @@ export interface AssistantAction {
   /** For a work order to create or start: the work order ID, or the title of
    * another action, it waits for; it starts once that has merged. */
   after?: string;
-  status: "proposed" | "applied" | "dismissed" | "failed";
+  /** applying: the server's host is applying it, or will once it runs. */
+  status: "proposed" | "applied" | "dismissed" | "failed" | "applying";
   premium?: string[];
   result?: string;
   /** The project the action acts on: in a workspace's chat, the one of its
@@ -339,10 +340,6 @@ export const approveAssistantAction = (
     lead_model?: string;
     reviewer_agent?: string;
     reviewer_model?: string;
-    /** For a server card, applied before it is recorded: what the server
-     * answered, and whether it refused. Mayka reads it as the result. */
-    outcome?: string;
-    failed?: boolean;
   },
 ): Promise<Conversation> =>
   request<Conversation>(

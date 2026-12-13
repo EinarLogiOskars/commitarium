@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/documents"
@@ -358,16 +357,7 @@ type approveActionRequest struct {
 	LeadModel     string `json:"lead_model,omitempty"`
 	ReviewerAgent string `json:"reviewer_agent,omitempty"`
 	ReviewerModel string `json:"reviewer_model,omitempty"`
-	// Outcome, for a server card, is what the server's host answered when
-	// the user's app applied it, and Failed says it refused: the card's
-	// result, for Mayka to read (MULTI_DOMAIN_PLAN.md, M5).
-	Outcome string `json:"outcome,omitempty"`
-	Failed  bool   `json:"failed,omitempty"`
 }
-
-// maxOutcomeBytes bounds what a server card's result keeps of the host's
-// answer.
-const maxOutcomeBytes = 2000
 
 // buildsEverything reports whether the level of Mayka's say that holds where
 // an action acts is Build everything: a project's (its own or its
@@ -573,12 +563,20 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 		featureartifact.AssistantListOnAppsPage, featureartifact.AssistantAddDomain,
 		featureartifact.AssistantInstallAuthentik, featureartifact.AssistantSetAppAccess,
 		featureartifact.AssistantSetHomelab:
-		// The user's app applied it through the server's host before this,
-		// and says what the host answered; Commitarium only records it.
-		result, ok = serverCardResult(action.AssistantAction, body.Outcome, body.Failed), true
-		if body.Failed {
-			status = conversations.ActionFailed
+		// The server's host applies it (THIN_CLIENT_PLAN.md, T1): the card
+		// shows it applying until the host reports how it went.
+		applier, isApplier := api.conversations.(hostApplier)
+		if !isApplier {
+			writeError(w, http.StatusServiceUnavailable, "server_actions_unavailable", "the server's changes cannot be applied here")
+			return
 		}
+		conversation, err := applier.ApplyOnHost(r.Context(), scope, actionID)
+		if err != nil {
+			writeConversationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, conversation, "assistant conversation")
+		return
 	case featureartifact.AssistantWriteVision:
 		result, helper, ok = api.applyWriteVision(w, r, target, action)
 	case featureartifact.AssistantAnswerHelper:
@@ -1187,65 +1185,6 @@ func (api *API) applyAddVisionItem(
 		return "", false
 	}
 	return fmt.Sprintf("Added \u201c%s\u201d to the vision as P%d.", action.Title, action.Priority), true
-}
-
-// appsPageResult says what an approved apps page card changes.
-// serverCardResult is a server card's result: what the host answered, in
-// a line, after what was asked, or what was asked when it said nothing.
-func serverCardResult(action featureartifact.AssistantAction, outcome string, failed bool) string {
-	asked := ""
-	switch action.Type {
-	case featureartifact.AssistantAddDomain:
-		asked = "Adding " + action.Domain + "."
-	case featureartifact.AssistantInstallAuthentik:
-		asked = "Setting up authentik."
-		if action.Domain != "" {
-			asked = "Setting up authentik for " + action.Domain + "."
-		}
-	case featureartifact.AssistantSetAppAccess:
-		asked = "Changing who may open the app."
-	case featureartifact.AssistantSetHomelab:
-		asked = "Turning Homelab " + action.How + "."
-	case featureartifact.AssistantDeployApp:
-		asked = "Deploying the latest version for visitors."
-	case featureartifact.AssistantSetAppsPage:
-		asked = appsPageResult(action.How)
-	case featureartifact.AssistantListOnAppsPage:
-		asked = "Listing this app on the apps page."
-		if action.How == "hide" {
-			asked = "Hiding this app on the apps page."
-		}
-	}
-	outcome = strings.Join(strings.Fields(outcome), " ")
-	if len(outcome) > maxOutcomeBytes {
-		cut := maxOutcomeBytes
-		for cut > 0 && !utf8.RuneStart(outcome[cut]) {
-			cut--
-		}
-		outcome = outcome[:cut] + "…"
-	}
-	switch {
-	case failed && outcome != "":
-		return asked + " The server refused: " + outcome
-	case failed:
-		return asked + " The server refused."
-	case outcome != "":
-		return asked + " " + outcome
-	}
-	return asked
-}
-
-func appsPageResult(how string) string {
-	switch how {
-	case "off":
-		return "Turning the apps page off."
-	case "public":
-		return "Turning the apps page on, open to anyone."
-	case "company":
-		return "Turning the apps page on, behind company sign-in."
-	default:
-		return "Turning the apps page on, behind its password."
-	}
 }
 
 // actHandler is Mayka's tool during her turn (ONE_MAYKA_PLAN.md, Decision

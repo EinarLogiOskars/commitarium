@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  appliesAtOnce,
-  cardProject,
-  deployAddress,
-  deployChange,
-  findApp,
-  serverCardQuestion,
-} from "./serverCards";
+import { cardProject, deployAddress, deployChange, serverCardQuestion } from "./serverCards";
 import type { AssistantAction } from "../api/assistant";
 import type { PublishedApp } from "../ipc";
 
@@ -56,21 +49,6 @@ describe("serverCardQuestion", () => {
   });
 });
 
-describe("findApp", () => {
-  const apps = [
-    app("p1", "einarlogi.is", "", { aliases: [{ domain: "einarlogi.com", name: "", url: "" }] }),
-    app("p2", "einarlogi.is", "notes"),
-  ];
-
-  it("finds an app by any of its addresses, or the project's own", () => {
-    expect(findApp(apps, "notes.einarlogi.is", null)?.project_id).toBe("p2");
-    expect(findApp(apps, "https://einarlogi.com/", null)?.project_id).toBe("p1");
-    expect(findApp(apps, "", "p2")?.project_id).toBe("p2");
-    expect(findApp(apps, "", null)).toBeUndefined();
-    expect(findApp(apps, "shop.einarlogi.is", null)).toBeUndefined();
-  });
-});
-
 describe("deployAddress", () => {
   it("names the main address and the extra ones", () => {
     expect(
@@ -89,7 +67,7 @@ const card = (more: Partial<AssistantAction>) =>
 describe("a deploy that moves an app", () => {
   const hello = app("p1", "t1.einarlogi.is", "");
 
-  it("says it moves, and never applies by itself", () => {
+  it("says it moves", () => {
     const moved = card({ domain: "t1.einarlogi.com", name: "hello" });
     expect(deployChange(moved, hello)).toEqual({
       from: "t1.einarlogi.is",
@@ -98,17 +76,15 @@ describe("a deploy that moves an app", () => {
     expect(serverCardQuestion(moved, false, hello)[0]).toBe(
       "Deploy the latest version at hello.t1.einarlogi.com? This moves it from t1.einarlogi.is.",
     );
-    expect(appliesAtOnce(moved, hello)).toBe(false);
   });
 
-  it("applies an added address at once, keeping the main one", () => {
+  it("keeps the main address when one is added", () => {
     const added = card({
       domain: "t1.einarlogi.is",
       name: "",
       aliases: [{ domain: "t1.einarlogi.com", name: "hello" }],
     });
     expect(deployChange(added, hello)).toEqual({ from: null, dropped: [] });
-    expect(appliesAtOnce(added, hello)).toBe(true);
   });
 
   it("names an extra address that would stop working", () => {
@@ -119,21 +95,6 @@ describe("a deploy that moves an app", () => {
     expect(serverCardQuestion(dropping, false, withAlias)[0]).toBe(
       "Deploy the latest version at t1.einarlogi.is? hello.t1.einarlogi.com stops working.",
     );
-    expect(appliesAtOnce(dropping, withAlias)).toBe(false);
-  });
-});
-
-describe("appliesAtOnce", () => {
-  it("applies what the user asked for, but never removing, hiding or Homelab", () => {
-    expect(appliesAtOnce(card({ type: "set_app_access", how: "public" }))).toBe(true);
-    expect(appliesAtOnce(card({ type: "set_app_access", how: "public", asked: false }))).toBe(
-      false,
-    );
-    expect(appliesAtOnce(card({ type: "set_apps_page", how: "public" }))).toBe(true);
-    expect(appliesAtOnce(card({ type: "set_apps_page", how: "off" }))).toBe(false);
-    expect(appliesAtOnce(card({ type: "list_on_apps_page", how: "hide" }))).toBe(false);
-    expect(appliesAtOnce(card({ type: "set_homelab", how: "on" }))).toBe(false);
-    expect(appliesAtOnce(card({ type: "create_work_order" }))).toBe(false);
   });
 });
 

@@ -28,6 +28,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/group"
 	"github.com/EinarLogiOskars/commitarium/internal/modelguide"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
+	"github.com/EinarLogiOskars/commitarium/internal/serveractions"
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
@@ -176,6 +177,9 @@ const (
 	ActionApplied   ActionStatus = "applied"
 	ActionDismissed ActionStatus = "dismissed"
 	ActionFailed    ActionStatus = "failed"
+	// ActionApplying is a server card the host is applying, or will once it
+	// runs (server_actions.go): nobody else applies it meanwhile.
+	ActionApplying ActionStatus = "applying"
 )
 
 // Action is one proposed action, shown as a card the user approves.
@@ -218,8 +222,12 @@ type Action struct {
 	Waits *Wait `json:"waits,omitempty"`
 	// Settled marks an action that was not needed any more: its work order
 	// already got where it leads (stale.go). It counts as applied.
-	Settled   bool      `json:"settled,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Settled bool `json:"settled,omitempty"`
+	// KeepAddress, on a deploy applied without the user's approval by
+	// hand, has the host hand it back rather than move or drop an address
+	// (server_actions.go).
+	KeepAddress bool      `json:"keep_address,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	// Chat names the chat that holds it, where Service.Action answers it;
 	// it is not stored.
 	Chat string `json:"chat,omitempty"`
@@ -475,6 +483,12 @@ type Service struct {
 	// serverFacts is what the host last reported about where Commitarium
 	// runs, kept on disk too (server_facts.go).
 	serverFacts atomic.Pointer[ServerFacts]
+	// serverActions are the server cards waiting for the host
+	// (server_actions.go).
+	serverActions *serveractions.Store
+	// started is when this coordinator started: a host could not send
+	// heartbeats while it was down.
+	started time.Time
 	// applyNow runs a watcher look's apply for a scope at once, for an
 	// action Mayka took with her tool (act.go); the watcher sets it.
 	applyNow atomic.Pointer[func(context.Context, string)]
@@ -512,7 +526,15 @@ func NewService(config Config) (*Service, error) {
 	if err := os.MkdirAll(filepath.Join(config.Root, "conversations"), 0o700); err != nil {
 		return nil, fmt.Errorf("%w: create the assistant's storage", ErrUnavailable)
 	}
-	service := &Service{config: config, now: func() time.Time { return time.Now().UTC() }, nudge: make(chan struct{}, 1)}
+	serverActions, err := serveractions.NewStore(filepath.Join(config.Root, "server-actions.json"))
+	if err != nil {
+		return nil, fmt.Errorf("%w: create the server's cards' storage", ErrUnavailable)
+	}
+	service := &Service{
+		config: config, now: func() time.Time { return time.Now().UTC() }, nudge: make(chan struct{}, 1),
+		serverActions: serverActions,
+		started:       time.Now().UTC(),
+	}
 	service.loadServerFacts()
 	return service, nil
 }
@@ -909,13 +931,14 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 	return Conversation{}, ErrNotFound
 }
 
-// settledCardsEvent is what Mayka hears once a card the app applies has
-// settled. A failed card is told at once. The cards the user asked for
-// outright, which the app applies by itself, are told together once the last
-// of one reply's has settled; a card the user approved by hand says how it
-// went on the card and needs no word from Mayka unless it failed.
+// settledCardsEvent is what Mayka hears once a server card has settled. A
+// failed card is told at once. The cards the user asked for outright, which
+// apply by themselves, are told together once the last of one reply's has
+// settled, or come back for the user's approval; a card the user approved by
+// hand says how it went on the card and needs no word from Mayka unless it
+// failed.
 func settledCardsEvent(actions []Action, settled Action) string {
-	if !featureartifact.AppliedByTheApp(settled.Type) || settled.Status == ActionDismissed {
+	if !featureartifact.AppliedOnHost(settled.Type) || settled.Status == ActionDismissed {
 		return ""
 	}
 	if !settled.Asked {
@@ -927,14 +950,22 @@ func settledCardsEvent(actions []Action, settled Action) string {
 			"again only once that is done."
 	}
 	var lines []string
-	failed := false
+	failed, waiting := false, false
 	for _, action := range actions {
-		if action.MessageID != settled.MessageID || !action.Asked || !featureartifact.AppliedByTheApp(action.Type) {
+		if action.MessageID != settled.MessageID || !action.Asked || !featureartifact.AppliedOnHost(action.Type) {
 			continue
 		}
 		switch action.Status {
 		case ActionProposed:
-			return "" // the rest of the reply's changes are still being applied
+			if !action.LeftForUser {
+				continue // a card for the user, as her reply said
+			}
+			// Handed back by the host: it would move or drop an address.
+			waiting = true
+			lines = append(lines, "- \""+cardTitle(action)+"\" waits for the user's approval: "+action.LeftReason)
+		case ActionApplying:
+			// the rest of the reply's changes are still being applied
+			return ""
 		case ActionApplied:
 			lines = append(lines, "- \""+cardTitle(action)+"\" went through. "+action.Result)
 		case ActionFailed:
@@ -947,9 +978,13 @@ func settledCardsEvent(actions []Action, settled Action) string {
 	}
 	next := "Tell the user in a line or two that it is done and what they can do with it now. If a step " +
 		"should follow that is yours to take, propose it as a card rather than only mentioning it."
-	if failed {
+	switch {
+	case failed:
 		next = "Tell the user in a line or two what is done and what failed, what that means, and the one " +
 			"thing to do next; propose a failed card again only once that is done."
+	case waiting:
+		next = "Tell the user in a line or two what is done, and that what waits needs their approval on its " +
+			"card, and why."
 	}
 	return "The changes the user asked for were applied:\n" + strings.Join(lines, "\n") + "\n" + next
 }

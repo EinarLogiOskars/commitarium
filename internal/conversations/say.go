@@ -117,10 +117,11 @@ func HardLimit(action Action, limits Limits) string {
 		// Vision page or by approving this card.
 		return "an autopilot goal is yours to hand Mayka."
 	}
-	if featureartifact.AppliedByTheApp(action.Type) {
-		// The user's app applies the server's cards through the host, the
-		// ones the user asked for at once; never the watcher.
-		return "changes on the server are applied by the app, not on their own."
+	if featureartifact.AppliedOnHost(action.Type) {
+		// The server's host applies the server's cards once the user
+		// approves them, the ones they asked for at once; never the
+		// watcher.
+		return "changes on the server wait for your approval."
 	}
 	if len(limits.Premium) > 0 {
 		return fmt.Sprintf("it uses %s, which needs your approval.", strings.Join(limits.Premium, " and "))

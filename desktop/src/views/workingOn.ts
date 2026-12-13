@@ -12,16 +12,13 @@ const LINGER_MS = 90_000;
 
 /**
  * The changes the user asked for outright in Mayka's latest reply, which the
- * app applies by itself (serverCards.tsx), as a checklist under the chat:
+ * server's host applies by itself (serverCards.tsx), as a checklist under the chat:
  * each is under way, done, or failed. It stays while any is under way and
  * while Mayka writes her word on how they went, then gives way to her reply.
  */
 export function workingOn(
   conversation: Conversation | null,
-  appliedByTheApp: ReadonlySet<string>,
-  /** Whether this app is applying the card now; one that waits for the user
-   * (a move, say) is not on the list. */
-  applying: (id: string) => boolean,
+  appliedOnHost: ReadonlySet<string>,
   now = Date.now(),
 ): WorkingItem[] {
   if (!conversation) return [];
@@ -32,11 +29,10 @@ export function workingOn(
       (action) =>
         action.message_id === latest.id &&
         action.asked &&
-        appliedByTheApp.has(action.type) &&
+        appliedOnHost.has(action.type) &&
         action.type !== "set_homelab" &&
-        (action.status === "applied" ||
-          action.status === "failed" ||
-          (action.status === "proposed" && applying(action.id))),
+        // One that waits for the user (a move, say) is not on the list.
+        (action.status === "applied" || action.status === "failed" || action.status === "applying"),
     )
     .map((action) => ({
       id: action.id,
