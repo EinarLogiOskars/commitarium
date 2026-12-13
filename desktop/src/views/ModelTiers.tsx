@@ -13,6 +13,7 @@ import {
 import type { AgentProvider, ModelInfo } from "../api/types";
 import { useAgents } from "./useAgents";
 import { useModels } from "./useModels";
+import { forgetCatalogs } from "./useModelName";
 
 // How the model guide rates each model the agents offer (ADR-031), one tier
 // per tab. The official guide ships with Commitarium; the user's tier for a
@@ -54,6 +55,8 @@ export function ModelTiersSection() {
     setError(null);
     try {
       const entry = await run();
+      // Each catalog's suggested model follows the guide's tiers.
+      forgetCatalogs();
       setGuide((current) =>
         current
           ? { ...current, models: current.models.map((m) => (m.id === entry.id ? entry : m)) }

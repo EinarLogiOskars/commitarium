@@ -58,7 +58,7 @@ import type {
 } from "../api/types";
 import { appliesItself, sayLevel, sayLevelInWords, saysApplied } from "./maykaSay";
 import { Markdown } from "./Markdown";
-import { useCatalogModels, useModelName } from "./useModelName";
+import { useCatalogModels, useModelName, useSuggestedModel } from "./useModelName";
 import { agentName, reloadAgents, useAgentList, useAgents } from "./useAgents";
 import type { AgentRole } from "../api/types";
 import { Agents } from "./Agents";
@@ -1390,6 +1390,7 @@ function ActionCard({
     : undefined;
   const agents = useAgents();
   const modelsFor = useCatalogModels();
+  const suggestedFor = useSuggestedModel();
   const askBefore = useAskBefore();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<null | "approve" | "start" | "dismiss">(null);
@@ -1703,7 +1704,7 @@ function ActionCard({
                             agents,
                             modelsFor,
                             role,
-                            askBefore,
+                            suggestedFor,
                           ),
                         }))
                       }

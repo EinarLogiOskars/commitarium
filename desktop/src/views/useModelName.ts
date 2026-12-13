@@ -16,6 +16,12 @@ function loadCatalogs(): Promise<ModelCatalog[]> {
   return catalogs;
 }
 
+/** Forgets the stored catalogs, so the next view reads them again: after the
+ * model guide changes, their suggested models may differ. */
+export function forgetCatalogs(): void {
+  catalogs = null;
+}
+
 /** Returns a function naming a model by its display name, or its ID until
  * the catalogs load (or when no catalog lists it). */
 export function useModelName(): (modelId: string | undefined) => string {
@@ -49,4 +55,20 @@ export function useCatalogModels(): (provider: AgentProvider, role: AgentRole) =
   }, []);
   return (provider, role) =>
     loaded.find((catalog) => catalog.provider === provider && catalog.role === role)?.models ?? [];
+}
+
+/** The coordinator's suggested model for an agent's provider and role, from
+ * the stored catalogs; empty until they load. */
+export function useSuggestedModel(): (provider: AgentProvider, role: AgentRole) => string {
+  const [loaded, setLoaded] = useState<ModelCatalog[]>([]);
+  useEffect(() => {
+    let active = true;
+    void loadCatalogs().then((catalogs) => active && setLoaded(catalogs));
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (provider, role) =>
+    loaded.find((catalog) => catalog.provider === provider && catalog.role === role)
+      ?.suggested_model ?? "";
 }

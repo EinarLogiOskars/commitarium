@@ -50,6 +50,12 @@ export function useModels(waitFor?: AgentProvider) {
     [catalogs],
   );
 
+  const suggestedFor = useCallback(
+    (provider: AgentProvider, role: AgentRole): string =>
+      catalogs.find((c) => c.provider === provider && c.role === role)?.suggested_model ?? "",
+    [catalogs],
+  );
+
   const waiting = !!waitFor && modelsFor(waitFor, "lead").length === 0;
   useEffect(() => {
     if (!waiting) return;
@@ -64,11 +70,13 @@ export function useModels(waitFor?: AgentProvider) {
     return () => clearInterval(timer);
   }, [waiting]);
 
-  return { catalogs, modelsFor, loading, error, waiting, refresh: () => load(true) };
+  return { catalogs, modelsFor, suggestedFor, loading, error, waiting, refresh: () => load(true) };
 }
 
-/** Keep `current` if it's still a valid option, else fall back to the first. */
-export function pickModel(models: ModelInfo[], current: string): string {
+/** Keep `current` if it's still a valid option, else the coordinator's
+ * suggested model, else the first. */
+export function pickModel(models: ModelInfo[], current: string, suggested = ""): string {
   if (models.some((m) => m.id === current)) return current;
+  if (models.some((m) => m.id === suggested)) return suggested;
   return models[0]?.id ?? "";
 }

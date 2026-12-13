@@ -18,7 +18,12 @@ const catalogs: Record<AgentProvider, ModelInfo[]> = {
   codex: [{ id: "gpt-6-luna", display_name: "Luna" }],
 };
 const modelsFor = (provider: AgentProvider) => catalogs[provider];
-const askBefore = ["fable", "astra"];
+// The coordinator's suggested model per provider (the models response).
+const suggested: Record<AgentProvider, string> = {
+  claude: "claude-sonnet-5-5",
+  codex: "gpt-6-luna",
+};
+const suggestedFor = (provider: AgentProvider) => suggested[provider];
 
 describe("an applied action's line", () => {
   it("does not repeat the verb its title starts with", () => {
@@ -31,14 +36,14 @@ describe("an applied action's line", () => {
 });
 
 describe("choosing another agent on a card", () => {
-  it("moves the model to the new provider's first model that needs no approval", () => {
+  it("moves the model to the coordinator's suggested model for the new provider", () => {
     const chosen = chooseAgent(
       { agent: "codex", model: "gpt-6-luna" },
       "claude",
       agents,
       modelsFor,
       "lead",
-      askBefore,
+      suggestedFor,
     );
     expect(chosen).toEqual({ agent: "claude", model: "claude-sonnet-5-5" });
   });
@@ -50,7 +55,7 @@ describe("choosing another agent on a card", () => {
       agents,
       modelsFor,
       "reviewer",
-      askBefore,
+      suggestedFor,
     );
     expect(chosen).toEqual({ agent: "claude-work", model: "claude-fable-5-1" });
   });
@@ -62,7 +67,7 @@ describe("choosing another agent on a card", () => {
       agents,
       () => [],
       "lead",
-      askBefore,
+      suggestedFor,
     );
     expect(chosen).toEqual({ agent: "claude", model: "" });
   });

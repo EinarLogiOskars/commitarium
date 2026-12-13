@@ -165,6 +165,9 @@ so no reason to ship early). Slices, each its own PR:
    /api/v1/projects/{id}/preview-fix-session`: the coordinator picks the
    agents, opens the session and sends its first message from its own
    `previewRules`, which the app's copy had fallen behind.
+   Built 2026-12-13: a session created without agents also runs on the
+   suggestion. Not taken: the `?project_id=` filter on the suggestion, since
+   nothing in it differs by project yet.
 3. **Which items notify.** Each attention item gains `notify`
    (`attention`, `failure`, `auto_merge` or none), set where its kind is
    set. The app keeps seen-tracking, the foreground rule and the user's
