@@ -128,7 +128,7 @@ func TestBringInStoresThePatchAndStartsOneWorkOrder(t *testing.T) {
 		!strings.Contains(created.Description, "src/app.ts") {
 		t.Fatalf("work order %+v", created)
 	}
-	if _, started := world.runs[runIDForKey("bring-in:prj_test:"+bringInHead)]; !started {
+	if _, started := world.runs[runIDForKey(bringInStartKey(created))]; !started {
 		t.Fatalf("runs %+v", world.runs)
 	}
 	if len(told.told) != 1 || !strings.HasPrefix(told.told[0], "chat_1:") || !strings.Contains(told.told[0], created.ID) {
@@ -171,7 +171,7 @@ func TestBringInStartsTheWorkOrderAnEarlierTryLeftWaiting(t *testing.T) {
 		answered.WorkOrderID != "fea_waiting" || !answered.Started || answered.Chat != "main" {
 		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
 	}
-	if world.created != 0 || len(world.runs) != 1 || len(told.told) != 0 {
+	if world.created != 0 || len(world.runs) != 1 || len(told.told) != 1 || !strings.Contains(told.told[0], "has now started") {
 		t.Fatalf("created %d, runs %d, told %q", world.created, len(world.runs), told.told)
 	}
 }
@@ -215,10 +215,10 @@ func TestBringInKeepsAWorkOrderThatCouldNotStart(t *testing.T) {
 	recorder := bringIn(api, bringInBody(bringInHead, "patch", ""))
 	var answered bringInResponse
 	if recorder.Code != http.StatusCreated || json.Unmarshal(recorder.Body.Bytes(), &answered) != nil ||
-		answered.Started || answered.WorkOrderID == "" || !strings.Contains(answered.Message, "could not start yet") {
+		answered.Started || answered.WorkOrderID == "" || !strings.Contains(answered.Message, "could not start yet") || strings.Contains(answered.Message, "worker") {
 		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
 	}
-	if len(told.told) != 1 || !strings.Contains(told.told[0], "Start it when you can") {
+	if len(told.told) != 1 || !strings.Contains(told.told[0], "Start it when you can") || !strings.Contains(told.told[0], "internal_error") {
 		t.Fatalf("told %q", told.told)
 	}
 }
@@ -229,4 +229,61 @@ func (refusingStarter) StartWithModels(context.Context, string, string, string, 
 	project.AgentProviders, project.AgentModels, project.MergePolicy, ...project.AutonomyPolicy,
 ) (execution.Run, bool, error) {
 	return execution.Run{}, false, errors.New("the worker is away")
+}
+
+func TestACancelledBringInGetsANewWorkOrder(t *testing.T) {
+	api, world, _ := bringInAPI(t)
+	first := bringIn(api, bringInBody(bringInHead, "patch", ""))
+	if first.Code != http.StatusCreated {
+		t.Fatalf("bring in = %d %s", first.Code, first.Body)
+	}
+	world.workOrders[0].State = feature.StateCancelled
+	again := bringIn(api, bringInBody(bringInHead, "patch", ""))
+	var answered bringInResponse
+	if again.Code != http.StatusCreated || json.Unmarshal(again.Body.Bytes(), &answered) != nil ||
+		answered.WorkOrderID == world.workOrders[0].ID || !answered.Started {
+		t.Fatalf("again = %d %s", again.Code, again.Body)
+	}
+	if world.created != 2 || len(world.runs) != 2 {
+		t.Fatalf("created %d, runs %d", world.created, len(world.runs))
+	}
+}
+
+func TestBringInRemovesThePatchesOfDoneBringIns(t *testing.T) {
+	api, world, _ := bringInAPI(t)
+	ctx := t.Context()
+	for _, done := range []struct {
+		short string
+		state feature.State
+	}{{"aaaaaaaaaaaa", feature.StateCompleted}, {"bbbbbbbbbbbb", feature.StateCancelled}, {"cccccccccccc", feature.StateImplementing}} {
+		name, title := bringInNames(done.short)
+		if _, err := api.documents.Add(ctx, "prj_test", name, []byte("old")); err != nil {
+			t.Fatal(err)
+		}
+		world.workOrders = append(world.workOrders, feature.Feature{ID: "fea_" + done.short, Title: title, State: done.state})
+	}
+	if _, err := api.documents.Add(ctx, "prj_test", "local-changes-dddddddddddd.patch", []byte("no work order")); err != nil {
+		t.Fatal(err)
+	}
+	if recorder := bringIn(api, bringInBody(bringInHead, "patch", "")); recorder.Code != http.StatusCreated {
+		t.Fatalf("bring in = %d %s", recorder.Code, recorder.Body)
+	}
+	listed, _ := api.documents.List(ctx, "prj_test")
+	names := make([]string, 0, len(listed))
+	for _, document := range listed {
+		names = append(names, document.Name)
+	}
+	want := "local-changes-0123456789ab.patch,local-changes-cccccccccccc.patch,local-changes-dddddddddddd.patch"
+	if strings.Join(names, ",") != want {
+		t.Fatalf("documents %v", names)
+	}
+
+	// A project full of other documents is refused in plain words.
+	for i := range documents.MaxDocuments {
+		_, _ = api.documents.Add(ctx, "prj_test", "spec-"+string(rune('a'+i%26))+string(rune('a'+i/26))+".txt", []byte("x"))
+	}
+	full := bringIn(api, bringInBody("ffffffffffff0000", "patch", ""))
+	if full.Code != http.StatusConflict || !strings.Contains(full.Body.String(), "Documents page") {
+		t.Fatalf("full = %d %s", full.Code, full.Body)
+	}
 }

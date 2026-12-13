@@ -67,7 +67,9 @@ export const bringInLocalChanges = async (
     body: {
       head_commit_id: changes.headCommitId,
       commits: changes.commits,
-      files: changes.files,
+      // The work order names at most 30; the rest would only weigh down the
+      // request, which has room for the patch and little else.
+      files: changes.files.slice(0, 31),
       patch_base64: await base64Of(new Blob([changes.patch])),
       ...(chat ? { chat } : {}),
     },

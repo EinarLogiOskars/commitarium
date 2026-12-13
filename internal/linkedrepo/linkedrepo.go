@@ -52,6 +52,10 @@ const (
 // land on before they reach main, and stay on when main has its own.
 const BranchPrefix = "linked/"
 
+// AskAgainAfter is how long a pull waits before asking Mayka again to
+// merge the same commit.
+const AskAgainAfter = 24 * time.Hour
+
 // DefaultPushBranch is the branch Push offers before the user has named one.
 const DefaultPushBranch = "commitarium"
 
@@ -69,6 +73,9 @@ type Link struct {
 	// ToldMergeOf is the linked repository's commit Mayka was last asked
 	// to merge, so a repeat Pull does not ask her twice.
 	ToldMergeOf string `json:"told_merge_of,omitempty"`
+	// ToldMergeAt is when she was asked: past AskAgainAfter, a pull asks
+	// again, in case the work order was cancelled or never opened.
+	ToldMergeAt time.Time `json:"told_merge_at,omitzero"`
 }
 
 // View is a link as the app shows it, without its token.
@@ -140,6 +147,7 @@ type Service struct {
 	projects   Projects
 	landing    Landing
 	tell       Teller
+	now        func() time.Time
 	git        func(ctx context.Context, dir string, env []string, args ...string) (string, error)
 
 	// mu guards the links file; work holds git work to one project at a
@@ -165,6 +173,7 @@ func NewService(config Config) (*Service, error) {
 		projects:   config.Projects,
 		landing:    config.Landing,
 		tell:       config.Tell,
+		now:        time.Now,
 		git:        runGit,
 	}, nil
 }
@@ -245,12 +254,17 @@ func (service *Service) Pull(ctx context.Context, projectID string) (Pulled, err
 			if current, err := service.link(projectID); err == nil {
 				link = current
 			}
-			pulled.ToldMayka = service.askToMerge(ctx, projectID, link, s.theirs, s.theirsOnly)
-			if pulled.ToldMayka {
+			asked, already := service.askToMerge(ctx, projectID, link, s.theirs, s.theirsOnly)
+			pulled.ToldMayka = asked || already
+			switch {
+			case already:
+				pulled.Message = fmt.Sprintf("The project's main branch has commits of its own. Mayka was already "+
+					"asked to merge the %s; if nothing happens, ask her again.", commits(s.theirsOnly))
+			case asked:
 				told = s.theirs
 				pulled.Message = fmt.Sprintf("The project's main branch has commits of its own, so Mayka is "+
 					"merging the %s in a work order.", commits(s.theirsOnly))
-			} else {
+			default:
 				pulled.Message = fmt.Sprintf("The %s are on the branch %s, since the project's main branch has "+
 					"commits of its own. Ask Mayka to merge %s into main.", commits(s.theirsOnly), local, local)
 			}
@@ -268,7 +282,7 @@ func (service *Service) Pull(ctx context.Context, projectID string) (Pulled, err
 			stored := links[projectID]
 			stored.PulledAt = time.Now().UTC()
 			if told != "" {
-				stored.ToldMergeOf = told
+				stored.ToldMergeOf, stored.ToldMergeAt = told, service.now().UTC()
 			}
 			links[projectID] = stored
 		})
@@ -277,14 +291,17 @@ func (service *Service) Pull(ctx context.Context, projectID string) (Pulled, err
 }
 
 // askToMerge asks Mayka, in the project's chat, to merge their commits from
-// the linked branch, unless she was asked for the same commit already. The
-// caller holds the project's work, so two pulls at once ask once.
-func (service *Service) askToMerge(ctx context.Context, projectID string, link Link, theirs string, count int) bool {
-	if link.ToldMergeOf == theirs {
-		return true
+// the linked branch, unless she was asked for the same commit within
+// AskAgainAfter (already). The caller holds the project's work, so two
+// pulls at once ask once.
+func (service *Service) askToMerge(
+	ctx context.Context, projectID string, link Link, theirs string, count int,
+) (asked, already bool) {
+	if link.ToldMergeOf == theirs && service.now().Sub(link.ToldMergeAt) < AskAgainAfter {
+		return false, true
 	}
 	if service.tell == nil {
-		return false
+		return false, false
 	}
 	local := BranchPrefix + link.Branch
 	note := fmt.Sprintf("You pulled %s from %s. Main has commits of its own, so Mayka merges the two.",
@@ -296,9 +313,9 @@ func (service *Service) askToMerge(ctx context.Context, projectID string, link L
 		commits(count), link.URL, local, theirs, local, local, local)
 	if err := service.tell(ctx, projectID, note, text); err != nil {
 		log.Printf("ask Mayka to merge the pull of project %q: %v", projectID, err)
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 // hostName names a repository's host as people say it.

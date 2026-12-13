@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
@@ -276,22 +277,32 @@ func TestADivergedPullAsksMaykaOncePerCommitOfTheirs(t *testing.T) {
 	w.service.tell = told.tell
 	w.commit(w.remote, "made on GitHub")
 	w.commit(w.forgejo, "merged work order")
-	for range 2 {
-		pulled, err := w.service.Pull(t.Context(), "p1")
-		if err != nil || pulled.Outcome != NeedsMerge || !pulled.ToldMayka ||
-			!strings.Contains(pulled.Message, "Mayka is merging") {
-			t.Fatalf("pull = %+v, %v", pulled, err)
-		}
+	pulled, err := w.service.Pull(t.Context(), "p1")
+	if err != nil || pulled.Outcome != NeedsMerge || !pulled.ToldMayka ||
+		!strings.Contains(pulled.Message, "Mayka is merging") {
+		t.Fatalf("pull = %+v, %v", pulled, err)
+	}
+	again, err := w.service.Pull(t.Context(), "p1")
+	if err != nil || !again.ToldMayka || !strings.Contains(again.Message, "already asked") {
+		t.Fatalf("repeat pull = %+v, %v", again, err)
 	}
 	if len(told.texts) != 1 || !strings.Contains(told.texts[0], "git fetch origin linked/main:linked/main") {
 		t.Fatalf("told = %q", told.texts)
 	}
+	// A day on, the work order may have been cancelled or never opened: a
+	// pull asks again.
+	w.service.now = func() time.Time { return time.Now().Add(AskAgainAfter + time.Minute) }
+	if later, err := w.service.Pull(t.Context(), "p1"); err != nil || !strings.Contains(later.Message, "Mayka is merging") ||
+		len(told.texts) != 2 {
+		t.Fatalf("later pull = %+v, %v, told %d", later, err, len(told.texts))
+	}
+	w.service.now = time.Now
 	// A new commit of theirs is a new merge to ask for.
 	w.commit(w.remote, "more on GitHub")
 	if pulled, err := w.service.Pull(t.Context(), "p1"); err != nil || !pulled.ToldMayka || pulled.Commits != 2 {
 		t.Fatalf("pull = %+v, %v", pulled, err)
 	}
-	if len(told.texts) != 2 || !strings.Contains(told.texts[1], w.main(w.remote)) {
+	if len(told.texts) != 3 || !strings.Contains(told.texts[2], w.main(w.remote)) {
 		t.Fatalf("told = %q", told.texts)
 	}
 }

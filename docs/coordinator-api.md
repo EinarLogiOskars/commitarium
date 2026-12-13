@@ -3210,14 +3210,19 @@ confirmed, one call does the rest:
 - It answers `{"document", "work_order_id", "started", "chat", "message"}`:
   `201` when it created the work order, `200` when one already exists for
   that commit. A retry or a second click for the same `head_commit_id` gives
-  the same document and work order, and Mayka is told once. A work order
-  that could not start stays, with `started: false` and a `message` saying
-  why; a later call for the same commit starts it.
+  the same document and work order, and Mayka is told once; a cancelled
+  work order does not count, so the changes get a new one. A work order
+  that could not start stays, with `started: false` and a plain `message`
+  (Mayka hears the reason); a later call for the same commit starts it and
+  tells her. Only the first 30 `files` are used, and the app sends no more
+  than 31. Patches of earlier bring-ins whose work orders all merged or were
+  cancelled are removed from the documents first.
 - `413 bring_in_too_large` when the patch is over 5 MB, in plain words;
   `400 invalid_bring_in` for a commit that is not hex of at least 12
   characters, `commits` below 1, or a patch that is empty or not base64;
   `409 no_agent_available` (and the other refusals of the suggestion) before
-  any work order exists; `409 too_many_documents` past 30 documents.
+  any work order exists; `409 too_many_documents`, pointing to the
+  Documents page, when the project still holds 30 documents.
 
 ## Linked repository
 
@@ -3232,7 +3237,10 @@ are the user's to start.
   `local_branch` (`linked/<branch>`). Then the coordinator asks Mayka itself,
   in the project's chat (starting it when there is none), to merge them in a
   work order, once for each head commit of the linked repository: a repeat
-  Pull answers `told_mayka: true` without asking again. When she cannot be
+  Pull within 24 hours answers `told_mayka: true` without asking again, and
+  its `message` says she was already asked and to ask her again if nothing
+  happens. After 24 hours a pull asks again, in case the work order was
+  cancelled or never opened. When she cannot be
   told, the pull still succeeds with `told_mayka: false` and a `message`
   that tells the user to ask her. `message` says what happened in plain
   words, for the app to show.
