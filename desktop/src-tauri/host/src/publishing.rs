@@ -368,6 +368,19 @@ struct Settings {
     reach: Reach,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     placement: Option<Placement>,
+    /// The password a new app gets when it is deployed with one and none
+    /// was chosen for it. Each app keeps its own copy, so changing this
+    /// changes no app already deployed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_password: Option<KeptPassword>,
+}
+
+/// A password as the server keeps it: bcrypt's hash for Caddy, and the
+/// password itself so the owner can look it up and share it again.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct KeptPassword {
+    hash: String,
+    password: String,
 }
 
 /// The file as this version saves it, or as one before several domains did,
@@ -386,6 +399,8 @@ struct Saved {
     #[serde(default)]
     placement: Option<Placement>,
     #[serde(default)]
+    default_password: Option<KeptPassword>,
+    #[serde(default)]
     domain: Option<String>,
     #[serde(default)]
     records: Records,
@@ -403,6 +418,7 @@ impl From<Saved> for Settings {
             private_apps_page: saved.private_apps_page,
             reach: saved.reach,
             placement: saved.placement,
+            default_password: saved.default_password,
         };
         let had_domain = saved.domain.is_some();
         if let Some(name) = saved.domain.filter(|_| settings.domains.is_empty()) {
@@ -689,6 +705,8 @@ pub struct Overview {
     records: Records,
     /// Where the owner said the server is, once asked.
     placement: Option<Placement>,
+    /// Whether a default password for new apps is set.
+    default_password: bool,
 }
 
 /// What publishing an app answers: its address.
@@ -834,6 +852,7 @@ impl Publishing {
             reach: settings.reach,
             records: first.map(|domain| domain.records).unwrap_or_default(),
             placement: settings.placement,
+            default_password: settings.default_password.is_some(),
             tailscale: tailnet.clone(),
             sign_in: first.and_then(|domain| {
                 let provider = domain.sign_in.as_ref()?;
@@ -1049,9 +1068,10 @@ impl Publishing {
             (_, Some(password), _) => (Some(hashed(password)?), Some(password.to_string())),
             (_, None, Some((hash, kept))) => (Some(hash), kept),
             (Access::Public | Access::Company, None, None) => (None, None),
-            (Access::Private, None, None) => {
-                return Err("choose a password for who may open it".into())
-            }
+            (Access::Private, None, None) => match &settings.default_password {
+                Some(kept) => (Some(kept.hash.clone()), Some(kept.password.clone())),
+                None => return Err(NO_PASSWORD.into()),
+            },
         };
         if access == Access::Company {
             settings.sign_in_for(&route)?;
@@ -1093,16 +1113,54 @@ impl Publishing {
             .apps
             .get(project_id)
             .ok_or("this app is not published")?;
-        if access == Access::Private && route.password_hash.is_none() {
-            return Err("choose a password for who may open it".into());
+        let default = settings.default_password.clone();
+        if access == Access::Private && route.password_hash.is_none() && default.is_none() {
+            return Err(NO_PASSWORD.into());
         }
         if access == Access::Company {
             settings.sign_in_for(route)?;
         }
         if let Some(route) = settings.apps.get_mut(project_id) {
             route.access = access;
+            // Never had a password: it takes the default one.
+            if let (Access::Private, None, Some(kept)) = (access, &route.password_hash, default) {
+                route.password_hash = Some(kept.hash);
+                route.password = Some(kept.password);
+            }
         }
         self.write(&settings)
+    }
+
+    /// Sets the password new apps get when deployed with one, or clears it
+    /// when empty. Apps already deployed keep theirs.
+    pub fn set_default_password(&self, password: &str) -> Result<(), String> {
+        let kept = if password.is_empty() {
+            None
+        } else {
+            Some(KeptPassword {
+                hash: hashed(password)?,
+                password: password.to_string(),
+            })
+        };
+        let _held = self.lock()?;
+        let mut settings = self.read()?;
+        settings.default_password = kept;
+        self.write(&settings)
+    }
+
+    /// The default password for new apps, for its owner to see again.
+    pub fn default_password(&self) -> Result<Option<String>, String> {
+        Ok(self.read()?.default_password.map(|kept| kept.password))
+    }
+
+    /// Whether the server is in Homelab mode, on the private network.
+    pub fn on_private_network(&self) -> Result<bool, String> {
+        Ok(self.read()?.reach == Reach::Private)
+    }
+
+    /// Whether a default password for new apps is set.
+    pub fn has_default_password(&self) -> Result<bool, String> {
+        Ok(self.read()?.default_password.is_some())
     }
 
     /// The groups that may open a company app; none means anyone at the
@@ -2041,6 +2099,9 @@ const NOT_YOURS: &str = "You are signed in, but this app is for other groups at 
 const NO_SIGN_IN: &str = "This app opens with company sign-in, which is not set up.";
 const NO_PROVIDER: &str = "connect your company's sign-in in Settings first";
 const NO_DOMAIN: &str = "set this server's domain in Settings first";
+const NO_PASSWORD: &str =
+    "choose a password for who may open it, or set a default app password in Settings → Server";
+
 const PRIVATE_NO_COMPANY: &str =
     "company sign-in needs your own domain on the internet: on a private network, choose a password or anyone";
 
@@ -2291,6 +2352,51 @@ mod tests {
         let todo = route(&config, "todo.example.com");
         assert_eq!(todo["handle"][1]["handler"], "reverse_proxy");
         assert!(settings.apps["prj_todo"].password_hash.is_some());
+    }
+
+    #[test]
+    fn a_new_private_app_takes_the_default_password_and_keeps_its_own_copy() {
+        let data = tempfile::tempdir().unwrap();
+        let publishing = Publishing::new(data.path());
+        publishing
+            .write(&Settings {
+                reach: Reach::Private,
+                ..Settings::default()
+            })
+            .unwrap();
+        let refused =
+            publishing.publish("prj_a", "notes", Access::Private, None, Placing::default());
+        assert!(refused.is_err_and(|error| error.contains("default app password")));
+        publishing.set_default_password("for friends").unwrap();
+        assert!(publishing.has_default_password().unwrap());
+        publishing
+            .publish("prj_a", "notes", Access::Private, None, Placing::default())
+            .unwrap();
+        assert_eq!(
+            publishing.app_password("prj_a").unwrap().as_deref(),
+            Some("for friends")
+        );
+        // A public app made private later takes it too.
+        publishing
+            .publish("prj_b", "dice", Access::Public, None, Placing::default())
+            .unwrap();
+        publishing.set_access("prj_b", Access::Private).unwrap();
+        assert_eq!(
+            publishing.app_password("prj_b").unwrap().as_deref(),
+            Some("for friends")
+        );
+        // Changing the default changes no app; clearing it is allowed.
+        publishing.set_default_password("new one").unwrap();
+        assert_eq!(
+            publishing.app_password("prj_a").unwrap().as_deref(),
+            Some("for friends")
+        );
+        assert_eq!(
+            publishing.default_password().unwrap().as_deref(),
+            Some("new one")
+        );
+        publishing.set_default_password("").unwrap();
+        assert!(!publishing.has_default_password().unwrap());
     }
 
     #[test]

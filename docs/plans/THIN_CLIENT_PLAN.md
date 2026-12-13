@@ -97,6 +97,17 @@ Highest impact first: things that break when the app is closed or on a phone.
   run on the host, shipped as one unit; (3) the expiry, the "waiting for the
   server" state and the threat-model update.
 
+#### Who may open a new app (2026-12-13)
+
+Found in the live test: a new app Mayka deployed had no address until the
+user chose its access on its Deployment page. Now `deploy_app` takes `how`
+(public, private or company) and gives a new app its address at once, named
+after the project unless the card names it. With `how` empty, a new app
+opens to anyone in Homelab, and on the internet goes behind the server's
+default app password (Settings → Server), which each app copies. With no
+default password on the internet, Mayka asks the user first. Passwords never
+pass through the chat.
+
 ### T2: Lifecycle work moves into the host and coordinator
 
 | Today, in the app | Moves to |

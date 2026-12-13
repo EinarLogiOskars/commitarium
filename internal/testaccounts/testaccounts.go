@@ -323,6 +323,12 @@ func fits(text string, limit int) bool {
 	return len(text) <= limit && strings.IndexFunc(text, unicode.IsControl) < 0
 }
 
+// Plain is the text in lowercase with common accented letters spelled
+// plainly, so "Ólöf" is "olof".
+func Plain(text string) string {
+	return latin.Replace(strings.ToLower(text))
+}
+
 // latin spells common accented letters plainly, so "Ólöf" is "olof".
 var latin = strings.NewReplacer(
 	"á", "a", "à", "a", "â", "a", "ä", "a", "å", "a", "ã", "a", "æ", "ae",

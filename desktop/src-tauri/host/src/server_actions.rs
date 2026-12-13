@@ -330,8 +330,8 @@ fn set_app_access(shared: &Shared, job: &Job) -> Result<Answer, String> {
         // Never had a password: it is chosen on the app's page, not here.
         if access == Access::Private {
             return Ok(Answer::refused(
-                "It needs a password first: the user chooses one on the app's Deployment page, \
-                 under Who can open it.",
+                "It needs a password first: the user sets a default app password in Settings → \
+                 Server, or chooses one on the app's Deployment page, under Who can open it.",
             ));
         }
         return Err(error);
@@ -356,14 +356,31 @@ fn set_homelab(shared: &Shared, job: &Job) -> Result<Answer, String> {
         ));
     }
     shared.publishing().set_reach(Reach::Internet)?;
-    Ok(Answer::done(
-        "Homelab is off: apps are at the server's domains again.",
-    ))
+    // Open to anyone on the Tailscale network is open to the whole internet
+    // now: say which, so Mayka asks the user about them.
+    let open: Vec<String> = overview(shared)?
+        .apps
+        .iter()
+        .filter(|app| app.access == Access::Public)
+        .map(app_host)
+        .collect();
+    if open.is_empty() {
+        return Ok(Answer::done(
+            "Homelab is off: apps are at the server's domains again.",
+        ));
+    }
+    Ok(Answer::done(format!(
+        "Homelab is off: apps are at the server's domains again. Open to anyone on the internet \
+         now: {}. Ask the user whether each should stay open or go behind a password.",
+        open.join(", ")
+    )))
 }
 
 /// Deploys the latest version, then, when the card names an address, gives
-/// the app that address. A new app's access is the user's to choose with
-/// its password, on its Deployment page; an app that has one keeps it.
+/// the app that address. A new app gets an address too when its access is
+/// settled: the card's, or by default open to anyone in Homelab and behind
+/// the default app password on the internet. An app that has one keeps its
+/// access unless the card names another.
 fn deploy(shared: &Shared, job: &Job, on_a_server: bool) -> Result<Answer, String> {
     if job.project_id.is_empty() {
         return Ok(Answer::refused(
@@ -384,6 +401,17 @@ fn deploy(shared: &Shared, job: &Job, on_a_server: bool) -> Result<Answer, Strin
     let before = overview(shared)?.apps;
     let app = before.iter().find(|app| app.project_id == job.project_id);
     if job.keep_address {
+        // A new app at the domain itself takes over its website.
+        if app.is_none() && job.name.is_empty() {
+            return Ok(Answer {
+                needs_approval: true,
+                ..Answer::done(format!(
+                    "This puts the app at {} itself, the domain's own website, so it waits for \
+                     your approval.",
+                    job.domain
+                ))
+            });
+        }
         if let Some(reason) = moves_an_address(job, app) {
             return Ok(Answer {
                 needs_approval: true,
@@ -401,37 +429,120 @@ fn deploy(shared: &Shared, job: &Job, on_a_server: bool) -> Result<Answer, Strin
         .apps
         .into_iter()
         .find(|app| app.project_id == job.project_id);
-    if job.domain.is_empty() {
-        return Ok(Answer::done(match app {
-            Some(app) => format!("Deployed at {}.", app_host(&app)),
-            // A new app is published once the user chooses who can open
-            // it: until then it runs, but nobody can reach it.
-            None => "Deployed, but it has no address yet: nobody can open it until the user \
-                     chooses who can open it on its Deployment page, under Who can open it."
-                .into(),
-        }));
-    }
     let Some(app) = app else {
-        return Ok(Answer::done(format!(
-            "Deployed. The user chooses who can open it on its Deployment page, under Address: {}.",
-            host_of(&job.domain, &job.name)
-        )));
+        return publish_new(shared, job);
     };
-    shared.publishing().publish(
+    let asked = asked_access(&job.how);
+    if !job.domain.is_empty() {
+        shared.publishing().publish(
+            &job.project_id,
+            &job.name,
+            asked.unwrap_or(app.access),
+            None,
+            Placing {
+                domain: Some(job.domain.clone()),
+                www: None,
+                aliases: Some(job.aliases.clone()),
+            },
+        )?;
+    } else if let Some(access) = asked.filter(|access| *access != app.access) {
+        if let Err(error) = shared.publishing().set_access(&job.project_id, access) {
+            return Ok(Answer::done(format!(
+                "Deployed at {}, but its access stayed as it was: {error}.",
+                app_host(&app)
+            )));
+        }
+    }
+    if asked == Some(Access::Company) {
+        shared
+            .publishing()
+            .set_groups(&job.project_id, &job.groups)?;
+    }
+    let address = if job.domain.is_empty() {
+        app_host(&app)
+    } else {
+        deploy_address(job)
+    };
+    Ok(Answer::done(match asked {
+        Some(access) => format!("Deployed at {address}, {}.", deployed_words(access)),
+        None => format!("Deployed at {address}."),
+    }))
+}
+
+/// The access a card names, if any.
+fn asked_access(how: &str) -> Option<Access> {
+    matches!(how, "public" | "private" | "company").then(|| access_of(how))
+}
+
+/// Who may open a new app: the card's choice, or the server's default.
+/// `None` leaves it to the user, on the internet with no default password.
+fn new_app_access(how: &str, homelab: bool, default_password: bool) -> Option<Access> {
+    asked_access(how).or(if homelab {
+        Some(Access::Public)
+    } else if default_password {
+        Some(Access::Private)
+    } else {
+        None
+    })
+}
+
+fn deployed_words(access: Access) -> &'static str {
+    match access {
+        Access::Public => "open to anyone",
+        Access::Private => "behind its password",
+        Access::Company => "behind company sign-in",
+    }
+}
+
+/// Gives a newly deployed app its address, when who may open it is settled.
+fn publish_new(shared: &Shared, job: &Job) -> Result<Answer, String> {
+    let publishing = shared.publishing();
+    let homelab = publishing.on_private_network()?;
+    let Some(access) = new_app_access(&job.how, homelab, publishing.has_default_password()?) else {
+        return Ok(Answer::done(
+            "Deployed, but it has no address yet, so nobody can open it. Ask the user whether \
+             anyone may open it (deploy again, open to anyone) or it needs a password: they set \
+             a default app password in Settings → Server, then you deploy again, or they choose \
+             one on its Deployment page, under Who can open it.",
+        ));
+    };
+    // An empty name with a domain is the domain itself, for a website.
+    if job.name.is_empty() && job.domain.is_empty() {
+        return Ok(Answer::done(
+            "Deployed, but it has no address yet: the user chooses one on its Deployment page.",
+        ));
+    }
+    let placed = publishing.publish(
         &job.project_id,
         &job.name,
-        app.access,
+        access,
         None,
         Placing {
-            domain: Some(job.domain.clone()),
+            domain: (!job.domain.is_empty()).then(|| job.domain.clone()),
             www: None,
             aliases: Some(job.aliases.clone()),
         },
-    )?;
-    Ok(Answer::done(format!(
-        "Deployed at {}.",
-        deploy_address(job)
-    )))
+    );
+    if let Err(error) = placed {
+        return Ok(Answer::done(format!(
+            "Deployed, but it has no address yet: {error}. The user can choose one on its \
+             Deployment page."
+        )));
+    }
+    if access == Access::Company {
+        publishing.set_groups(&job.project_id, &job.groups)?;
+    }
+    let address = overview(shared)?
+        .apps
+        .iter()
+        .find(|app| app.project_id == job.project_id)
+        .map(app_host)
+        .unwrap_or_else(|| deploy_address(job));
+    let how = match access {
+        Access::Private => "behind the default app password",
+        access => deployed_words(access),
+    };
+    Ok(Answer::done(format!("Deployed at {address}, {how}.")))
 }
 
 fn set_apps_page(shared: &Shared, job: &Job) -> Result<Answer, String> {
@@ -829,5 +940,21 @@ mod tests {
         assert!(answer.failed && answer.outcome.starts_with("Deploying needs a project"));
         let answer = apply(&shared, &job(serde_json::json!({ "type": "rm_rf" })));
         assert!(answer.failed);
+    }
+
+    #[test]
+    fn a_new_app_opens_to_anyone_in_homelab_and_behind_the_default_password_online() {
+        assert_eq!(new_app_access("", true, false), Some(Access::Public));
+        assert_eq!(new_app_access("", false, true), Some(Access::Private));
+        assert_eq!(new_app_access("", false, false), None);
+        assert_eq!(new_app_access("public", false, false), Some(Access::Public));
+        assert_eq!(
+            new_app_access("private", true, false),
+            Some(Access::Private)
+        );
+        assert_eq!(
+            new_app_access("company", false, false),
+            Some(Access::Company)
+        );
     }
 }

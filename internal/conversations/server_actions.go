@@ -5,12 +5,14 @@ import (
 	"errors"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/serveractions"
+	"github.com/EinarLogiOskars/commitarium/internal/testaccounts"
 )
 
 // Server cards run on the host (THIN_CLIENT_PLAN.md, T1). Approving one, or
@@ -127,11 +129,38 @@ func (service *Service) queueApplying(scope, chat string, actions []Action) {
 		for _, alias := range action.Aliases {
 			job.Aliases = append(job.Aliases, serveractions.Address{Domain: alias.Domain, Name: alias.Name})
 		}
+		if job.Type == string(featureartifact.AssistantDeployApp) && job.Domain == "" && job.Name == "" {
+			job.Name = service.addressName(job.ProjectID)
+		}
 		err := service.serverActions.Add(job, service.now())
 		if err != nil && !errors.Is(err, serveractions.ErrConflict) {
 			log.Printf("queue server card %s: %v", action.ID, err)
 		}
 	}
+}
+
+// addressName is the name a new app's address gets when its deploy card
+// names none: the project's name, such as dinner-dice for "Dinner Dice".
+// The host uses it only for an app that has no address yet.
+func (service *Service) addressName(projectID string) string {
+	if projectID == "" || service.config.Projects == nil {
+		return ""
+	}
+	stored, err := service.config.Projects.GetByID(context.Background(), projectID)
+	if err != nil {
+		return ""
+	}
+	return addressNameOf(stored.Name)
+}
+
+var notAddress = regexp.MustCompile(`[^a-z0-9]+`)
+
+func addressNameOf(name string) string {
+	slugged := strings.Trim(notAddress.ReplaceAllString(testaccounts.Plain(name), "-"), "-")
+	if len(slugged) > 40 {
+		slugged = strings.TrimRight(slugged[:40], "-")
+	}
+	return slugged
 }
 
 // ForgetProject is the host's job for a deleted project: its previews, its

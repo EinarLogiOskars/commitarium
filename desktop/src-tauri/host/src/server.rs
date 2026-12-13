@@ -616,6 +616,11 @@ struct SetPassword {
 }
 
 #[derive(Deserialize)]
+struct SetDefaultPassword {
+    password: String,
+}
+
+#[derive(Deserialize)]
 struct Deploy {
     project_id: String,
     /// The head of the default branch when absent.
@@ -818,6 +823,15 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
                 .publishing
                 .check_apps_page_name(asked.domain.as_deref(), &asked.name)
         }),
+        "/v1/publishing/default-password" => with_body(body, |set: SetDefaultPassword| {
+            shared.on_a_server()?;
+            shared.publishing.set_default_password(&set.password)
+        }),
+        "/v1/publishing/default-password/reveal" => respond_with(
+            shared
+                .on_a_server()
+                .and_then(|()| shared.publishing.default_password()),
+        ),
         "/v1/publishing/apps-page/reveal" => with_optional_body(body, |asked: DomainRequest| {
             shared.on_a_server()?;
             shared

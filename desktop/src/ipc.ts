@@ -220,6 +220,8 @@ export interface PublishingOverview {
   tailscale: TailscaleStatus | null;
   records: Records;
   placement: Placement | null;
+  /** Whether new apps deployed with a password get a default one. */
+  default_password: boolean;
 }
 
 /** authentik on the server, for a company without a sign-in provider. */
@@ -295,6 +297,7 @@ export function withDefaults(found: Partial<PublishingOverview>): PublishingOver
     tailscale: found.tailscale ?? null,
     records,
     placement: found.placement ?? null,
+    default_password: found.default_password ?? false,
   };
 }
 
@@ -390,6 +393,11 @@ export const checkAppsPageName = (name: string, domain?: string): Promise<void> 
   hostPost("/v1/publishing/apps-page/check", { name, ...onDomain(domain) });
 export const revealAppsPagePassword = (domain?: string): Promise<string | null> =>
   hostPost("/v1/publishing/apps-page/reveal", onDomain(domain));
+/** The password new apps get when deployed with one; empty clears it. */
+export const setDefaultPassword = (password: string): Promise<void> =>
+  hostPost("/v1/publishing/default-password", { password });
+export const revealDefaultPassword = (): Promise<string | null> =>
+  hostPost("/v1/publishing/default-password/reveal", {});
 export const setListed = (projectId: string, listed: boolean): Promise<void> =>
   hostPost("/v1/publishing/listed", { project_id: projectId, listed });
 

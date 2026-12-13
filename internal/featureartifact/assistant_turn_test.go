@@ -64,8 +64,20 @@ func TestADeployMayProposeItsAddress(t *testing.T) {
 	if got := turn.Actions[0]; got.Domain != "einarlogi.is" || got.Aliases[1].Name != "en" {
 		t.Fatalf("normalized = %+v", got)
 	}
+	// A new app's name and who may open it need no domain.
 	for _, action := range []AssistantAction{
 		{Type: AssistantDeployApp, Reason: "Asked", Name: "notes"},
+		{Type: AssistantDeployApp, Reason: "Asked", How: "public"},
+		{Type: AssistantDeployApp, Reason: "Asked", How: "company", Groups: []string{"sales"}},
+	} {
+		if _, err := (AssistantTurn{Actions: []AssistantAction{action}}).Normalize(); err != nil {
+			t.Fatalf("%+v: %v", action, err)
+		}
+	}
+	for _, action := range []AssistantAction{
+		{Type: AssistantDeployApp, Reason: "Asked", Name: "a.b"},
+		{Type: AssistantDeployApp, Reason: "Asked", How: "anyone"},
+		{Type: AssistantDeployApp, Reason: "Asked", How: "public", Groups: []string{"sales"}},
 		{Type: AssistantDeployApp, Reason: "Asked", Domain: "example.com", Name: "a.b"},
 		{Type: AssistantDeployApp, Reason: "Asked", Domain: "example.com", Aliases: []AppAddress{{Name: "x"}}},
 	} {
