@@ -30,15 +30,14 @@ function chat(actions: AssistantAction[], status: "idle" | "running" = "idle"): 
 }
 
 describe("the working checklist", () => {
-  it("lists what this app applies, and how each went", () => {
+  it("lists what the server applies, and how each went", () => {
     const items = workingOn(
       chat([
-        card({}),
+        card({ status: "applying" }),
         card({ id: "a2", type: "add_domain", title: "Add example.org", status: "failed" }),
         card({ id: "a3", type: "set_homelab", title: "Turn Homelab on" }),
       ]),
       SERVER,
-      (id) => id === "a1",
       NOW,
     );
     expect(items).toEqual([
@@ -49,25 +48,20 @@ describe("the working checklist", () => {
 
   it("leaves out a card waiting for the user, and one not asked for", () => {
     expect(
-      workingOn(
-        chat([card({}), card({ id: "a2", asked: false, status: "applied" })]),
-        SERVER,
-        () => false,
-        NOW,
-      ),
+      workingOn(chat([card({}), card({ id: "a2", asked: false, status: "applied" })]), SERVER, NOW),
     ).toEqual([]);
   });
 
   it("stays while Mayka writes, then gives way", () => {
     const done = [card({ status: "applied" })];
-    expect(workingOn(chat(done, "running"), SERVER, () => false, NOW + 600_000)).toHaveLength(1);
-    expect(workingOn(chat(done), SERVER, () => false, NOW + 10_000)).toHaveLength(1);
-    expect(workingOn(chat(done), SERVER, () => false, NOW + 600_000)).toEqual([]);
+    expect(workingOn(chat(done, "running"), SERVER, NOW + 600_000)).toHaveLength(1);
+    expect(workingOn(chat(done), SERVER, NOW + 10_000)).toHaveLength(1);
+    expect(workingOn(chat(done), SERVER, NOW + 600_000)).toEqual([]);
   });
 
   it("belongs to Mayka's latest reply", () => {
     const later = chat([card({ status: "applied" })], "running");
     later.messages.push({ id: "m2", role: "assistant", text: "Done.", occurred_at: "" });
-    expect(workingOn(later, SERVER, () => false, NOW)).toEqual([]);
+    expect(workingOn(later, SERVER, NOW)).toEqual([]);
   });
 });

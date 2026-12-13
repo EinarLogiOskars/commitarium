@@ -563,9 +563,9 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		if action.Type == featureartifact.AssistantCreateWorkOrder {
 			target = ""
 		}
-		if featureartifact.AppliedByTheApp(action.Type) {
-			// The user's app applies the server's cards (the ones the
-			// user asked for at once); they stay as they are here.
+		if featureartifact.AppliedOnHost(action.Type) {
+			// The server's host applies the server's cards (the ones
+			// the user asked for at once); they stay as they are here.
 			continue
 		}
 		// An active goal's actions on its items apply as if she took

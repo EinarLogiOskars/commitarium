@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -434,9 +435,9 @@ func TestAPlannedProjectThatDidNotStartStartsOnRetry(t *testing.T) {
 }
 
 // Mayka's server cards work in a chat outside any project, such as one on
-// serving apps: the app applies each through the host first, and what the
-// host answered becomes the card's result, failed when it refused. A deploy
-// still needs its project.
+// serving apps: an approved card waits for the server's host, which claims
+// it, applies it, and reports what it answered, which becomes the card's
+// result, failed when it refused. A deploy still needs its project.
 func TestServerCardsRecordWhatTheHostAnswered(t *testing.T) {
 	loose := newLooseChats(t,
 		featureartifact.AssistantAction{Type: featureartifact.AssistantAddDomain, Reason: "Asked", Domain: "commitarium.com"},
@@ -444,26 +445,77 @@ func TestServerCardsRecordWhatTheHostAnswered(t *testing.T) {
 		featureartifact.AssistantAction{Type: featureartifact.AssistantDeployApp, Reason: "Asked"},
 	)
 	chat := loose.talk(t, "Add commitarium.com to my server.")
-	_, conversation, _ := loose.call(t, http.MethodGet, "/api/v1/assistant/conversations/commitarium/chats/"+chat, "")
+	path := "/api/v1/assistant/conversations/commitarium/chats/" + chat
+	_, conversation, _ := loose.call(t, http.MethodGet, path, "")
 	if len(conversation.Actions) != 3 {
 		t.Fatalf("actions = %+v", conversation.Actions)
 	}
 	approve := func(id, body string) (int, conversations.Conversation, string) {
-		return loose.call(t, http.MethodPost,
-			"/api/v1/assistant/conversations/commitarium/chats/"+chat+"/actions/"+id+"/approve", body)
+		return loose.call(t, http.MethodPost, path+"/actions/"+id+"/approve", body)
 	}
-	code, refused, body := approve(conversation.Actions[0].ID,
-		`{"outcome":"*.commitarium.com does not point at this server yet.","failed":true}`)
-	if code != http.StatusOK || refused.Actions[0].Status != conversations.ActionFailed ||
-		refused.Actions[0].Result != "Adding commitarium.com. The server refused: *.commitarium.com does not point at this server yet." {
-		t.Fatalf("status %d: %s", code, body)
+	if code, _, body := approve(conversation.Actions[0].ID, `{"outcome":"Added.","failed":false}`); code != http.StatusBadRequest {
+		t.Fatalf("an app that applies the card itself: status %d: %s", code, body)
 	}
-	code, applied, body := approve(conversation.Actions[1].ID, `{"outcome":"Homelab is on."}`)
-	if code != http.StatusOK || applied.Actions[1].Status != conversations.ActionApplied ||
-		applied.Actions[1].Result != "Turning Homelab on. Homelab is on." {
-		t.Fatalf("status %d: %s", code, body)
+	for _, action := range conversation.Actions[:2] {
+		code, applying, body := approve(action.ID, `{}`)
+		if code != http.StatusOK ||
+			!slices.ContainsFunc(applying.Actions, func(found conversations.Action) bool {
+				return found.ID == action.ID && found.Status == conversations.ActionApplying
+			}) {
+			t.Fatalf("status %d: %s", code, body)
+		}
+	}
+	if code, _, body := approve(conversation.Actions[0].ID, `{}`); code != http.StatusConflict {
+		t.Fatalf("approved twice: status %d: %s", code, body)
 	}
 	if code, _, body := approve(conversation.Actions[2].ID, `{}`); code != http.StatusConflict {
 		t.Fatalf("a deploy outside a project: status %d: %s", code, body)
+	}
+
+	// The host asks, claims, applies and reports.
+	host := func(method, path, body string) (int, string) {
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+		loose.handler.ServeHTTP(recorder, request)
+		return recorder.Code, recorder.Body.String()
+	}
+	code, body := host(http.MethodGet, "/api/v1/server-actions?host_run=run-1&wait=0", "")
+	var pending struct {
+		Actions []struct {
+			ID     string `json:"id"`
+			Type   string `json:"type"`
+			Domain string `json:"domain"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal([]byte(body), &pending); code != http.StatusOK || err != nil || len(pending.Actions) != 2 ||
+		pending.Actions[0].Type != "add_domain" || pending.Actions[0].Domain != "commitarium.com" {
+		t.Fatalf("pending: status %d: %s", code, body)
+	}
+	if code, body := host(http.MethodGet, "/api/v1/server-actions", ""); code != http.StatusBadRequest {
+		t.Fatalf("no host run: status %d: %s", code, body)
+	}
+	for index, outcome := range []string{
+		`{"host_run":"run-1","outcome":"*.commitarium.com does not point at this server yet.","failed":true}`,
+		`{"host_run":"run-1","outcome":"Homelab is on."}`,
+	} {
+		id := pending.Actions[index].ID
+		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/claim", `{"host_run":"run-1"}`); code != http.StatusOK {
+			t.Fatalf("claim: status %d: %s", code, body)
+		}
+		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/claim", `{"host_run":"run-2"}`); code != http.StatusConflict {
+			t.Fatalf("claimed twice: status %d: %s", code, body)
+		}
+		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/done", outcome); code != http.StatusNoContent {
+			t.Fatalf("done: status %d: %s", code, body)
+		}
+	}
+	_, conversation, _ = loose.call(t, http.MethodGet, path, "")
+	if refused := conversation.Actions[0]; refused.Status != conversations.ActionFailed ||
+		refused.Result != "Adding commitarium.com. The server refused: *.commitarium.com does not point at this server yet." {
+		t.Fatalf("refused = %+v", refused)
+	}
+	if applied := conversation.Actions[1]; applied.Status != conversations.ActionApplied ||
+		applied.Result != "Turning Homelab on. Homelab is on." {
+		t.Fatalf("applied = %+v", applied)
 	}
 }

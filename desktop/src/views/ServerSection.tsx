@@ -47,7 +47,7 @@ import { appsOn, authentikHome, recordsFor, urlsOn } from "./domainRecords";
 import { HomelabWarning, LOSING_ANSWER_MS, moveBackFirst, StrandedWarning } from "./homelabSwitch";
 
 /** This app's API version: raise it with `API_VERSION` in the host. */
-const API_VERSION = 1;
+const API_VERSION = 2;
 
 function versionProblem(api: number): string | null {
   if (api === API_VERSION) return null;

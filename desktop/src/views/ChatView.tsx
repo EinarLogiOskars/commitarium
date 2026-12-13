@@ -76,7 +76,6 @@ import {
   appsPageQuestion,
   deployAddress,
   SERVER_CARDS,
-  applyingHere,
   ProjectPill,
   ServerCard,
   serverCardQuestion,
@@ -1204,7 +1203,7 @@ export function ChatView({
           </div>
         )}
         <WorkingList
-          items={workingOn(conversation, SERVER_CARDS, applyingHere)}
+          items={workingOn(conversation, SERVER_CARDS)}
           writing={conversation?.status === "running"}
         />
         {attachments.problem && <p className="note composer__problem">{attachments.problem}</p>}
@@ -1541,8 +1540,8 @@ function ActionCard({
   ].filter(Boolean);
   const blocked = (premium.length > 0 && !confirmed) || unchosen;
 
-  // The server's cards apply through its host before they are recorded, so
-  // they wait in a card of their own.
+  // The server's cards are applied by its host, and Homelab's need this
+  // computer first, so they wait in a card of their own.
   if (pending && SERVER_CARDS.has(action.type)) {
     return (
       <ServerCard
@@ -1933,6 +1932,7 @@ const STATUS_LABEL: Record<AssistantAction["status"], string> = {
   applied: "Done",
   dismissed: "Dismissed",
   failed: "Failed",
+  applying: "Applying on the server…",
 };
 
 function Notes({

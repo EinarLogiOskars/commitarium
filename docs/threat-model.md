@@ -136,6 +136,18 @@ on the user's machine: it cannot set the header, and a name rebound to
 loopback gets no token. Every refusal is 401. `GET /health` alone is open. `scripts/check-isolation.sh`
 checks the refusal from the stack's network.
 
+The coordinator never calls the host (THIN_CLIENT_PLAN.md, T1). The host
+asks it, with the owner token, for the server cards waiting for it: adding a
+domain, authentik, who may open an app, Homelab, deploying, and the apps page.
+So what the coordinator can make the host do is limited to those seven typed
+changes, each one a card that the user approved or asked for outright. The
+host checks each field the same way its own routes do, and never runs
+free-form input. A job is claimed once, by one run of the host. A job still
+held when the host restarts fails instead of running again. A job that has
+waited an hour for a host that is not running fails too, so an old approval
+never runs days later. The host also sends the server's facts. They are a
+description with no secrets in it.
+
 Since RH2 step 4 that API is the way to the host's real work, not just to
 status. Its routes start and stop the stack, run previews, validation and
 image builds, delete preview data, drive agent logins, and carry login codes,
