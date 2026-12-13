@@ -409,3 +409,68 @@ func TestADeployOnHerOwnKeepsTheAddress(t *testing.T) {
 		t.Fatalf("cards = %+v", conversation.Actions)
 	}
 }
+
+// A chat whose card is being applied does not move: its result comes back
+// to the chat where the host was told it is.
+func TestAChatApplyingACardDoesNotMove(t *testing.T) {
+	service, _ := newTestService(t)
+	loose, err := service.CreateChat(t.Context(), TopLevel, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, done, err := service.open(TopLevel, loose.Chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.Actions = append(stored.Actions, Action{
+		ID: "act_moving", Status: ActionApplying, UpdatedAt: service.now(),
+		AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantAddDomain, Reason: "Asked", Domain: "example.com", Asked: true},
+	})
+	err = service.write(stored)
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.MoveChat(t.Context(), TopLevel, loose.Chat, "prj_test"); !errors.Is(err, ErrBusy) ||
+		!strings.Contains(err.Error(), "still being applied") {
+		t.Fatalf("a chat applying a card moved: %v", err)
+	}
+	hostApplies(t, service, "run-1", "act_moving", serveractions.Result{Outcome: "Added."})
+	if _, err := service.MoveChat(t.Context(), TopLevel, loose.Chat, "prj_test"); err != nil {
+		t.Fatalf("the chat did not move once its card was done: %v", err)
+	}
+}
+
+// Heartbeats the host could not send while the coordinator was down do not
+// fail its card: they count from when the coordinator started.
+func TestACoordinatorOutageDoesNotFailACard(t *testing.T) {
+	service, worker := newTestService(t)
+	conversation := proposeCards(t, service, worker,
+		featureartifact.AssistantAction{Type: featureartifact.AssistantDeployApp, Reason: "Asked", Asked: true},
+	)
+	id := conversation.Actions[0].ID
+	start := time.Now().UTC()
+	service.now = func() time.Time { return start.Add(-20 * time.Minute) }
+	if _, err := service.ClaimServerAction(t.Context(), id, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewService(service.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := start.Add(time.Minute)
+	restarted.now = func() time.Time { return at }
+	if err := restarted.sweepServerActions(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if action := actionOf(t, restarted, id); action.Status != ActionApplying {
+		t.Fatalf("failed right after the coordinator started: %+v", action)
+	}
+	at = start.Add(heartbeatLimit + time.Minute)
+	if err := restarted.sweepServerActions(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if action := actionOf(t, restarted, id); action.Status != ActionFailed {
+		t.Fatalf("a silent host kept its card: %+v", action)
+	}
+}

@@ -409,6 +409,19 @@ func (service *Service) write(stored record) error {
 	if err := writeJSON(service.chatPath(stored.Scope, chat.ID), chat); err != nil {
 		return err
 	}
+	if err := service.writeShared(stored, shared, chat.ID); err != nil {
+		return err
+	}
+	// A server card is handed to the host only once it is written, so the
+	// host never finishes a card that is not there yet. The caller still
+	// holds the chat's lock; the service lock is not held for this.
+	service.queueApplying(stored.Scope, chat.ID, chat.Actions)
+	return nil
+}
+
+// writeShared merges a chat's project state into its scope's, under the
+// service lock.
+func (service *Service) writeShared(stored record, shared sharedState, chat string) error {
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	current, _, err := service.readShared(stored.Scope)
@@ -419,15 +432,9 @@ func (service *Service) write(stored record) error {
 	if base.Scope == "" {
 		base = sharedState{Scope: stored.Scope}
 	}
-	current.merge(base, shared, chat.ID, stored.PendingEvents)
+	current.merge(base, shared, chat, stored.PendingEvents)
 	current.UpdatedAt = service.now()
-	if err := writeJSON(service.sharedPath(stored.Scope), current); err != nil {
-		return err
-	}
-	// A server card is handed to the host only once it is written, so the
-	// host never finishes a card that is not there yet.
-	service.queueApplying(stored.Scope, chat.ID, chat.Actions)
-	return nil
+	return writeJSON(service.sharedPath(stored.Scope), current)
 }
 
 // updateShared changes a scope's project state alone, under the service
@@ -1161,6 +1168,13 @@ func (service *Service) MoveChat(ctx context.Context, from, chat, to string) (Co
 		}
 		if stored.Status == StatusRunning {
 			return Conversation{}, ErrBusy
+		}
+	}
+	for _, action := range stored.Actions {
+		if action.Status == ActionApplying {
+			// Its result comes back to this chat, where the host was told
+			// it is.
+			return Conversation{}, fmt.Errorf("%w: a change in this chat is still being applied; try again once it is done", ErrBusy)
 		}
 	}
 	id, err := service.move(stored, to)

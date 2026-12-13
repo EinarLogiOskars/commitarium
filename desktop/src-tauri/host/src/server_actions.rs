@@ -458,9 +458,10 @@ pub fn watch(shared: Arc<Shared>) {
                 thread::spawn(move || {
                     let beating = keep_beating(&client, &run, &job.id);
                     let answer = apply(&shared, &job);
-                    drop(beating);
                     shared.facts_nudge().nudge();
+                    // Still beating until the coordinator has the answer.
                     report(&client, &run, &job.id, &answer);
+                    drop(beating);
                 });
             }
         }

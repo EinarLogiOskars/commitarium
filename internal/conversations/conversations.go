@@ -486,6 +486,9 @@ type Service struct {
 	// serverActions are the server cards waiting for the host
 	// (server_actions.go).
 	serverActions *serveractions.Store
+	// started is when this coordinator started: a host could not send
+	// heartbeats while it was down.
+	started time.Time
 	// applyNow runs a watcher look's apply for a scope at once, for an
 	// action Mayka took with her tool (act.go); the watcher sets it.
 	applyNow atomic.Pointer[func(context.Context, string)]
@@ -530,6 +533,7 @@ func NewService(config Config) (*Service, error) {
 	service := &Service{
 		config: config, now: func() time.Time { return time.Now().UTC() }, nudge: make(chan struct{}, 1),
 		serverActions: serverActions,
+		started:       time.Now().UTC(),
 	}
 	service.loadServerFacts()
 	return service, nil

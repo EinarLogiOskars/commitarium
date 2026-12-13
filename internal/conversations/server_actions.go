@@ -270,7 +270,7 @@ func (service *Service) sweepServerActions(ctx context.Context, hostRun string) 
 		switch {
 		case job.Status == serveractions.Claimed && hostRun != "" && job.HostRun != hostRun:
 			reason = texts.restarted
-		case job.Status == serveractions.Claimed && now.Sub(job.UpdatedAt) > heartbeatLimit:
+		case job.Status == serveractions.Claimed && now.Sub(lastBeat(job, service.started)) > heartbeatLimit:
 			reason = texts.stopped
 		case job.Status == serveractions.Pending && now.Sub(job.CreatedAt) > serverWaitLimit:
 			reason = texts.notRunning
@@ -289,6 +289,16 @@ func (service *Service) sweepServerActions(ctx context.Context, hostRun string) 
 		}
 	}
 	return nil
+}
+
+// lastBeat is when the host last said it applies a claimed job, counted
+// from when the coordinator started at the earliest: while it was down, the
+// host's heartbeats had nowhere to go.
+func lastBeat(job serveractions.Job, started time.Time) time.Time {
+	if job.UpdatedAt.Before(started) {
+		return started
+	}
+	return job.UpdatedAt
 }
 
 // recordServerAction shows a done job's result on its card, wakes Mayka as
