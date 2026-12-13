@@ -1932,7 +1932,7 @@ const STATUS_LABEL: Record<AssistantAction["status"], string> = {
   applied: "Done",
   dismissed: "Dismissed",
   failed: "Failed",
-  applying: "Applying on the server…",
+  applying: "Applying…",
 };
 
 function Notes({

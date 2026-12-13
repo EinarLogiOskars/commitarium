@@ -505,6 +505,12 @@ func TestServerCardsRecordWhatTheHostAnswered(t *testing.T) {
 		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/claim", `{"host_run":"run-2"}`); code != http.StatusConflict {
 			t.Fatalf("claimed twice: status %d: %s", code, body)
 		}
+		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/heartbeat", `{"host_run":"run-1"}`); code != http.StatusNoContent {
+			t.Fatalf("heartbeat: status %d: %s", code, body)
+		}
+		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/heartbeat", `{"host_run":"run-2"}`); code != http.StatusConflict {
+			t.Fatalf("another run's heartbeat: status %d: %s", code, body)
+		}
 		if code, body := host(http.MethodPost, "/api/v1/server-actions/"+id+"/done", outcome); code != http.StatusNoContent {
 			t.Fatalf("done: status %d: %s", code, body)
 		}

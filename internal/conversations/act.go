@@ -198,7 +198,7 @@ func actOutcome(action Action) string {
 	case action.Status == ActionDismissed:
 		return "Dismissed: " + name + "."
 	case action.Status == ActionApplying:
-		return "Being applied on the server: " + name + ". You hear how it went."
+		return "Being applied: " + name + ". You hear how it went."
 	case action.LeftForUser:
 		return "Waiting for the user's approval: " + name + " is a card for them. " + action.LeftReason
 	case action.Queued && action.Waits != nil:

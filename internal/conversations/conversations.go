@@ -222,8 +222,12 @@ type Action struct {
 	Waits *Wait `json:"waits,omitempty"`
 	// Settled marks an action that was not needed any more: its work order
 	// already got where it leads (stale.go). It counts as applied.
-	Settled   bool      `json:"settled,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Settled bool `json:"settled,omitempty"`
+	// KeepAddress, on a deploy applied without the user's approval by
+	// hand, has the host hand it back rather than move or drop an address
+	// (server_actions.go).
+	KeepAddress bool      `json:"keep_address,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	// Chat names the chat that holds it, where Service.Action answers it;
 	// it is not stored.
 	Chat string `json:"chat,omitempty"`

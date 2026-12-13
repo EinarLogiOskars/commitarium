@@ -421,7 +421,13 @@ func (service *Service) write(stored record) error {
 	}
 	current.merge(base, shared, chat.ID, stored.PendingEvents)
 	current.UpdatedAt = service.now()
-	return writeJSON(service.sharedPath(stored.Scope), current)
+	if err := writeJSON(service.sharedPath(stored.Scope), current); err != nil {
+		return err
+	}
+	// A server card is handed to the host only once it is written, so the
+	// host never finishes a card that is not there yet.
+	service.queueApplying(stored.Scope, chat.ID, chat.Actions)
+	return nil
 }
 
 // updateShared changes a scope's project state alone, under the service

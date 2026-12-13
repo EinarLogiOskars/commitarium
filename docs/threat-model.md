@@ -143,7 +143,9 @@ So what the coordinator can make the host do is limited to those seven typed
 changes, each one a card that the user approved or asked for outright. The
 host checks each field the same way its own routes do, and never runs
 free-form input. A job is claimed once, by one run of the host. A job still
-held when the host restarts fails instead of running again. A job that has
+held when the host restarts, or whose host stops saying it is still applying
+it, fails instead of running again, and a card whose job finished is never
+queued again. A job that has
 waited an hour for a host that is not running fails too, so an old approval
 never runs days later. The host also sends the server's facts. They are a
 description with no secrets in it.

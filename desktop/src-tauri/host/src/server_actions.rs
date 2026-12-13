@@ -13,7 +13,7 @@
 //! On the user's computer only a deploy applies: it deploys the real app
 //! here. The rest need a server, and answer so.
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -31,6 +31,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long to wait before asking again after the coordinator did not
 /// answer, such as while the stack starts.
 const RETRY: Duration = Duration::from_secs(10);
+/// How often the host says it still applies a job.
+const HEARTBEAT: Duration = Duration::from_secs(60);
 
 const NEEDS_A_SERVER: &str =
     "This needs a server: on this computer, apps open in their own windows, and \
@@ -174,17 +176,18 @@ fn moves_an_address(job: &Job, app: Option<&App>) -> Option<String> {
         .collect();
     let mut changes = Vec::new();
     if let Some(from) = from {
-        changes.push(format!("it moves the app from {from}"));
+        changes.push(format!(
+            "moves the app from {from} to {}",
+            deploy_address(job)
+        ));
     }
     if !gone.is_empty() {
-        let verb = if gone.len() > 1 { "stop" } else { "stops" };
-        changes.push(format!("{} {verb} working", gone.join(" and ")));
+        changes.push(format!("stops {} working", gone.join(" and ")));
     }
     (!changes.is_empty()).then(|| {
         format!(
-            "Deploying at {}: {}, so it waits for the user's approval.",
-            deploy_address(job),
-            changes.join(", and ")
+            "This {}, so it waits for your approval.",
+            changes.join(" and ")
         )
     })
 }
@@ -453,7 +456,9 @@ pub fn watch(shared: Arc<Shared>) {
                 let client = client.clone();
                 let run = run.clone();
                 thread::spawn(move || {
+                    let beating = keep_beating(&client, &run, &job.id);
                     let answer = apply(&shared, &job);
+                    drop(beating);
                     shared.facts_nudge().nudge();
                     report(&client, &run, &job.id, &answer);
                 });
@@ -511,6 +516,29 @@ async fn claim(client: &reqwest::Client, run: &str, id: &str) -> Result<(), Stri
         .is_success()
         .then_some(())
         .ok_or_else(|| format!("claim a server action: HTTP {}", response.status()))
+}
+
+/// Tells the coordinator about once a minute that this run still applies
+/// the job, until what it answers is dropped: a job silent for five minutes
+/// fails.
+fn keep_beating(client: &reqwest::Client, run: &str, id: &str) -> mpsc::Sender<()> {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let (client, run, id) = (client.clone(), run.to_string(), id.to_string());
+    thread::spawn(move || {
+        while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(HEARTBEAT) {
+            let _ = block_on(
+                client
+                    .post(coordinator_url(&format!(
+                        "/api/v1/server-actions/{id}/heartbeat"
+                    )))
+                    .bearer_auth(crate::bootstrap::coordinator_token())
+                    .json(&serde_json::json!({ "host_run": run }))
+                    .timeout(REQUEST_TIMEOUT)
+                    .send(),
+            );
+        }
+    });
+    stop
 }
 
 /// Reports how a job went, trying again while the coordinator does not
@@ -619,8 +647,8 @@ mod tests {
         }));
         assert_eq!(
             moves_an_address(&moved, Some(&current)).unwrap(),
-            "Deploying at journal.example.com and example.org: it moves the app from \
-             notes.example.com, so it waits for the user's approval."
+            "This moves the app from notes.example.com to journal.example.com and example.org, \
+             so it waits for your approval."
         );
 
         let dropped = job(serde_json::json!({
@@ -628,8 +656,7 @@ mod tests {
         }));
         assert_eq!(
             moves_an_address(&dropped, Some(&current)).unwrap(),
-            "Deploying at notes.example.com: example.org stops working, so it waits for the \
-             user's approval."
+            "This stops example.org working, so it waits for your approval."
         );
     }
 
@@ -656,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn on_this_computer_only_a_deploy_applies() {
+    fn on_this_computer_other_cards_need_a_server() {
         let dir = tempfile::tempdir().unwrap();
         let shared = Shared::new(dir.path().to_path_buf(), crate::events::Bus::default());
         for kind in [

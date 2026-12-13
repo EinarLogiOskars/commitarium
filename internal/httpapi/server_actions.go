@@ -25,6 +25,7 @@ type hostApplier interface {
 type ServerActionService interface {
 	PendingServerActions(ctx context.Context, hostRun string, wait time.Duration) ([]serveractions.Job, error)
 	ClaimServerAction(ctx context.Context, id, hostRun string) (serveractions.Job, error)
+	BeatServerAction(ctx context.Context, id, hostRun string) error
 	FinishServerAction(ctx context.Context, id, hostRun string, result serveractions.Result) error
 }
 
@@ -84,6 +85,23 @@ func (api *API) registerServerActionRoutes(mux *http.ServeMux, actions ServerAct
 			return
 		}
 		writeJSON(w, http.StatusOK, job, "claimed server action")
+	})
+	// The run that claimed a card says about once a minute that it still
+	// applies it; one silent for five minutes fails it.
+	mux.HandleFunc("POST /api/v1/server-actions/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		var body serverActionClaim
+		if !decodeSingleJSON(w, r, &body) {
+			return
+		}
+		if !validHostRun(body.HostRun) {
+			writeError(w, http.StatusBadRequest, "invalid_host_run", "host_run names the host's run")
+			return
+		}
+		if err := actions.BeatServerAction(r.Context(), r.PathValue("id"), body.HostRun); err != nil {
+			writeConversationError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/v1/server-actions/{id}/done", func(w http.ResponseWriter, r *http.Request) {
 		var body serverActionDone

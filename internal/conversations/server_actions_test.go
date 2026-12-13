@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,7 +195,7 @@ func TestServerCardsApplyAtMostOnce(t *testing.T) {
 		t.Fatalf("an hour later = %+v, %v", jobs, err)
 	}
 	if action := actionOf(t, service, deploy); action.Status != ActionFailed ||
-		action.Result != "Deploying the latest version for visitors. "+hostNotRunning {
+		action.Result != "Deploying the latest version for visitors. "+serverTexts.notRunning {
 		t.Fatalf("the card nobody applied = %+v", action)
 	}
 }
@@ -211,6 +212,12 @@ func TestServerCardsSurviveTheCoordinator(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := service.serverActions.Finish(id, "run-1", serveractions.Result{Outcome: "Deployed."}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The coordinator stopped before showing it; a new one starts on the
+	// same files.
+	service, err := NewService(service.config)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := service.sweepServerActions(t.Context(), ""); err != nil {
@@ -261,4 +268,144 @@ func proposeCardsAgain(t *testing.T, service *Service, worker *workerStub) strin
 		t.Fatal(err)
 	}
 	return id
+}
+
+// The host may finish a card before the chat that holds it is written: the
+// result waits for the card instead of being dropped, and a card the host
+// finished is never queued again, even if a turn writes it applying again.
+func TestTheHostMayFinishBeforeTheCardIsWritten(t *testing.T) {
+	service, _ := newTestService(t)
+	if _, err := service.Send(t.Context(), "prj_test", "Deploy it", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	stored, done, err := service.open("prj_test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := stored.Chat
+	done()
+	job := serveractions.Job{ID: "act_early", Scope: "prj_test", Chat: chat, Type: string(featureartifact.AssistantDeployApp)}
+	if err := service.serverActions.Add(job, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	hostApplies(t, service, "run-1", job.ID, serveractions.Result{Outcome: "Deployed."})
+	if known, err := service.serverActions.Known(job.ID); err != nil || !known {
+		t.Fatalf("the result was dropped before its card was written: %v, %v", known, err)
+	}
+
+	writeCard := func() {
+		t.Helper()
+		stored, done, err := service.open("prj_test", chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer done()
+		stored.Actions = slices.DeleteFunc(stored.Actions, func(action Action) bool { return action.ID == job.ID })
+		stored.Actions = append(stored.Actions, Action{
+			ID: job.ID, Status: ActionApplying, UpdatedAt: service.now(),
+			AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantDeployApp, Reason: "Asked", Asked: true},
+		})
+		if err := service.write(stored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCard()
+	if err := service.sweepServerActions(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if action := actionOf(t, service, job.ID); action.Status != ActionApplied || action.Result != "Deploying the latest version for visitors. Deployed." {
+		t.Fatalf("the card = %+v", action)
+	}
+
+	// A turn written again (its first write failed) names the card again.
+	writeCard()
+	if jobs, err := service.PendingServerActions(t.Context(), "run-1", 0); err != nil || len(jobs) != 0 {
+		t.Fatalf("a finished card was queued again: %+v, %v", jobs, err)
+	}
+}
+
+// A card applying with no job, as after a crash between writing it and
+// queueing it, fails after a short while instead of applying forever.
+func TestALostServerCardFails(t *testing.T) {
+	service, worker := newTestService(t)
+	conversation := proposeCards(t, service, worker,
+		featureartifact.AssistantAction{Type: featureartifact.AssistantDeployApp, Reason: "Asked", Asked: true},
+	)
+	id := conversation.Actions[0].ID
+	if err := service.serverActions.Remove(id, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	service.failLostServerActions()
+	if action := actionOf(t, service, id); action.Status != ActionApplying {
+		t.Fatalf("failed within the grace period: %+v", action)
+	}
+	later := time.Now().UTC().Add(lostGrace + time.Minute)
+	service.now = func() time.Time { return later }
+	service.failLostServerActions()
+	if action := actionOf(t, service, id); action.Status != ActionFailed || !strings.Contains(action.Result, lostText) {
+		t.Fatalf("the lost card = %+v", action)
+	}
+}
+
+// A host that stops saying it applies a card fails it after five minutes;
+// one that keeps saying so keeps it. On the user's computer, the words say
+// the app was closed.
+func TestAHostThatStopsBeatingFailsItsCard(t *testing.T) {
+	service, worker := newTestService(t)
+	if err := service.SetServerFacts(ServerFacts{Place: PlaceComputer, Text: "No server."}); err != nil {
+		t.Fatal(err)
+	}
+	conversation := proposeCards(t, service, worker,
+		featureartifact.AssistantAction{Type: featureartifact.AssistantDeployApp, Reason: "Asked", Asked: true},
+	)
+	id := conversation.Actions[0].ID
+	if _, err := service.ClaimServerAction(t.Context(), id, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC()
+	at := start.Add(4 * time.Minute)
+	service.now = func() time.Time { return at }
+	if err := service.BeatServerAction(t.Context(), id, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	at = start.Add(8 * time.Minute)
+	if err := service.sweepServerActions(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if action := actionOf(t, service, id); action.Status != ActionApplying {
+		t.Fatalf("a beating host lost its card: %+v", action)
+	}
+	at = start.Add(10 * time.Minute)
+	if err := service.sweepServerActions(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if action := actionOf(t, service, id); action.Status != ActionFailed || !strings.Contains(action.Result, "The Commitarium app was closed") {
+		t.Fatalf("the card = %+v", action)
+	}
+}
+
+// A deploy Mayka takes on her own, woken by an event, applies at once only
+// to the address the app has: any address change waits for the user.
+func TestADeployOnHerOwnKeepsTheAddress(t *testing.T) {
+	service, worker := newTestService(t)
+	if err := service.Wake(t.Context(), "prj_test", "Note", "Work merged."); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.wakeChats(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Deploying.",
+		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
+			{Type: featureartifact.AssistantDeployApp, Reason: "Merged", Asked: true},
+			{Type: featureartifact.AssistantDeployApp, Reason: "Merged", Domain: "example.com", Name: "new", Asked: true},
+		}},
+	})
+	conversation, err := service.Get(t.Context(), "prj_test")
+	if err != nil || len(conversation.Actions) != 2 {
+		t.Fatalf("after the event = %+v, %v", conversation, err)
+	}
+	if conversation.Actions[0].Status != ActionApplying || conversation.Actions[1].Status != ActionProposed {
+		t.Fatalf("cards = %+v", conversation.Actions)
+	}
 }

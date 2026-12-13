@@ -110,20 +110,33 @@ func NewStore(path string) (*Store, error) {
 	return &Store{path: path, added: make(chan struct{})}, nil
 }
 
-// Add queues a job. A card has one job at a time.
+// KeepFinished is how long a finished card is remembered, so it is never
+// queued again, and how long a done job whose card cannot be found is kept.
+const KeepFinished = 7 * 24 * time.Hour
+
+// state is what the file holds: the jobs, and the cards whose job finished,
+// by when.
+type state struct {
+	Jobs     []Job                `json:"jobs"`
+	Finished map[string]time.Time `json:"finished,omitempty"`
+}
+
+// Add queues a job. A card has one job at a time, and a card whose job
+// finished is never queued again.
 func (store *Store) Add(job Job, now time.Time) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	jobs, err := store.read()
+	current, err := store.read()
 	if err != nil {
 		return err
 	}
-	if find(jobs, job.ID) >= 0 {
+	if _, finished := current.Finished[job.ID]; finished || find(current.Jobs, job.ID) >= 0 {
 		return ErrConflict
 	}
 	job.Status, job.HostRun, job.Result = Pending, "", nil
 	job.CreatedAt, job.UpdatedAt = now.UTC(), now.UTC()
-	if err := store.write(append(jobs, job)); err != nil {
+	current.Jobs = append(current.Jobs, job)
+	if err := store.write(current, now); err != nil {
 		return err
 	}
 	close(store.added)
@@ -142,7 +155,20 @@ func (store *Store) Added() <-chan struct{} {
 func (store *Store) List() ([]Job, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	return store.read()
+	current, err := store.read()
+	return current.Jobs, err
+}
+
+// Known reports whether a card has a job, or had one that finished.
+func (store *Store) Known(id string) (bool, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	current, err := store.read()
+	if err != nil {
+		return false, err
+	}
+	_, finished := current.Finished[id]
+	return finished || find(current.Jobs, id) >= 0, nil
 }
 
 // Claim hands a pending job to a host run, once.
@@ -150,7 +176,7 @@ func (store *Store) Claim(id, hostRun string, now time.Time) (Job, error) {
 	if strings.TrimSpace(hostRun) == "" {
 		return Job{}, ErrConflict
 	}
-	return store.move(id, func(job *Job) error {
+	return store.move(id, now, func(job *Job) error {
 		if job.Status != Pending {
 			return ErrConflict
 		}
@@ -159,10 +185,22 @@ func (store *Store) Claim(id, hostRun string, now time.Time) (Job, error) {
 	})
 }
 
+// Beat records that the run that claimed a job is still applying it.
+func (store *Store) Beat(id, hostRun string, now time.Time) error {
+	_, err := store.move(id, now, func(job *Job) error {
+		if job.Status != Claimed || job.HostRun != hostRun {
+			return ErrConflict
+		}
+		job.UpdatedAt = now.UTC()
+		return nil
+	})
+	return err
+}
+
 // Finish records how a job went. From the host, only the run that claimed
 // it may; the coordinator (an empty hostRun) may end any job not yet done.
 func (store *Store) Finish(id, hostRun string, result Result, now time.Time) (Job, error) {
-	return store.move(id, func(job *Job) error {
+	return store.move(id, now, func(job *Job) error {
 		switch {
 		case job.Status == Done:
 			return ErrConflict
@@ -175,65 +213,80 @@ func (store *Store) Finish(id, hostRun string, result Result, now time.Time) (Jo
 	})
 }
 
-// Remove drops a job once its card shows how it went.
-func (store *Store) Remove(id string) error {
+// Remove drops a job once its card shows how it went. finished remembers
+// the card, so it is never queued again; a card handed back to the user is
+// not finished, and may be queued again once they approve it.
+func (store *Store) Remove(id string, finished bool, now time.Time) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	jobs, err := store.read()
+	current, err := store.read()
 	if err != nil {
 		return err
 	}
-	index := find(jobs, id)
-	if index < 0 {
-		return nil
+	if index := find(current.Jobs, id); index >= 0 {
+		current.Jobs = slices.Delete(current.Jobs, index, index+1)
 	}
-	return store.write(slices.Delete(jobs, index, index+1))
+	if finished {
+		current.Finished[id] = now.UTC()
+	}
+	return store.write(current, now)
 }
 
-func (store *Store) move(id string, change func(*Job) error) (Job, error) {
+func (store *Store) move(id string, now time.Time, change func(*Job) error) (Job, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	jobs, err := store.read()
+	current, err := store.read()
 	if err != nil {
 		return Job{}, err
 	}
-	index := find(jobs, id)
+	index := find(current.Jobs, id)
 	if index < 0 {
 		return Job{}, ErrNotFound
 	}
-	if err := change(&jobs[index]); err != nil {
+	if err := change(&current.Jobs[index]); err != nil {
 		return Job{}, err
 	}
-	if err := store.write(jobs); err != nil {
+	job := current.Jobs[index]
+	if err := store.write(current, now); err != nil {
 		return Job{}, err
 	}
-	return jobs[index], nil
+	return job, nil
 }
 
 func find(jobs []Job, id string) int {
 	return slices.IndexFunc(jobs, func(job Job) bool { return job.ID == id })
 }
 
-func (store *Store) read() ([]Job, error) {
+func (store *Store) read() (state, error) {
+	current := state{Jobs: []Job{}, Finished: map[string]time.Time{}}
 	contents, err := os.ReadFile(store.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return []Job{}, nil
+		return current, nil
 	}
-	if err != nil {
-		return nil, ErrUnavailable
+	if err != nil || json.Unmarshal(contents, &current) != nil {
+		return state{}, ErrUnavailable
 	}
-	var jobs []Job
-	if err := json.Unmarshal(contents, &jobs); err != nil {
-		return nil, ErrUnavailable
+	if current.Jobs == nil {
+		current.Jobs = []Job{}
 	}
-	if jobs == nil {
-		jobs = []Job{}
+	if current.Finished == nil {
+		current.Finished = map[string]time.Time{}
 	}
-	return jobs, nil
+	return current, nil
 }
 
-func (store *Store) write(jobs []Job) error {
-	encoded, err := json.Marshal(jobs)
+// write keeps the state, forgetting what finished long ago: a done job
+// whose card was never found, and a finished card.
+func (store *Store) write(current state, now time.Time) error {
+	current.Jobs = slices.DeleteFunc(current.Jobs, func(job Job) bool {
+		return job.Status == Done && now.Sub(job.UpdatedAt) > KeepFinished
+	})
+	for id, at := range current.Finished {
+		if now.Sub(at) > KeepFinished {
+			delete(current.Finished, id)
+		}
+	}
+	encoded, err := json.Marshal(current)
 	if err != nil {
 		return ErrUnavailable
 	}
