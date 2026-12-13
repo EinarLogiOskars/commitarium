@@ -740,10 +740,17 @@ pub async fn stack_up(
     Ok(warning)
 }
 
+/// One stack start at a time: a sign-in, a window and a server's own retries
+/// may each ask for one.
+static STACK_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn start_stack(
     events: &Events,
     manager: &profiles::ProfileManager,
 ) -> Result<Option<String>, String> {
+    let _one_at_a_time = STACK_START
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let file = compose_file()?;
     let transport_changed = bootstrap::prepare_transport_secrets(&file)?;
     if release_mode() {

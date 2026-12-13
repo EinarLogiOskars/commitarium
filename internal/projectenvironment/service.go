@@ -26,15 +26,29 @@ type Service struct {
 	// holders are the host runs provisioning each request, since the
 	// coordinator started (THIN_CLIENT_PLAN.md, T2).
 	holders map[string]string
+	// onComputer says the host runs on the user's computer, for the words
+	// of a provisioning cut off by a restart.
+	onComputer func() bool
 }
 
 func NewService(store Store) *Service {
 	return &Service{store: store, now: func() time.Time { return time.Now().UTC() }, holders: map[string]string{}}
 }
 
-// RestartedWhileProvisioning is why a request fails whose provisioning
-// stopped with the host that ran it.
-const RestartedWhileProvisioning = "The server restarted while installing these packages. Approve again to try again."
+// Why a request fails whose provisioning stopped with the host that ran it,
+// on a server or on the user's computer, or stopped within the same run.
+const (
+	RestartedWhileProvisioning   = "The server restarted while installing these packages. Approve again to try again."
+	AppClosedWhileProvisioning   = "The Commitarium app was closed while installing these packages. Approve again to try again."
+	InterruptedWhileProvisioning = "Installing these packages stopped before it finished. Approve again to try again."
+)
+
+// KnowsPlace gives the service where the host runs, for its words.
+func (service *Service) KnowsPlace(onComputer func() bool) {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	service.onComputer = onComputer
+}
 
 func (service *Service) Request(ctx context.Context, request Request) (Request, bool, error) {
 	request.SystemPackages, _ = NormalizePackages(request.SystemPackages)
@@ -129,11 +143,18 @@ func (service *Service) BeginProvisioning(ctx context.Context, id, hostRun strin
 		service.holders[id] = hostRun
 		return claimed, true, nil
 	case StatusProvisioning:
-		if holder := service.holders[id]; holder != hostRun {
-			delete(service.holders, id)
-			if _, _, err := service.store.Transition(ctx, id, StatusProvisioning, StatusFailed, map[string]string{}, RestartedWhileProvisioning, service.now()); err != nil {
-				return Request{}, false, err
+		// The run that holds it asks only once its provisioning ended
+		// without saying how; another run asks after a restart.
+		reason := InterruptedWhileProvisioning
+		if service.holders[id] != hostRun {
+			reason = RestartedWhileProvisioning
+			if service.onComputer != nil && service.onComputer() {
+				reason = AppClosedWhileProvisioning
 			}
+		}
+		delete(service.holders, id)
+		if _, _, err := service.store.Transition(ctx, id, StatusProvisioning, StatusFailed, map[string]string{}, reason, service.now()); err != nil {
+			return Request{}, false, err
 		}
 	}
 	return Request{}, false, ErrConflict

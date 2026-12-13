@@ -103,12 +103,6 @@ func TestProvisioningIsClaimedOnce(t *testing.T) {
 	if claimed, changed, err := service.BeginProvisioning(t.Context(), request.ID, "run-1"); err != nil || !changed || claimed.Status != StatusProvisioning {
 		t.Fatalf("claim = %#v, %t, %v", claimed, changed, err)
 	}
-	if _, _, err := service.BeginProvisioning(t.Context(), request.ID, "run-1"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("claimed twice by its own run: %v", err)
-	}
-	if stored, _ := service.Get(t.Context(), request.ID); stored.Status != StatusProvisioning {
-		t.Fatalf("its own run's second ask changed it: %#v", stored)
-	}
 	if _, _, err := service.Complete(t.Context(), request.ID, map[string]string{"libvips-dev": "8.16.1-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +139,52 @@ func TestAStaleProvisioningFailsAndCanBeApprovedAgain(t *testing.T) {
 	}
 	if _, changed, err := service.BeginProvisioning(t.Context(), request.ID, "run-2"); err != nil || !changed {
 		t.Fatalf("claim after approving again = %t, %v", changed, err)
+	}
+}
+
+// The run holding a request asks again only once its provisioning ended
+// without saying how: it fails in plain words instead of waiting forever.
+func TestARunAskingAgainForItsOwnProvisioningFailsIt(t *testing.T) {
+	store := &memoryStore{requests: map[string]Request{}}
+	service := NewService(store)
+	request, _, err := service.Request(t.Context(), newTestRequest("interrupted"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request, _, err = service.Approve(t.Context(), request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.BeginProvisioning(t.Context(), request.ID, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.BeginProvisioning(t.Context(), request.ID, "run-1"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("asked again: %v", err)
+	}
+	if failed, _ := service.Get(t.Context(), request.ID); failed.Status != StatusFailed || failed.Error != InterruptedWhileProvisioning {
+		t.Fatalf("the interrupted request = %#v", failed)
+	}
+}
+
+// On the user's computer, a restart means the app was closed.
+func TestAStaleProvisioningOnTheComputerSaysTheAppClosed(t *testing.T) {
+	store := &memoryStore{requests: map[string]Request{}}
+	service := NewService(store)
+	service.KnowsPlace(func() bool { return true })
+	request, _, err := service.Request(t.Context(), newTestRequest("closed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request, _, err = service.Approve(t.Context(), request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.BeginProvisioning(t.Context(), request.ID, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.BeginProvisioning(t.Context(), request.ID, "run-2"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a new run took over: %v", err)
+	}
+	if failed, _ := service.Get(t.Context(), request.ID); failed.Status != StatusFailed || failed.Error != AppClosedWhileProvisioning {
+		t.Fatalf("the stale request = %#v", failed)
 	}
 }
 

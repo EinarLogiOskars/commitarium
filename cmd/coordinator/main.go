@@ -550,6 +550,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		}
 		conversationService = projectAssistant
 		projectConversations = projectAssistant
+		environmentService.KnowsPlace(projectAssistant.OnComputer)
 		// Changes in the projects' work wake the assistant (events), and
 		// autopilot runs its actions; it starts once the API exists.
 		assistantWatcher = &conversations.Watcher{

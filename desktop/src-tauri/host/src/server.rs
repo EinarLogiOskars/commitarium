@@ -327,11 +327,12 @@ impl Shared {
 }
 
 /// Tells the coordinator an agent signed in again, so work paused on its
-/// login continues (ADR-017). Tried again while the coordinator does not
-/// answer; resuming twice resumes nothing more.
+/// login continues (ADR-017). Tried again for about ten minutes while the
+/// coordinator does not answer; resuming twice resumes nothing more.
 fn tell_logged_in(agent: &str) {
     let client = reqwest::Client::new();
     let mut wait = Duration::from_secs(1);
+    let until = std::time::Instant::now() + Duration::from_secs(10 * 60);
     loop {
         let sent = block_on(
             client
@@ -349,6 +350,10 @@ fn tell_logged_in(agent: &str) {
                     "[host] the coordinator refused that {agent} signed in: HTTP {}",
                     response.status()
                 );
+                return;
+            }
+            _ if std::time::Instant::now() >= until => {
+                eprintln!("[host] could not tell the coordinator that {agent} signed in");
                 return;
             }
             _ => {

@@ -828,10 +828,14 @@ request tied to the project, feature, run, session, and attempt. Ordinary
   installation-wide `approved_packages` union and builds the fixed managed
   images. Every other call answers `409`. A request still `provisioning` for
   another host run fails with "The server restarted while installing these
-  packages. Approve again to try again." The renderer never sends that
-  package list.
+  packages. Approve again to try again." (on the user's computer: "The
+  Commitarium app was closed while ..."); one asked for again by the run that
+  holds it, whose provisioning ended without a report, fails with "Installing
+  these packages stopped before it finished. Approve again to try again." The
+  renderer never sends that package list.
 - The host reports `{ "resolved_packages": {"libvips-dev":"..."} }`
-  to `/complete`, or `{ "reason": "..." }` to `/fail`.
+  to `/complete`, or `{ "reason": "..." }` to `/fail`, each tried for about
+  ten minutes until the coordinator takes it.
 - `GET /api/v1/environment/approved-packages` returns
   `{ "approved_packages": [...] }`, the same union, without changing any
   request. Trusted Tauri uses it to rebuild the managed images when their base
