@@ -150,6 +150,12 @@ so no reason to ship early). Slices, each its own PR:
    `message`. The app checks on connect and on switching servers, not only
    in Settings. `/v1/version` and the update route stay stable for good.
    Once it lands, the other slices need no fallbacks for older servers.
+   Built 2026-12-13: `API_VERSION` and `MIN_CLIENT_API` are 4 (`compat.rs`).
+   The app checks whenever its window opens on a server, which connecting,
+   pairing and switching all do, and shows a banner with one action (update
+   the server, or the app when an update is out); moving a server to another
+   address refuses a host it cannot work with. The app still reads a host
+   from before this (no `client`) as needing a server update.
 2. **Work choice on the coordinator.** `suggestWorkChoice` moves next to
    `checkWorkChoice` (`internal/httpapi/work_choice.go`), from the same
    reads: agents at their limit drop out, the least-used goes first, the

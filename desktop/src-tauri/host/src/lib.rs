@@ -9,6 +9,7 @@ pub mod bootstrap;
 pub mod bridge;
 pub mod cleanup;
 pub mod cli_updates;
+pub mod compat;
 pub mod deploy_page;
 pub mod deployments;
 pub mod device_keys;

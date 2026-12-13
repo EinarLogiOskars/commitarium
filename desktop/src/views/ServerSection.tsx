@@ -38,6 +38,7 @@ import {
   type Places,
 } from "../ipc";
 import { showPlace } from "./PlaceSwitch";
+import { compatProblem, SERVER_UPDATED } from "../compat";
 import { confirmAction, PLACES_CHANGED } from "../confirm";
 import { ConnectForm } from "./StartChoice";
 import { startChatOn } from "../attention/askAssistant";
@@ -47,16 +48,6 @@ import { assistantGuidance, GUIDANCE, type AssistantGuidance } from "./setupGuid
 import { reloadAgents, useAgentList } from "./useAgents";
 import { appsOn, authentikHome, recordsFor, urlsOn } from "./domainRecords";
 import { HomelabWarning, LOSING_ANSWER_MS, moveBackFirst, StrandedWarning } from "./homelabSwitch";
-
-/** This app's API version: raise it with `API_VERSION` in the host. */
-const API_VERSION = 3;
-
-function versionProblem(api: number): string | null {
-  if (api === API_VERSION) return null;
-  return api < API_VERSION
-    ? "Your server is too old for this app. Update the server."
-    : "This app is too old for your server. Update the app.";
-}
 
 /** Tells every part of the Server settings that publishing changed. */
 function publishingChanged() {
@@ -1790,7 +1781,7 @@ function ConnectedServer({
 
   const refresh = useCallback(() => {
     void hostVersion()
-      .then((version) => setProblem(versionProblem(version.api_version)))
+      .then((version) => setProblem(compatProblem(version)?.message ?? null))
       .catch((e) => setError(String(e)));
     void hostUpdate()
       .then(setUpdate)
@@ -1885,8 +1876,6 @@ function ConnectedServer({
     </>
   );
 }
-
-const SERVER_UPDATED = "commitarium:server-updated";
 
 // Tells the user when their server has an update, wherever they are.
 export function ServerBanner({ onOpen }: { onOpen: () => void }) {

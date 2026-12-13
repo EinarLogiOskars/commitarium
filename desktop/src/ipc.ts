@@ -4,6 +4,8 @@
 // src-tauri/host/src/server.rs.
 
 import { connectedServer, TAILSCALE_HINT, throughTailscale } from "./connection";
+import { CLIENT_HEADER, clientHeader, type VersionAnswer } from "./compat";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { fetch } from "@tauri-apps/plugin-http";
@@ -50,10 +52,10 @@ export const stackDown = (): Promise<void> => invoke("stack_down");
 export const stackUpdate = (): Promise<string | null> => invoke("stack_update");
 /** Calls the host (ADR-040). Each call asks for the connection, because a host
  * that went away comes back on another port. */
-const hostGet = async <T>(path: string): Promise<T> => {
+const hostGet = async <T>(path: string, headers: Record<string, string> = {}): Promise<T> => {
   const { url, token } = await invoke<{ url: string; token: string }>("host_connection");
   const response = await fetch(url + path, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...headers, Authorization: `Bearer ${token}` },
   });
   return hostAnswer<T>(response);
 };
@@ -528,10 +530,7 @@ export const coordinatorConnection = (): Promise<{
   token: string;
 } | null> => invoke("coordinator_connection");
 
-export interface HostVersion {
-  version: string;
-  api_version: number;
-}
+export type HostVersion = VersionAnswer;
 export interface HostUpdate {
   current: string;
   latest: string;
@@ -549,7 +548,9 @@ export interface PairingOpened {
   seconds: number;
 }
 
-export const hostVersion = (): Promise<HostVersion> => hostGet("/v1/version");
+/** The host's version, and whether this app can work with it. */
+export const hostVersion = async (): Promise<HostVersion> =>
+  hostGet("/v1/version", { [CLIENT_HEADER]: clientHeader(await getVersion()) });
 export const hostUpdate = (): Promise<HostUpdate> => hostGet("/v1/host/update");
 export const installHostUpdate = (): Promise<null> => hostPost("/v1/host/update");
 export const pairedDevices = (): Promise<PairedDevice[]> => hostGet("/v1/devices");

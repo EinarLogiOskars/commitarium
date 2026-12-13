@@ -87,7 +87,20 @@ status, and the forwarders return that message unchanged: 401 refused, 400
 unreadable body, 404 no such route, 413 too large, 500 the work's own error.
 Long work is one long request, with no progress stream yet.
 
-- `GET /v1/version -> { version }`.
+- `GET /v1/version -> { version, api_version, client, message }` — the
+  host's version, its API (`API_VERSION`, now 4) and whether the asking client
+  can work with it. A client names itself in an `X-Commitarium-Client:
+  <semver>; api=<n>; kind=desktop|phone` header; `client` is `update_app` when
+  its API is below the host's `MIN_CLIENT_API`, `update_server` when it is
+  above `API_VERSION`, otherwise `ok`. `message` says so in plain words and is
+  empty when `client` is `ok`. A missing or unreadable header answers `ok`.
+  This route and `/v1/host/update` keep their shape for good: add fields,
+  never rename or remove one. The app sends the header whenever its window
+  opens on a server (connecting, pairing and switching all reload it) and
+  from Server settings, and shows the message with one action: update the
+  server when it has an update, or the app when one is out. `move_server`
+  refuses an address whose host answers `update_app` or `update_server`,
+  with that message.
 - `GET /v1/docker/probe -> DockerProbe` — installed / daemon-running /
   compose-available, plus whether a detected Docker Desktop installation can
   be launched. Native probing resolves standard platform installation paths as
