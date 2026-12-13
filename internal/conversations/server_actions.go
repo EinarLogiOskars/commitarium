@@ -343,14 +343,12 @@ func (service *Service) recordServerAction(_ context.Context, job serveractions.
 		if !job.Result.Failed || job.Attempts+1 >= maxCardlessAttempts {
 			return service.serverActions.Remove(job.ID, true, now)
 		}
-		if err := service.serverActions.Remove(job.ID, false, now); err != nil {
+		due := now.Add(time.Duration(job.Attempts+1) * time.Minute)
+		if _, err := service.serverActions.Requeue(job.ID, due, now); err != nil &&
+			!errors.Is(err, serveractions.ErrConflict) && !errors.Is(err, serveractions.ErrNotFound) {
 			return err
 		}
-		again := job
-		again.Attempts++
-		due := now.Add(time.Duration(again.Attempts) * time.Minute)
-		again.NotBefore = &due
-		return service.serverActions.Add(again, now)
+		return nil
 	}
 	stored, done, err := service.open(job.Scope, job.Chat)
 	if err != nil {

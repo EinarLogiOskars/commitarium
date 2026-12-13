@@ -67,6 +67,36 @@ func TestAJobIsClaimedOnce(t *testing.T) {
 	}
 }
 
+// A finished job is queued again once, only while it is still done.
+func TestRequeueActsOnlyOnADoneJob(t *testing.T) {
+	store := newStore(t)
+	now := time.Now().UTC()
+	if err := store.Add(Job{ID: "forget:prj_a", Type: "forget_project"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Requeue("forget:prj_a", now, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a pending job was queued again: %v", err)
+	}
+	if _, err := store.Claim("forget:prj_a", "run-a", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Finish("forget:prj_a", "run-a", Result{Outcome: "Docker is down.", Failed: true}, now); err != nil {
+		t.Fatal(err)
+	}
+	due := now.Add(time.Minute)
+	job, err := store.Requeue("forget:prj_a", due, now)
+	if err != nil || job.Status != Pending || job.Attempts != 1 || job.HostRun != "" || job.Result != nil ||
+		job.NotBefore == nil || !job.NotBefore.Equal(due) {
+		t.Fatalf("queued again = %+v, %v", job, err)
+	}
+	if _, err := store.Requeue("forget:prj_a", due, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("queued twice: %v", err)
+	}
+	if _, err := store.Requeue("forget:prj_gone", due, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an unknown job: %v", err)
+	}
+}
+
 // A card handed back to the user may be queued again once they approve it.
 func TestAHandedBackCardMayBeQueuedAgain(t *testing.T) {
 	store := newStore(t)

@@ -217,6 +217,22 @@ func (store *Store) Finish(id, hostRun string, result Result, now time.Time) (Jo
 	})
 }
 
+// Requeue queues a finished job with no card again, not before notBefore,
+// counting the try. It acts only while the job is still done, so recording
+// the same result twice queues it once.
+func (store *Store) Requeue(id string, notBefore, now time.Time) (Job, error) {
+	return store.move(id, now, func(job *Job) error {
+		if job.Status != Done {
+			return ErrConflict
+		}
+		due := notBefore.UTC()
+		job.Status, job.HostRun, job.Result = Pending, "", nil
+		job.Attempts++
+		job.NotBefore, job.UpdatedAt = &due, now.UTC()
+		return nil
+	})
+}
+
 // Remove drops a job once its card shows how it went. finished remembers
 // the card, so it is never queued again; a card handed back to the user is
 // not finished, and may be queued again once they approve it.

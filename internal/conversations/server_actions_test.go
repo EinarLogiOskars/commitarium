@@ -75,6 +75,31 @@ func TestAFailedForgetJobIsTriedAgain(t *testing.T) {
 	}
 }
 
+// Recording the same failed forget job twice queues it again once.
+func TestAFailedForgetJobRecordedTwiceIsQueuedOnce(t *testing.T) {
+	service, _ := newTestService(t)
+	if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+		t.Fatal(err)
+	}
+	now := service.now()
+	if _, err := service.serverActions.Claim("forget:prj_gone", "run-1", now); err != nil {
+		t.Fatal(err)
+	}
+	done, err := service.serverActions.Finish("forget:prj_gone", "run-1", serveractions.Result{Outcome: "Docker is down.", Failed: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := service.recordServerAction(t.Context(), done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := service.serverActions.List()
+	if err != nil || len(jobs) != 1 || jobs[0].Status != serveractions.Pending || jobs[0].Attempts != 1 {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+}
+
 // proposeCards ends a turn on the user's message with these cards.
 func proposeCards(t *testing.T, service *Service, worker *workerStub, actions ...featureartifact.AssistantAction) Conversation {
 	t.Helper()
