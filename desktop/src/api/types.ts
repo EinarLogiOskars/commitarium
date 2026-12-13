@@ -80,6 +80,10 @@ export interface ModelCatalog {
   models: ModelInfo[];
   fetched_at: string;
   last_error?: string;
+  /** The model a form starts from for this provider and role, chosen by the
+   * coordinator (model guide tiers, outside ask-before); empty without
+   * models. */
+  suggested_model: string;
 }
 
 export interface ModelsResponse {

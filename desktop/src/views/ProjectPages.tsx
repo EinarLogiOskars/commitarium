@@ -23,7 +23,6 @@ import { WorkOrderRail } from "./WorkOrderRail";
 import { autopilotOn, shownMode, type PageMode, type PageTarget } from "./pageTarget";
 import { usePreview } from "./usePreview";
 import { usePreviewSetup } from "./usePreviewSetup";
-import { requireWorkSuggestion } from "./useWorkSuggestion";
 import { rememberedIdea } from "./visionSession";
 
 export type ProjectPagesState = ReturnType<typeof useProjectPages>;
@@ -151,8 +150,8 @@ export function useProjectPages(
     setStartingSession(true);
     setError(null);
     try {
-      // The suggested agent: the freshest one, which the user can switch.
-      const session = await createSession(id, await requireWorkSuggestion());
+      // The coordinator's suggested agent, which the user can switch.
+      const session = await createSession(id);
       bump();
       setRailKind("session");
       openOrder(session.id);

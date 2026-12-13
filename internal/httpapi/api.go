@@ -263,6 +263,9 @@ type RealWorkflowStarter interface {
 type API struct {
 	// previewSetup serializes starting background preview setups and fixes.
 	previewSetup sync.Mutex
+	// previewFixSessions serializes opening a session that fixes a preview
+	// per Idempotency-Key, so a retry finds the session its first try opened.
+	previewFixSessions keyedLocks
 	// previewReports is the last commit the host reported failing, by
 	// project and target (reportedBefore).
 	previewReportsMu   sync.Mutex
@@ -726,6 +729,7 @@ func newAPI(
 		"POST /api/v1/projects/{projectID}/features/{id}/finish",
 		api.finishSessionHandler,
 	)
+	mux.HandleFunc("POST /api/v1/projects/{id}/preview-fix-session", api.previewFixSessionHandler)
 	if featureDeletion != nil {
 		mux.HandleFunc(
 			"DELETE /api/v1/projects/{projectID}/features/{id}",
@@ -780,6 +784,7 @@ func newAPI(
 		mux.HandleFunc("GET /api/v1/agents", api.listAgentsHandler)
 		mux.HandleFunc("GET /api/v1/agents/limits", api.agentLimitsHandler)
 		mux.HandleFunc("GET /api/v1/agents/usage", api.agentUsageHandler)
+		mux.HandleFunc("GET /api/v1/work-choice/suggestion", api.workSuggestionHandler)
 		mux.HandleFunc("POST /api/v1/agents", api.createAgentHandler)
 		mux.HandleFunc("PATCH /api/v1/agents/{id}", api.renameAgentHandler)
 		mux.HandleFunc("DELETE /api/v1/agents/{id}", api.deleteAgentHandler)

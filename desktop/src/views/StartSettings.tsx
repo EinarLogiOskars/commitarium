@@ -121,9 +121,9 @@ export function StartSettings({
   onOpenValidation?: () => void;
   disabled?: boolean;
 }) {
-  const { modelsFor, loading: modelsLoading } = useModels();
-  // Agents and models not chosen yet start from a suggestion (ADR-027):
-  // the freshest agent leads, another provider reviews.
+  const { modelsFor, suggestedFor, loading: modelsLoading } = useModels();
+  // Agents and models not chosen yet start from the coordinator's
+  // suggestion (ADR-027), which the user may change.
   const suggestion = useWorkSuggestion();
   // null while unknown; only warn once we positively know none is configured.
   const [hasValidation, setHasValidation] = useState<boolean | null>(null);
@@ -152,11 +152,19 @@ export function StartSettings({
   }, [suggestion, value, onChange]);
   useEffect(() => {
     if (modelsLoading || !providers.lead_agent) return;
-    const lead = pickModel(modelsFor(providers.lead, "lead"), models.lead);
-    const reviewer = pickModel(modelsFor(providers.reviewer, "reviewer"), models.reviewer);
+    const lead = pickModel(
+      modelsFor(providers.lead, "lead"),
+      models.lead,
+      suggestedFor(providers.lead, "lead"),
+    );
+    const reviewer = pickModel(
+      modelsFor(providers.reviewer, "reviewer"),
+      models.reviewer,
+      suggestedFor(providers.reviewer, "reviewer"),
+    );
     if (lead !== models.lead || reviewer !== models.reviewer)
       onChange({ ...value, agent_models: { lead, reviewer } });
-  }, [modelsLoading, modelsFor, providers, models, value, onChange]);
+  }, [modelsLoading, modelsFor, suggestedFor, providers, models, value, onChange]);
 
   return (
     <div className="neworder__body">
@@ -205,6 +213,7 @@ export function StartSettings({
             providers={providers}
             models={models}
             modelsFor={modelsFor}
+            suggestedFor={suggestedFor}
             onChange={(p, m) =>
               onChange({
                 ...value,

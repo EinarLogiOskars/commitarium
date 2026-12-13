@@ -6,10 +6,9 @@ import { ApiError } from "../api/client";
 import type { ProjectToolchain } from "../api/types";
 import { PREVIEW_STATE, type PreviewHandle } from "./usePreview";
 import type { PreviewSetupHandle } from "./usePreviewSetup";
-import { createSession, sendSessionTurn } from "../api/features";
+import { startPreviewFixSession } from "../api/features";
 import { ContainerEvidence } from "./ContainerEvidence";
 import { plainFailure } from "./previewEvidence";
-import { requireWorkSuggestion } from "./useWorkSuggestion";
 import {
   OpenTargetFields,
   runDraftFrom,
@@ -23,28 +22,6 @@ const HEAD_POLL_MS = 15000;
 
 // Names `docker compose` finds at the repository root by default.
 const COMPOSE_FILES = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
-
-// The rules a preview's compose file follows; the coordinator's background
-// setup gives agents the same ones.
-const PREVIEW_RULES = `- One compose file at the repository root (compose.yaml), with one service per part the app needs (for example frontend, API, database). Servers listen on 0.0.0.0.
-- Run the app for development with live reload: dev servers that reload on change, with the source folders they watch bind-mounted (not dependency folders such as node_modules).
-- Keep data in named volumes.
-- Bind mounts, build contexts, and Dockerfiles stay inside the repository. No privileged mode, host networking, added capabilities, devices, secrets, env_file, or external volumes or networks.
-- The frontend reaches the API through a relative-path dev proxy (for example /api), not a hardcoded localhost port.
-- Publish the port the user opens, and name it at the top level: x-commitarium-preview: { service: <service>, port: <container port> }.`;
-
-/** The first message of a session that fixes a preview with the user. */
-function previewFixMessage(error: string): string {
-  return `The preview fails to start. Let's fix the compose setup or the app together so it starts, keeping these rules:
-
-${PREVIEW_RULES}
-
-Error and recent output:
-
-\`\`\`
-${error}
-\`\`\``;
-}
 
 // The preview could not tell which service to open.
 const needsOpenTarget = (error: string | null | undefined) =>
@@ -86,14 +63,14 @@ export function PreviewView({
   const [fixError, setFixError] = useState<string | null>(null);
 
   // A session fixes the preview with the user once the automatic fixes are
-  // used up, or whenever the user wants to.
+  // used up, or whenever the user wants to. The coordinator picks its agent
+  // and writes its first message.
   const fixWithAgent = async (failure: string) => {
     setFixing(true);
     setFixError(null);
     try {
-      const session = await createSession(projectId, await requireWorkSuggestion());
-      await sendSessionTurn(projectId, session.id, previewFixMessage(failure), crypto.randomUUID());
-      onOpenOrder(session.id);
+      const session = await startPreviewFixSession(projectId, failure, crypto.randomUUID());
+      onOpenOrder(session.feature_id);
     } catch (e) {
       setFixError(e instanceof Error ? e.message : String(e));
     } finally {

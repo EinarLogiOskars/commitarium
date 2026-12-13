@@ -166,12 +166,25 @@ export const deleteFeature = (
 
 // --- Sessions (ADR-019): work orders of kind "session" ---
 
-/** Create a session on the chosen agent and model (ADR-027). It starts at
- * once: its branch and pull request open and it waits for the first message. */
-export const createSession = (
+/** Create a session on the coordinator's suggested agent and model
+ * (ADR-027). It starts at once: its branch and pull request open and it
+ * waits for the first message. */
+export const createSession = (projectId: string): Promise<Feature> =>
+  createFeature(projectId, { title: "", kind: "session" });
+
+/** Open a session that fixes the project's preview with the user: the
+ * coordinator picks the agents and sends the first message with the error.
+ * Retry with the same key to get the same session. */
+export const startPreviewFixSession = (
   projectId: string,
-  choice: Pick<CreateFeatureInput, "agent_providers" | "agent_models">,
-): Promise<Feature> => createFeature(projectId, { title: "", kind: "session", ...choice });
+  error: string,
+  idempotencyKey: string,
+): Promise<{ feature_id: string }> =>
+  request(`/api/v1/projects/${encodeURIComponent(projectId)}/preview-fix-session`, {
+    method: "POST",
+    idempotencyKey,
+    body: { error },
+  });
 
 /** Start the session's next agent turn. Refused with session_busy while the
  * agent is still working. */

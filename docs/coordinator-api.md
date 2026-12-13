@@ -15,6 +15,8 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `GET` | `/api/v1/attention` | Read one cross-project review-inbox and notification snapshot |
 | `GET` | `/api/v1/models` | List persisted exact model catalogs for each provider role |
 | `POST` | `/api/v1/models/refresh` | Refresh model catalogs from provider workers now |
+| `GET` | `/api/v1/work-choice/suggestion` | Suggest agents and models for new work, which the user or the assistant may change |
+| `POST` | `/api/v1/projects/{projectID}/preview-fix-session` | Open a session that fixes a failing preview with the user, on the suggested agent |
 | `GET` | `/api/v1/projects/{projectID}/usage` | Total a project's token usage and cost, by model and work order |
 | `GET` | `/api/v1/model-guide` | Read the model guide: each model's tier, official or the user's |
 | `PUT` | `/api/v1/model-guide/overrides/{model}` | Rate a model for the user |
@@ -353,10 +355,18 @@ catalogs on startup and every 30 minutes. A failed refresh preserves the last su
       "default_reasoning_effort": "low",
       "supported_reasoning_efforts": ["low","medium","high"]
     }],
-    "fetched_at": "2026-09-14T12:00:00Z"
+    "fetched_at": "2026-09-14T12:00:00Z",
+    "suggested_model": "gpt-5.6-sol"
   }]
 }
 ```
+
+`suggested_model` is the model a form starts from for that provider and role,
+so every client picks the same default: with the model guide's tiers, the
+first Strong model, else Frontier, else Light; without them, or when none is
+rated so, the first the user need not approve (the assistant's `ask_before`),
+as the provider lists its default first; the first model when every one needs
+approval; empty for an empty catalog. The user may choose any listed model.
 
 `POST /api/v1/models/refresh` performs the same read-only refresh immediately
 and returns the complete catalog. It needs no body or idempotency key and starts
@@ -1100,6 +1110,37 @@ whose provider login failed past the automatic retries: the user has to sign
 it in again, and `waiting` work orders wait on it. It goes once a sign-in
 finishes in the desktop or any turn on the agent works
 ([LOGIN_RECOVERY_PLAN.md](plans/LOGIN_RECOVERY_PLAN.md), ADR-034).
+
+### Suggested agents and models
+
+`GET /api/v1/work-choice/suggestion` suggests the agents and models for new
+work (ADR-027, amended). A form such as Start begins with it; the user, or
+the assistant in its actions, may choose otherwise, and Start checks only
+that the choice can run.
+
+```json
+{
+  "agent_providers": {"lead": "claude", "reviewer": "codex", "lead_agent": "claude-max", "reviewer_agent": "codex"},
+  "agent_models": {"lead": "claude-sonnet-5-5", "reviewer": "gpt-6-luna"},
+  "reason": "Claude Max has the most usage left (80%); Codex reviews, from another provider."
+}
+```
+
+- Agents that are signed out, at their usage limit (a run waits on it, or a
+  limit it reported has not reset), or gone are left out. A limit whose reset
+  time has passed counts as fresh.
+- Agents whose workers do not answer for usage are used only when none
+  answers; a worker that does not answer never blocks.
+- The lead is the agent with the most left in its tightest usage limit; an
+  agent with no report counts as fresh. Ties keep the agents' order.
+- The reviewer is the freshest agent of another provider, else another agent,
+  else the lead itself; agents whose reviewer models are known come first.
+- `reason` gives the lead's percentage left only when it reported one.
+- Each model is the catalog's `suggested_model` for that agent's provider and
+  role (see [Available models](#available-models)); empty while the catalog
+  is not known.
+- `409 no_agent_available`, with a plain message, when no agent can take
+  work.
 
 ## Work-order clarification
 
@@ -2500,7 +2541,13 @@ conversation elsewhere in this API (`/api/v1/sessions/{id}`), so sessions are
 always work orders with `kind: "session"`.
 
 Create one with `POST /api/v1/projects/{projectID}/features` and
-`{"kind":"session"}`. The title is optional: a session without one is named
+`{"kind":"session"}`. A session that names no `agent_providers` and
+`agent_models` runs on the [suggested agents](#suggested-agents-and-models)
+(`409 no_agent_available` when none can take it, `503
+model_catalog_unavailable` while the lead's models are not known; a session
+never runs its reviewer, so a reviewer without known models gives way to the
+lead). The title is
+optional: a session without one is named
 `Untitled session N`, numbered within the project. Creating a session starts
 it: the coordinator writes its brief, records "Interactive session" as its
 plan, which opens the session branch and draft pull request, and leaves the
@@ -2553,6 +2600,34 @@ work order.
 
 `PATCH /api/v1/projects/{projectID}/features/{featureID}` with `{"title": ...}`
 renames a work order or session.
+
+### A session that fixes the preview
+
+```http
+POST /api/v1/projects/prj_example/preview-fix-session
+Idempotency-Key: user-selected-stable-key
+Content-Type: application/json
+
+{"error":"port 5173 is already in use","commit_id":"4f2a9c1"}
+```
+
+"Fix with an agent" on a preview that fails, in one call. The coordinator
+picks the [suggested agents](#suggested-agents-and-models), opens a session,
+and sends its first message: the error, `commit_id` when given, and its own
+preview rules (the same as the background setup's). It answers `201
+{"feature_id": "fea_…"}`; the session is the user's to continue. `error` is
+kept to its last 16 KiB; an optional `evidence` (the preview check's shape)
+adds what each container did.
+
+- A retry with the same `Idempotency-Key` answers `200` with the same session
+  and sends nothing new.
+- When the session cannot start or its first message cannot be sent, the
+  session is removed, so none is left empty, and the error is the one
+  starting or sending gives (`409 session_not_waiting`, say). A retry with
+  that key after such a removal answers `409 idempotency_conflict`.
+- Refusals: `400 idempotency_key_required`, `409 no_agent_available`, `503
+  model_catalog_unavailable`, `409 project_toolchain_required`, `404
+  project_not_found`, `503 sessions_unavailable` without real agents.
 
 ## Background preview setup
 

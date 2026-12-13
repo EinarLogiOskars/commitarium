@@ -12,12 +12,14 @@ const ROLES: AgentRole[] = ["lead", "reviewer"];
 
 // Per-role agent + model selectors. Controlled: the parent owns the agent
 // assignment + models. Choosing an agent sets its provider and resets that
-// role's model to a valid one from the provider's catalog. One agent may play
+// role's model to a valid one from the provider's catalog: the suggested one
+// when the provider does not offer the current model. One agent may play
 // both roles; they run as separate sessions.
 export function AgentModelFields({
   providers,
   models,
   modelsFor,
+  suggestedFor,
   onChange,
   disabled,
   roles = ROLES,
@@ -25,6 +27,9 @@ export function AgentModelFields({
   providers: AgentProviders;
   models: AgentModels;
   modelsFor: (provider: AgentProvider, role: AgentRole) => ModelInfo[];
+  /** The coordinator's suggested model, used when the new agent does not
+   * offer the current one. */
+  suggestedFor?: (provider: AgentProvider, role: AgentRole) => string;
   onChange: (providers: AgentProviders, models: AgentModels) => void;
   disabled?: boolean;
   // The roles to choose for; a work order without a reviewer has only a lead.
@@ -37,7 +42,7 @@ export function AgentModelFields({
     const list = modelsFor(agent.provider, role);
     onChange(
       { ...providers, [role]: agent.provider, [`${role}_agent`]: agent.id },
-      { ...models, [role]: pickModel(list, models[role]) },
+      { ...models, [role]: pickModel(list, models[role], suggestedFor?.(agent.provider, role)) },
     );
   };
   const setModel = (role: AgentRole, model: string) => {

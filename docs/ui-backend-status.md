@@ -448,6 +448,17 @@ in backend event payloads; the UI maps factual activity to presentation.
   (`POST …/accept`), which makes the order `ready`. `POST …/reopen` returns a
   Ready order to Draft.
 
+### Suggested agents and models
+
+- Start forms begin with `GET /api/v1/work-choice/suggestion` (`409
+  no_agent_available` when none can take work) and keep the user's changes.
+  When the user switches an agent, fall back to the catalog's
+  `suggested_model` from `GET /api/v1/models`. The app ranks nothing itself.
+- A new session (`POST …/features` with `{"kind":"session"}` and no agents)
+  runs on the suggestion. "Fix with an agent" on a failing preview is one
+  call, `POST /api/v1/projects/{id}/preview-fix-session`, answering
+  `{"feature_id"}`.
+
 ### Token usage
 
 - `GET /api/v1/projects/{projectID}/features/{featureID}/usage` returns
