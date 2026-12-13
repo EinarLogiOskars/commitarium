@@ -188,7 +188,7 @@ export function CompactProjectSync({
     setBusy("bring-in");
     setActionError(null);
     try {
-      // The coordinator stores the patch and starts its work order, once
+      // The coordinator stores the patch and asks Mayka for its work order, once
       // per commit; the receipt follows only once it has them.
       const broughtIn = await bringInLocalChanges(state.projectId, bringIn, chat);
       await recordLocalChangesBroughtIn(state.projectId, bringIn.headCommitId);
