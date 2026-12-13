@@ -404,7 +404,11 @@ fn deploy(shared: &Shared, job: &Job, on_a_server: bool) -> Result<Answer, Strin
     if job.domain.is_empty() {
         return Ok(Answer::done(match app {
             Some(app) => format!("Deployed at {}.", app_host(&app)),
-            None => "Deployed.".into(),
+            // A new app is published once the user chooses who can open
+            // it: until then it runs, but nobody can reach it.
+            None => "Deployed, but it has no address yet: nobody can open it until the user \
+                     chooses who can open it on its Deployment page, under Who can open it."
+                .into(),
         }));
     }
     let Some(app) = app else {
