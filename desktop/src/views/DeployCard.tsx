@@ -541,6 +541,9 @@ function Address({
   const [access, setAccess] = useState<Access>(published?.access ?? "private");
   const [password, setPassword] = useState("");
   const [changing, setChanging] = useState(false);
+  // What the user last picked in "Who can open it", for a password asked
+  // for by that choice.
+  const [chosen, setChosen] = useState<Access | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [changed, setChanged] = useState(false);
   const [shownPassword, setShownPassword] = useState<string | null | undefined>(undefined);
@@ -611,17 +614,19 @@ function Address({
   const named = privateNet ? place.name.trim() !== "" : true;
   if (published) {
     const signIn = companySignIn(published.domain);
-    // A password set while the app is open to anyone also makes it
-    // private, in the same change.
+    // A password saved after choosing "Only with a password" also makes it
+    // private, in the same change, whatever it was before.
     const save = () =>
       void act(async () => {
-        await setAppPassword(projectId, password, published.access === "public");
+        await setAppPassword(projectId, password, chosen === "private");
         setChanging(false);
+        setChosen(null);
         setChanged(true);
         setPassword("");
       });
     const choose = (next: Access) => {
       setNeedsSignIn(next === "company" && !signIn);
+      setChosen(next);
       // Only private asks for a password.
       if (next !== "private") setChanging(false);
       if (next === "company" && !signIn) return;
