@@ -19,12 +19,16 @@ import (
 
 // attentionItem is the coordinator-owned projection used by the global review
 // inbox. It deliberately carries navigation identifiers instead of URLs so the
-// desktop app remains responsible for its own routing.
+// desktop app remains responsible for its own routing. Notify is the
+// notification category every client uses for the item ("attention",
+// "failure" or "auto_merge"; empty is quiet), set with the kind, so the
+// coordinator alone decides what interrupts the user.
 type attentionItem struct {
 	ID                   string    `json:"id"`
 	Kind                 string    `json:"kind"`
 	Severity             string    `json:"severity"`
 	Actionable           bool      `json:"actionable"`
+	Notify               string    `json:"notify,omitempty"`
 	ProjectID            string    `json:"project_id"`
 	ProjectName          string    `json:"project_name"`
 	FeatureID            string    `json:"feature_id"`
@@ -141,7 +145,7 @@ func (api *API) attentionForFeature(
 ) ([]attentionItem, *runningWorkOrder, error) {
 	if currentFeature.State == feature.StateCompleted && currentFeature.MergePolicy == project.MergePolicyAutoAfterGates {
 		return []attentionItem{{
-			ID: "auto_merge_completed:" + currentFeature.ID, Kind: "auto_merge_completed",
+			ID: "auto_merge_completed:" + currentFeature.ID, Kind: "auto_merge_completed", Notify: notifyAutoMerge,
 			Severity: "info", Actionable: false, ProjectID: currentProject.ID,
 			ProjectName: currentProject.Name, FeatureID: currentFeature.ID, FeatureTitle: currentFeature.Title,
 			Title: mergedTitle(currentFeature), Detail: "Automatic merge completed after all gates passed.",
@@ -179,6 +183,7 @@ func (api *API) attentionForFeature(
 	if currentRun.Status == execution.RunStatusFailed {
 		base.ID = "run_failed:" + currentRun.ID
 		base.Kind = "run_failed"
+		base.Notify = notifyFailure
 		base.Severity = "error"
 		base.Title = "Run failed"
 		base.Detail = detailOr(currentRun.Reason, "The run failed and needs inspection.")
@@ -212,6 +217,7 @@ func (api *API) attentionForFeature(
 	} else if retrying != nil {
 		base.ID = "retrying:" + currentRun.ID + ":" + strconv.Itoa(retrying.Retry)
 		base.Kind = "retrying"
+		base.Notify = notifyQuiet
 		base.Severity = "info"
 		base.Actionable = false
 		base.Title = "Interrupted, retrying automatically"
@@ -227,6 +233,7 @@ func (api *API) attentionForFeature(
 		if wait.AgentID != "" {
 			base.ID = "usage_limit:" + currentRun.ID + ":" + currentRun.UpdatedAt.Format(time.RFC3339Nano)
 			base.Kind = "usage_limit"
+			base.Notify = notifyQuiet
 			base.Severity = "info"
 			base.Actionable = false
 			base.Title = "Waiting for " + wait.AgentID + "'s usage limit"
@@ -244,6 +251,7 @@ func (api *API) attentionForFeature(
 		}
 		if api.clock().Before(blockedAt.Add(autopilotStallAfter)) {
 			item.Kind = "merge_queued"
+			item.Notify = notifyQuiet
 			item.Severity = "info"
 			item.Actionable = false
 			item.Title = "Checking before merging"
@@ -302,6 +310,7 @@ func (api *API) autopilotAttention(
 		if blocker, exhausted := api.recoveryExhausted(ctx, run.ID); exhausted {
 			item.ID = "recovery-exhausted:" + item.ID
 			item.Kind = "recovery_exhausted"
+			item.Notify = notifyAttention
 			item.Severity = "warning"
 			item.Actionable = true
 			item.Title = "Commitarium couldn't finish this"
@@ -340,6 +349,7 @@ func (api *API) autopilotAttention(
 	if stalledAt := quietSince.Add(autopilotStallAfter); api.clock().After(stalledAt) {
 		item.ID = "autopilot-stalled:" + item.ID
 		item.Kind = "autopilot_stalled"
+		item.Notify = notifyAttention
 		item.Severity = "warning"
 		item.Actionable = true
 		item.Title = "Autopilot hasn't finished this yet"
@@ -350,11 +360,23 @@ func (api *API) autopilotAttention(
 	}
 	item.ID = "autopilot:" + item.ID
 	item.Kind = "autopilot_handling"
+	item.Notify = notifyQuiet
 	item.Severity = "info"
 	item.Actionable = false
 	item.Title = "Autopilot is handling this"
 	return item, nil
 }
+
+// Notification categories for attention items. Quiet kinds are ordinary
+// progress (validation, provisioning), the user's own doing (paused), or go
+// on by themselves (usage_limit, retrying, implementation_held, merge_queued,
+// autopilot_handling until autopilot gives up).
+const (
+	notifyQuiet     = ""
+	notifyAttention = "attention"
+	notifyFailure   = "failure"
+	notifyAutoMerge = "auto_merge"
+)
 
 // clock is the API's time, which tests set.
 func (api *API) clock() time.Time {
@@ -380,6 +402,7 @@ func environmentAttention(base attentionItem, request projectenvironment.Request
 	base.ID = "environment:" + request.ID + ":" + string(request.Status) + ":" + request.UpdatedAt.Format(time.RFC3339Nano)
 	base.EnvironmentRequestID = request.ID
 	base.Kind = "environment_approval"
+	base.Notify = notifyAttention
 	base.Severity = "warning"
 	base.Title = "Environment approval needed"
 	base.Detail = request.Reason
@@ -388,14 +411,17 @@ func environmentAttention(base attentionItem, request projectenvironment.Request
 	case projectenvironment.StatusApproved:
 		// The host provisions it by itself (THIN_CLIENT_PLAN.md, T2).
 		base.Kind = "environment_provisioning"
+		base.Notify = notifyQuiet
 		base.Actionable = false
 		base.Title = "Environment change starting"
 	case projectenvironment.StatusProvisioning:
 		base.Kind = "environment_provisioning"
+		base.Notify = notifyQuiet
 		base.Actionable = false
 		base.Title = "Environment change in progress"
 	case projectenvironment.StatusFailed:
 		base.Kind = "environment_failed"
+		base.Notify = notifyFailure
 		base.Severity = "error"
 		base.Title = "Environment change failed"
 		base.Detail = detailOr(request.Error, request.Reason)
@@ -421,6 +447,7 @@ func validationAttention(base attentionItem, jobs []validation.Job) (attentionIt
 	case validation.StatusPending:
 		// The host runs every pending job by itself (THIN_CLIENT_PLAN.md, T2).
 		base.Kind = "validation_pending"
+		base.Notify = notifyQuiet
 		base.Severity = "info"
 		base.Actionable = false
 		base.Title = "Validation starting"
@@ -428,6 +455,7 @@ func validationAttention(base attentionItem, jobs []validation.Job) (attentionIt
 		return base, true
 	case validation.StatusRunning:
 		base.Kind = "validation_running"
+		base.Notify = notifyQuiet
 		base.Severity = "info"
 		base.Actionable = false
 		base.Title = "Validation in progress"
@@ -435,6 +463,7 @@ func validationAttention(base attentionItem, jobs []validation.Job) (attentionIt
 		return base, true
 	case validation.StatusFailed:
 		base.Kind = "validation_failed"
+		base.Notify = notifyFailure
 		base.Severity = "error"
 		base.Title = "Validation failed"
 		base.Detail = detailOr(job.Error, "The isolated checks failed and may be retried.")
@@ -447,6 +476,9 @@ func validationAttention(base attentionItem, jobs []validation.Job) (attentionIt
 func runWaitAttention(base attentionItem, run execution.Run) attentionItem {
 	base.ID = "run_wait:" + run.ID + ":" + string(run.WaitKind) + ":" + run.UpdatedAt.Format(time.RFC3339Nano)
 	base.Kind = string(run.WaitKind)
+	// Every wait is the user's, except a pause (the user's own doing) and
+	// the waits below that go on by themselves.
+	base.Notify = notifyAttention
 	base.Severity = "warning"
 	base.Detail = detailOr(run.Reason, "The run is waiting for a decision.")
 	switch run.WaitKind {
@@ -459,6 +491,7 @@ func runWaitAttention(base attentionItem, run execution.Run) attentionItem {
 		// itself: nothing waits on the user.
 		if execution.HeldBeforeImplementation(run.Reason) {
 			base.Kind = "implementation_held"
+			base.Notify = notifyQuiet
 			base.Severity = "info"
 			base.Actionable = false
 			base.Title = "Planned, waiting to implement"
@@ -472,12 +505,14 @@ func runWaitAttention(base attentionItem, run execution.Run) attentionItem {
 		// its own: nothing waits on the user.
 		if execution.InMergeQueue(run.Reason) {
 			base.Kind = "merge_queued"
+			base.Notify = notifyQuiet
 			base.Severity = "info"
 			base.Actionable = false
 			base.Title = "Waiting to merge"
 		}
 	case execution.RunWaitKindPaused:
 		base.Title = "Run paused"
+		base.Notify = notifyQuiet
 	default:
 		base.Kind = "blocker"
 		base.Title = "Run blocked"

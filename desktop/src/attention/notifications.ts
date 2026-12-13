@@ -1,27 +1,5 @@
-import type { AttentionItem, AttentionKind } from "../api/types";
+import type { AttentionItem } from "../api/types";
 import type { NativeNotification } from "../ipc";
-
-// Which attention kinds are worth interrupting for, and how the native layer
-// should categorize them. Everything absent here is deliberately quiet:
-// `validation_pending` / `validation_running` / `environment_provisioning` are
-// ordinary progress, `paused` is something the user did themselves,
-// `usage_limit` resumes by itself at the reset, `retrying` retries by itself,
-// `implementation_held` implements by itself once what it follows merges,
-// `merge_queued` merges by itself when its turn comes,
-// and `autopilot_handling` is autopilot's until it gives up.
-const NOTIFY: Partial<Record<AttentionKind, NativeNotification["kind"]>> = {
-  clarification: "attention",
-  phase_checkpoint: "attention",
-  round_cap: "attention",
-  blocker: "attention",
-  merge_approval: "attention",
-  environment_approval: "attention",
-  environment_failed: "failure",
-  validation_failed: "failure",
-  run_failed: "failure",
-  autopilot_stalled: "attention",
-  auto_merge_completed: "auto_merge",
-};
 
 /** A notification to hand to the native layer, plus where it should navigate. */
 export interface PlannedNotification extends NativeNotification {
@@ -51,6 +29,9 @@ export interface PlanInput {
  * Decides what to notify about, given two consecutive snapshots. Pure: the
  * caller owns the seen-set, the native call and the durable ledger behind it.
  *
+ * Which items notify, and under which category, is the coordinator's call
+ * (`item.notify`), so every client agrees; an item without one is quiet.
+ *
  * Attention item IDs already encode their transition — a run's wait carries its
  * `updated_at`, and an environment request its status and `updated_at` — so an
  * unchanged state keeps the same ID and cannot re-notify, while a genuine
@@ -61,7 +42,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
   const planned: PlannedNotification[] = [];
   const emitted = new Set<string>();
   for (const item of input.items) {
-    const kind = NOTIFY[item.kind];
+    const kind = item.notify;
     if (!kind) continue;
     if (input.seen.has(item.id)) continue;
     if (input.foreground && item.feature_id === input.foreground) continue;
