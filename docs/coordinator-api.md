@@ -121,6 +121,7 @@ feature, run, environment request, and validation job themselves.
       "kind": "environment_approval",
       "severity": "warning",
       "actionable": true,
+      "notify": "attention",
       "project_id": "prj_example",
       "project_name": "Example",
       "feature_id": "fea_example",
@@ -148,8 +149,26 @@ feature, run, environment request, and validation job themselves.
 Current kinds are `clarification`, `phase_checkpoint`, `round_cap`, `blocker`,
 `paused`, `merge_approval`, `environment_approval`,
 `environment_provisioning`, `environment_failed`, `validation_pending`,
-`validation_running`, `validation_failed`, `run_failed`, and
-`auto_merge_completed`. Severity is `info`, `warning`, or `error`.
+`validation_running`, `validation_failed`, `run_failed`,
+`auto_merge_completed`, `usage_limit`, `retrying`, `implementation_held`,
+`merge_queued`, `autopilot_handling`, `autopilot_stalled`, and
+`recovery_exhausted`. Severity is `info`, `warning`, or `error`.
+
+`notify` is the coordinator's decision on whether an item interrupts the
+user, so every client notifies alike. It is set with the kind:
+
+| `notify` | Kinds |
+|---|---|
+| `attention` | `clarification`, `phase_checkpoint`, `round_cap`, `blocker`, `merge_approval`, `environment_approval`, `autopilot_stalled`, `recovery_exhausted` |
+| `failure` | `environment_failed`, `validation_failed`, `run_failed` |
+| `auto_merge` | `auto_merge_completed` |
+| omitted (quiet) | `paused`, `environment_provisioning`, `validation_pending`, `validation_running`, `usage_limit`, `retrying`, `implementation_held`, `merge_queued`, `autopilot_handling` |
+
+Quiet kinds are ordinary progress, the user's own doing, or go on by
+themselves. Clients notify each item `id` at most once, skip items present
+when they first load, and keep the user's own per-category switches; an item
+moving to a new kind (`autopilot_handling` to `autopilot_stalled`, say) gets a
+new `id`, so it notifies once in its new state.
 
 An active environment request replaces the run's generic blocker so the inbox
 does not show two cards for one cause. At the merge gate, the newest pending,

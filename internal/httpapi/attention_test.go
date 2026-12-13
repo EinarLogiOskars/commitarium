@@ -477,8 +477,12 @@ func TestAttentionSurfacesAutopilotThatHasNotFinished(t *testing.T) {
 				t.Fatalf("items = %+v", items)
 			}
 			item := items[0]
+			wantNotify := "attention"
+			if tc.kind == "autopilot_handling" {
+				wantNotify = ""
+			}
 			if item.Kind != tc.kind || !strings.HasPrefix(item.ID, tc.id) || item.Title != tc.title ||
-				item.Actionable != (tc.kind != "autopilot_handling") {
+				item.Actionable != (tc.kind != "autopilot_handling") || item.Notify != wantNotify {
 				t.Fatalf("item = %+v", item)
 			}
 			if tc.kind == "autopilot_stalled" &&
@@ -523,6 +527,7 @@ func TestAttentionQuietsAnInterruptedTurnThatRetries(t *testing.T) {
 		t.Fatalf("decode attention response: %v", err)
 	}
 	if len(response.Items) != 1 || response.Items[0].Kind != "retrying" || response.Items[0].Actionable ||
+		response.Items[0].Notify != "" ||
 		response.Items[0].ID != "retrying:run_one:2" {
 		t.Fatalf("an interrupted turn that retries asked for the user: %+v", response.Items)
 	}
@@ -559,7 +564,8 @@ func TestAttentionKeepsAnAutomaticMergeQuietWhileItsChecksRun(t *testing.T) {
 			if err != nil {
 				t.Fatalf("collect attention: %v", err)
 			}
-			if len(items) != 1 || items[0].Kind != tc.kind || items[0].Actionable != tc.actionable {
+			if len(items) != 1 || items[0].Kind != tc.kind || items[0].Actionable != tc.actionable ||
+				(items[0].Notify == "attention") != tc.actionable {
 				t.Fatalf("items = %+v", items)
 			}
 		})
