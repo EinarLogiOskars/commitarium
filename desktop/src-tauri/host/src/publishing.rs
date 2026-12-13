@@ -2441,7 +2441,9 @@ mod tests {
         let mut settings = publishing.read().unwrap();
         settings.apps.get_mut("prj_a").unwrap().access = Access::Company;
         publishing.write(&settings).unwrap();
-        publishing.set_app_password("prj_a", "three", false).unwrap();
+        publishing
+            .set_app_password("prj_a", "three", false)
+            .unwrap();
         assert_eq!(
             publishing.read().unwrap().apps["prj_a"].access,
             Access::Company
