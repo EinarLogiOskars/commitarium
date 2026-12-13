@@ -21,6 +21,8 @@ import {
   PUBLISHING_CHANGED,
   moveServer,
   revealAppsPagePassword,
+  revealDefaultPassword,
+  setDefaultPassword,
   setAppsPage,
   setListed,
   type Access,
@@ -1587,6 +1589,101 @@ function AppsPageSection({ domain, several }: { domain?: string; several: boolea
   );
 }
 
+// The password a new app gets when it is deployed with one, so nobody types
+// one in the chat. Each app keeps its own copy, changed on its page.
+function DefaultPasswordSection() {
+  const overview = usePublishing();
+  const [password, setPassword] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [shown, setShown] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      setPassword("");
+      setEditing(false);
+      setShown(undefined);
+      publishingChanged();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!overview) return null;
+  const set = overview.default_password;
+  const homelab = overview.reach === "private";
+  return (
+    <section className="set__section">
+      <h3 className="set__heading">Default app password</h3>
+      <p className="muted set__note">
+        {homelab
+          ? "In Homelab, a new app Mayka deploys is open to anyone on your Tailscale. Ask her for a password and it gets this one."
+          : "A new app Mayka deploys gets this password, unless you ask her to open it to anyone. Without one, she asks you first."}{" "}
+        Each app keeps its own copy: change it on the app&apos;s Deployment page.
+      </p>
+      {(!set || editing) && (
+        <div className="set__row">
+          <input
+            aria-label="Default app password"
+            placeholder="A password to share"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <button
+            disabled={busy || !password}
+            onClick={() => void run(() => setDefaultPassword(password))}
+          >
+            Save
+          </button>
+          {editing && (
+            <button className="ghost" disabled={busy} onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
+      {set && !editing && (
+        <div className="set__row">
+          <button
+            className="ghost"
+            disabled={busy}
+            onClick={() =>
+              shown === undefined
+                ? void revealDefaultPassword()
+                    .then(setShown)
+                    .catch((e) => setError(String(e)))
+                : setShown(undefined)
+            }
+          >
+            {shown === undefined ? "Show password" : "Hide password"}
+          </button>
+          <button className="ghost" disabled={busy} onClick={() => setEditing(true)}>
+            Change password
+          </button>
+          <button
+            className="ghost"
+            disabled={busy}
+            onClick={() => void run(() => setDefaultPassword(""))}
+          >
+            Remove
+          </button>
+          {shown !== undefined && <code>{shown ?? "not kept"}</code>}
+        </div>
+      )}
+      {error && <p className="set__note">{error}</p>}
+    </section>
+  );
+}
+
 // Every paired server: show it, name it, or forget it on this device.
 function Servers() {
   const [known, setKnown] = useState<Places | null>(null);
@@ -1757,6 +1854,7 @@ function ConnectedServer({
       <PerDomain privateToo>
         {(domain, several) => <AppsPageSection domain={domain} several={several} />}
       </PerDomain>
+      <DefaultPasswordSection />
 
       <section className="set__section">
         <h3 className="set__heading">Devices</h3>

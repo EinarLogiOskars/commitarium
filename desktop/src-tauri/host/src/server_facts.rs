@@ -94,6 +94,8 @@ struct Shown {
     reach: String,
     tailscale: Option<Tailscale>,
     placement: Option<String>,
+    #[serde(default)]
+    default_password: bool,
 }
 
 #[derive(Deserialize)]
@@ -307,6 +309,14 @@ fn describe(o: &Shown) -> String {
             None => "Apps page: off".into(),
         });
     }
+    lines.push(
+        if o.default_password {
+            "Default app password: set (a new app deployed with a password gets it)"
+        } else {
+            "Default app password: not set"
+        }
+        .into(),
+    );
     lines.push(if o.apps.is_empty() {
         "Deployed apps: none".into()
     } else {
@@ -484,10 +494,20 @@ mod tests {
                 "Domain: example.com, DNS as one wildcard record, not checked yet (no app there); company sign-in not connected; apps page off",
                 "Public IP address: 203.0.113.7",
                 "Memory: 8.0 GB",
+                "Default app password: not set",
                 "Deployed apps: none",
             ]
             .join("\n")
         );
+    }
+
+    #[test]
+    fn says_whether_new_apps_get_a_default_password() {
+        let mut overview = base();
+        overview["default_password"] = true.into();
+        assert!(report(overview)
+            .text
+            .contains("Default app password: set (a new app deployed with a password gets it)"));
     }
 
     #[test]

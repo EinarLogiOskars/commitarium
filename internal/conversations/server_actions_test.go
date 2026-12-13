@@ -561,3 +561,20 @@ func TestACoordinatorOutageDoesNotFailACard(t *testing.T) {
 		t.Fatalf("a silent host kept its card: %+v", action)
 	}
 }
+
+// A new app's address is named after its project when the card names none.
+func TestANewAppIsNamedAfterItsProject(t *testing.T) {
+	for name, want := range map[string]string{
+		"Dinner Dice":        "dinner-dice",
+		"Vikan okkar!":       "vikan-okkar",
+		"Þrautir og æfingar": "thrautir-og-aefingar",
+		"***":                "",
+	} {
+		if got := addressNameOf(name); got != want {
+			t.Errorf("addressNameOf(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := addressNameOf(strings.Repeat("ab ", 30)); len(got) > 40 || strings.HasSuffix(got, "-") {
+		t.Errorf("long name = %q", got)
+	}
+}

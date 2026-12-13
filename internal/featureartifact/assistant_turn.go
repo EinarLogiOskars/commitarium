@@ -630,8 +630,19 @@ func (action AssistantAction) validate() error {
 			return fmt.Errorf("how must be recheck, continue, message, fresh_conversation, or back_to_ready")
 		}
 	case AssistantDeployApp:
-		if action.Domain == "" && (action.Name != "" || len(action.Aliases) > 0) {
+		if action.Domain == "" && len(action.Aliases) > 0 {
 			return fmt.Errorf("an address needs its domain")
+		}
+		if action.Domain == "" && !validName(action.Name) {
+			return fmt.Errorf("a new app's address name uses letters, digits and hyphens, such as my-app")
+		}
+		switch action.How {
+		case "", "public", "private", "company":
+		default:
+			return fmt.Errorf("how must be public, private, company, or empty")
+		}
+		if err := validGroups(action); err != nil {
+			return err
 		}
 		if action.Domain != "" && (!validDomain(action.Domain) || !validName(action.Name)) {
 			return fmt.Errorf("the address is a name (or empty, for the domain itself) under a domain")
@@ -673,13 +684,8 @@ func (action AssistantAction) validate() error {
 		if len(action.App) > maxDomainBytes || strings.ContainsAny(action.App, " /") {
 			return fmt.Errorf("the app is named by its main address, such as notes.example.com")
 		}
-		if len(action.Groups) > maxAccessGroups || (len(action.Groups) > 0 && action.How != "company") {
-			return fmt.Errorf("groups are for company sign-in, at most %d", maxAccessGroups)
-		}
-		for _, group := range action.Groups {
-			if len(group) > 100 {
-				return fmt.Errorf("a group's name is too long")
-			}
+		if err := validGroups(action); err != nil {
+			return err
 		}
 	case AssistantSetHomelab:
 		if action.How != "on" && action.How != "off" {
@@ -784,6 +790,19 @@ func (action AssistantAction) validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown action type %q", action.Type)
+	}
+	return nil
+}
+
+// validGroups checks the groups of a card that sets company sign-in.
+func validGroups(action AssistantAction) error {
+	if len(action.Groups) > maxAccessGroups || (len(action.Groups) > 0 && action.How != "company") {
+		return fmt.Errorf("groups are for company sign-in, at most %d", maxAccessGroups)
+	}
+	for _, group := range action.Groups {
+		if len(group) > 100 {
+			return fmt.Errorf("a group's name is too long")
+		}
 	}
 	return nil
 }
