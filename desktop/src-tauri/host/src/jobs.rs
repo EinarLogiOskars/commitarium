@@ -1,7 +1,8 @@
 //! Starts the jobs nobody clicks for: validation of work orders that merge on
-//! their own, and preview checks. Each is
-//! started once per host run; a job's own claim keeps a manual run from racing
-//! it, and an unreachable coordinator just means nothing to start yet.
+//! their own, and preview checks. It also follows the projects
+//! (`lifecycle.rs`). Each job is started once per host run; a job's own claim
+//! keeps a manual run from racing it, and an unreachable coordinator just
+//! means nothing to start yet.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::lifecycle::{Lifecycle, Projects};
 use crate::preview::{coordinator_json, coordinator_url};
 use crate::runtime::block_on;
 use crate::server::Shared;
@@ -45,7 +47,15 @@ pub fn watch(shared: Arc<Shared>) {
     thread::spawn(move || {
         let client = reqwest::Client::new();
         let mut started = Started::default();
+        let mut lifecycle = Lifecycle::default();
         loop {
+            if let Ok(projects) = block_on(pending::<Projects>(
+                &client,
+                "/api/v1/host/projects",
+                "projects",
+            )) {
+                lifecycle.look(&shared, projects);
+            }
             block_on(start_pending(&client, &shared, &mut started));
             thread::sleep(POLL_EVERY);
         }

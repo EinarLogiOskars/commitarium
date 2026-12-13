@@ -220,6 +220,7 @@ fn access_of(how: &str) -> Access {
 pub fn apply(shared: &Shared, job: &Job) -> Answer {
     let on_a_server = shared.on_a_server().is_ok();
     let result = match job.kind.as_str() {
+        "forget_project" => forget_project(shared, job),
         "deploy_app" => deploy(shared, job, on_a_server),
         "add_domain" | "install_authentik" | "set_app_access" | "set_homelab" | "set_apps_page"
         | "list_on_apps_page"
@@ -238,6 +239,18 @@ pub fn apply(shared: &Shared, job: &Job) -> Answer {
         )),
     };
     result.unwrap_or_else(Answer::refused)
+}
+
+/// A deleted project's previews, its deployment and their data go. It has
+/// no card: the coordinator queues it when the project is deleted.
+fn forget_project(shared: &Shared, job: &Job) -> Result<Answer, String> {
+    if job.project_id.is_empty() {
+        return Ok(Answer::refused(NEEDS_A_PROJECT));
+    }
+    shared.forget_project(&job.project_id)?;
+    Ok(Answer::done(
+        "Removed the project's previews, its deployment and their data.",
+    ))
 }
 
 fn add_domain(shared: &Shared, job: &Job) -> Result<Answer, String> {
@@ -610,6 +623,23 @@ mod tests {
         assert_eq!(job.kind, "deploy_app");
         assert!(job.keep_address);
         assert_eq!(deploy_address(&job), "notes.example.com and example.org");
+    }
+
+    #[test]
+    fn a_deleted_projects_job_reads_and_needs_its_project() {
+        let forget = job(serde_json::json!({
+            "id": "forget:prj_a", "scope": "", "type": "forget_project", "project_id": "prj_a",
+            "status": "pending", "created_at": "2026-12-13T00:00:00Z"
+        }));
+        assert_eq!(forget.kind, "forget_project");
+        assert_eq!(forget.project_id, "prj_a");
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Shared::new(dir.path().to_path_buf(), crate::events::Bus::default());
+        let answer = apply(
+            &shared,
+            &job(serde_json::json!({ "type": "forget_project" })),
+        );
+        assert_eq!(answer, Answer::refused(NEEDS_A_PROJECT));
     }
 
     #[test]

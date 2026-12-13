@@ -31,18 +31,6 @@ pub async fn reset_preview_data(app: AppHandle, project_id: String) -> Result<Va
     host::post(&app, "/v1/previews/reset", body).await
 }
 
-/// Removes the previews of the project's sessions that are no longer open:
-/// their containers, networks, data, and images (ADR-019).
-#[tauri::command]
-pub async fn prune_session_previews(
-    app: AppHandle,
-    project_id: String,
-    open_sessions: Vec<String>,
-) -> Result<Value, String> {
-    let body = json!({ "project_id": project_id, "open_sessions": open_sessions });
-    host::post(&app, "/v1/previews/prune", body).await
-}
-
 #[tauri::command]
 pub async fn get_preview_status(
     app: AppHandle,

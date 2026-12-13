@@ -13,6 +13,37 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 )
 
+// Deleting a project queues one job for the host, with no card: a repeat
+// of the delete queues none, and its result touches no chat.
+func TestForgettingAProjectIsOneJobWithNoCard(t *testing.T) {
+	service, _ := newTestService(t)
+	for range 2 {
+		if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := service.PendingServerActions(t.Context(), "run-1", 0)
+	if err != nil || len(jobs) != 1 || jobs[0].ID != "forget:prj_gone" || jobs[0].Type != ForgetProject ||
+		jobs[0].ProjectID != "prj_gone" || jobs[0].Scope != "" {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+	if _, err := service.ClaimServerAction(t.Context(), jobs[0].ID, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.FinishServerAction(t.Context(), jobs[0].ID, "run-1", serveractions.Result{Outcome: "Removed."}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := service.serverActions.List(); err != nil || len(left) != 0 {
+		t.Fatalf("left = %+v, %v", left, err)
+	}
+	if err := service.ForgetProjectOnHost(t.Context(), "prj_gone"); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := service.serverActions.List(); len(left) != 0 {
+		t.Fatalf("queued again: %+v", left)
+	}
+}
+
 // proposeCards ends a turn on the user's message with these cards.
 func proposeCards(t *testing.T, service *Service, worker *workerStub, actions ...featureartifact.AssistantAction) Conversation {
 	t.Helper()

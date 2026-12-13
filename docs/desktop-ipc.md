@@ -109,9 +109,8 @@ Routes behind the forwarders:
 | `list_profiles` | `GET /v1/profiles` |
 | `begin_login`, `submit_login_code`, `submit_api_key`, `cancel_login` | `POST /v1/profiles/login/begin`, `/code`, `/key`, `/cancel` |
 | `verify_profile`, `disconnect_profile` | `POST /v1/profiles/verify`, `/disconnect` |
-| `start_preview`, `stop_preview`, `reset_preview_data`, `prune_session_previews` | `POST /v1/previews/start`, `/stop`, `/reset`, `/prune` |
+| `start_preview`, `stop_preview`, `reset_preview_data` | `POST /v1/previews/start`, `/stop`, `/reset` |
 | `get_preview_status`, `get_preview_logs` | `POST /v1/previews/status`, `/logs` |
-| `delete_project`, once the coordinator has deleted it | `POST /v1/previews/delete-project` |
 | `provision_environment_request` | `POST /v1/environment/provision` |
 | `run_validation_job`, `run_preview_check` | `POST /v1/validation/run`, `/v1/preview-check/run` |
 | `agent_cli_status` | `GET /v1/agents/cli-status` (an empty list when the host cannot be reached) |
@@ -125,6 +124,14 @@ A host that dies loses its previews and logins, which are in memory. On the
 next start it sweeps what the old one left, and the app tells any window still
 waiting by repeating `preview-status-changed` as `failed` and `login_progress`
 with the profile's real status and a message to start again.
+
+The host follows the projects without the app (THIN_CLIENT_PLAN.md, T2): every
+10 seconds it reads `GET /api/v1/host/projects` from the coordinator. When work
+merges, it moves the real app on this computer to the new head if it is up;
+when a session merges or is discarded, it removes that session's preview. A
+deleted project's previews and deployment go through the server-action queue
+as a `forget_project` job, which the coordinator queues on `DELETE
+/api/v1/projects/{id}`.
 
 Forgejo audit-viewer onboarding:
 

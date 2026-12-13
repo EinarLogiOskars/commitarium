@@ -13,7 +13,6 @@ const COMMANDS: &[&str] = &[
     "agent_cli_status",
     "coordinator_freshness",
     "rebuild_coordinator",
-    "prune_session_previews",
     "launch_docker_desktop",
     "stack_start",
     "stack_up",

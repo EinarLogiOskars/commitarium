@@ -131,6 +131,22 @@ func (service *Service) queueApplying(scope, chat string, actions []Action) {
 	}
 }
 
+// ForgetProject is the host's job for a deleted project: its previews, its
+// deployment, and their data go (THIN_CLIENT_PLAN.md, T2). It has no card.
+const ForgetProject = "forget_project"
+
+// ForgetProjectOnHost queues the host's part of deleting a project. A
+// repeat of the same delete queues nothing more.
+func (service *Service) ForgetProjectOnHost(_ context.Context, projectID string) error {
+	err := service.serverActions.Add(serveractions.Job{
+		ID: "forget:" + projectID, Type: ForgetProject, ProjectID: projectID,
+	}, service.now())
+	if err != nil && !errors.Is(err, serveractions.ErrConflict) {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 // ApplyOnHost hands a server card the user approved to the host. It waits,
 // applying, until the host reports how it went.
 func (service *Service) ApplyOnHost(ctx context.Context, scope, actionID string) (Conversation, error) {
@@ -309,6 +325,14 @@ func (service *Service) recordServerAction(_ context.Context, job serveractions.
 		return ErrInvalid
 	}
 	now := service.now()
+	if job.Scope == "" {
+		// A job with no card, such as forgetting a deleted project: nothing
+		// shows how it went but the log.
+		if job.Result.Failed {
+			log.Printf("server action %s: %s", job.ID, job.Result.Outcome)
+		}
+		return service.serverActions.Remove(job.ID, true, now)
+	}
 	stored, done, err := service.open(job.Scope, job.Chat)
 	if err != nil {
 		return err

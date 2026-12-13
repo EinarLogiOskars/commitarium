@@ -101,7 +101,6 @@ pub fn run() {
             cli_updates::agent_cli_status,
             coordinator_build::coordinator_freshness,
             coordinator_build::rebuild_coordinator,
-            preview::prune_session_previews,
             docker::launch_docker_desktop,
             docker::stack_start,
             docker::stack_up,

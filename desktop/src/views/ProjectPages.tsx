@@ -2,11 +2,10 @@ import { DeploymentPage } from "./DeployCard";
 import { useCallback, useEffect, useState } from "react";
 import { WorkGraph } from "./WorkGraph";
 import { getProject } from "../api/projects";
-import { createSession, listFeatures } from "../api/features";
+import { createSession } from "../api/features";
 import { getProjectToolchain } from "../api/toolchains";
 import { getOpenVisionSession, getVision } from "../api/vision";
 import { ApiError } from "../api/client";
-import { pruneSessionPreviews } from "../ipc";
 import { WORK } from "../vocab";
 import type { AttentionItem, Project, ProjectToolchain, WorkKind } from "../api/types";
 import { AttachmentOwner } from "./Attachments";
@@ -59,26 +58,6 @@ export function useProjectPages(
   // Follows the background preview setup even when the Preview page is closed.
   const previewSetup = usePreviewSetup(id, preview);
   const [orderDraft, setOrderDraft] = useState<OrderDraft>();
-
-  // A session's preview goes away once the session merges or is discarded.
-  useEffect(() => {
-    const prune = () =>
-      listFeatures(id)
-        .then((features) =>
-          pruneSessionPreviews(
-            id,
-            features
-              .filter(
-                (f) => f.kind === "session" && f.state !== "completed" && f.state !== "cancelled",
-              )
-              .map((f) => f.id),
-          ),
-        )
-        .catch(() => undefined);
-    void prune();
-    const timer = setInterval(() => void prune(), 60000);
-    return () => clearInterval(timer);
-  }, [id, reloadKey]);
 
   // Stable so it doesn't re-trigger FeatureView's load effect; refreshes the
   // work lists when a feature's state changes.
