@@ -1,6 +1,2 @@
-- **Mayka deploys for you.** Ask her to put an app online and she does it herself: she picks its address, deploys the latest version, and changes who may open it when you ask.
-- **A default app password.** Set one in Settings → Server. An app Mayka puts behind a password uses it, and you can still give any app its own on its Deployment page. In Homelab mode new apps are open to anyone; elsewhere, with no default set, Mayka asks you how it should be opened.
-- **The server does the work, the app shows it.** Deploying, previews, checks, sign-ins and setup now run on your server even when this app is closed, so every device sees the same thing.
-- **Agents suggested in one place.** The server suggests which agents and models to use for new work; you and Mayka still choose.
-- **Bring in goes through Mayka.** Your local changes go to the server, and Mayka creates and starts the work order that brings them in.
-- **Clearer updates.** When this app and your server don't match, a banner says which one to update, and the server won't update itself while work is running.
+- **Mayka knows workspaces.** In Developer mode she knows what workspaces are in every chat. Describe something that is better as several projects, such as an API with a website and an admin site, and she says so and why, then sets it up once you agree.
+- **She sets them up with your approval.** Mayka can create a workspace, move projects into or out of one, and delete one (its projects stay). Each waits for your approval. A chat that creates a workspace moves into it, and a project's own chat can turn the project into a workspace and add a project next to it.
