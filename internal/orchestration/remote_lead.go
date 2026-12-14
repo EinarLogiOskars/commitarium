@@ -274,7 +274,11 @@ type RemoteLeadConfig struct {
 	PreviewChecks RemoteLeadPreviewChecks
 	// Holds, when set, says whether a run that planned early waits before it
 	// implements (ADR-037).
-	Holds       RemoteLeadImplementationHolds
+	Holds RemoteLeadImplementationHolds
+	// Levels, when set, maps a project's work orders to their priority
+	// level, so P0 work merges before P1 work in line (TECH_TREE_PLAN.md,
+	// T3).
+	Levels      func(ctx context.Context, projectID string) map[string]int
 	Toolchains  RemoteLeadToolchainReader
 	Usage       RemoteLeadUsageRecorder
 	Lifetime    context.Context
@@ -321,6 +325,7 @@ type RemoteLeadStarter struct {
 	validation          RemoteLeadValidationGate
 	previewChecks       RemoteLeadPreviewChecks
 	holds               RemoteLeadImplementationHolds
+	levels              func(ctx context.Context, projectID string) map[string]int
 	toolchains          RemoteLeadToolchainReader
 	usage               RemoteLeadUsageRecorder
 	lifetime            context.Context
@@ -368,7 +373,7 @@ func NewRemoteLeadStarter(config RemoteLeadConfig) (*RemoteLeadStarter, error) {
 		planning: config.Planning, artifacts: config.Artifacts, briefs: config.Briefs, workspaces: config.Workspaces,
 		worker: config.Worker, pump: config.Pump,
 		environmentRequests: config.EnvironmentRequests, validation: config.Validation, toolchains: config.Toolchains,
-		previewChecks: config.PreviewChecks, holds: config.Holds,
+		previewChecks: config.PreviewChecks, holds: config.Holds, levels: config.Levels,
 		usage: config.Usage, lifetime: config.Lifetime, reportError: reportError,
 		active: make(map[string]struct{}),
 	}, nil

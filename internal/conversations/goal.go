@@ -1,10 +1,12 @@
 package conversations
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
+	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
 // Autopilot (ASSISTANT_PLAN.md phase 3): the user hands the assistant a
@@ -530,7 +533,10 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		return service.config.RecoveryExhausted != nil && service.config.RecoveryExhausted(ctx, workOrderID)
 	}
 	// Closes go first, so a replacement proposed with one is not held back
-	// by the work order it replaces.
+	// by the work order it replaces. Then, when work competes for a slot,
+	// the more pressing goes first: P0 before P1, work outside the plan last
+	// (TECH_TREE_PLAN.md, T3); otherwise the oldest.
+	levels := service.planLevels(ctx, look.scope)
 	order := make([]int, len(stored.Actions))
 	for index := range order {
 		order[index] = index
@@ -543,7 +549,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 		case isClose(b) && !isClose(a):
 			return 1
 		}
-		return 0
+		return cmp.Compare(actionLevel(stored.Actions[a], levels), actionLevel(stored.Actions[b], levels))
 	})
 	running, ceiling := &look.running, look.ceiling
 	planned := func(action Action) bool {
@@ -1203,4 +1209,29 @@ func goalInstructions(goal *Goal) string {
 		"hand after the goal started is theirs, even on a goal item: actions on it wait for their approval unless " +
 		"they ask you in the chat to act on it.")
 	return builder.String()
+}
+
+// planLevels maps a project's work orders and vision items to their
+// priority level; none outside a project or without a vision.
+func (service *Service) planLevels(ctx context.Context, scope string) map[string]int {
+	if service.config.Visions == nil || !inProject(scope) {
+		return nil
+	}
+	stored, err := service.config.Visions.Get(ctx, scope)
+	if err != nil {
+		return nil
+	}
+	return vision.Levels(stored.Plan)
+}
+
+// actionLevel is the priority level of the work an action starts: its
+// vision item's, or its work order's; work outside the plan goes last.
+func actionLevel(action Action, levels map[string]int) int {
+	if level, ok := levels[action.VisionItemID]; ok && action.VisionItemID != "" {
+		return level
+	}
+	if level, ok := levels[action.WorkOrderID]; ok && action.WorkOrderID != "" {
+		return level
+	}
+	return math.MaxInt
 }

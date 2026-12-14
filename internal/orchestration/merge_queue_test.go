@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -185,5 +186,48 @@ func TestBeingOvertakenDoesNotCountTowardTheUpdateLimit(t *testing.T) {
 	}
 	if failed, err := fixture.starter.baseUpdatesFailed(t.Context(), run); err != nil || failed != 0 {
 		t.Fatalf("failed updates = %d err=%v, want none", failed, err)
+	}
+}
+
+// Work of a more pressing priority merges first: the line goes by P level,
+// work outside the plan last, and keeps the order work joined within a
+// level (TECH_TREE_PLAN.md, T3).
+func TestP0WorkMergesBeforeP1Work(t *testing.T) {
+	fixture := startBaseUpdateRun(t, "run_level_last", false, project.MergePolicyAutoAfterGates, 0,
+		func(fixture *baseUpdateFixture) {
+			for _, runID := range []string{"run_level_p1", "run_level_none", "run_level_p0"} {
+				fixture.addWaitingRun(t, runID)
+				if err := fixture.executions.JoinMergeQueue(t.Context(), fixture.project.ID, runID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	fixture.waitAtMergeGate(t)
+	featureOf := func(runID string) string {
+		run, err := fixture.executions.GetRun(t.Context(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.FeatureID
+	}
+	levels := map[string]int{featureOf("run_level_p1"): 1, featureOf("run_level_p0"): 0, featureOf(fixture.runID): 1}
+	starter, err := NewRemoteLeadStarter(RemoteLeadConfig{
+		Executions: execution.NewService(database.NewExecutionStore(fixture.db)), Features: fixture.features,
+		Goals: fixture.workflow, Planning: fixture.workflow, Briefs: fixture.workflow, Workspaces: fixture.workspace,
+		Worker: fixture.worker, Pump: &conversationalRemoteLeadPump{executions: fixture.executions, worker: fixture.worker},
+		Lifetime: t.Context(),
+		Levels:   func(context.Context, string) map[string]int { return levels },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter.queueMu.Lock()
+	line, err := starter.mergeLine(t.Context(), starter.executions.(mergeQueue), fixture.project.ID, "")
+	starter.queueMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(line, ","); got != "run_level_p0,run_level_p1,"+fixture.runID+",run_level_none" {
+		t.Fatalf("line = %s", got)
 	}
 }

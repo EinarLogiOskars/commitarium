@@ -1,9 +1,11 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -78,7 +80,42 @@ func (starter *RemoteLeadStarter) mergeLine(
 			return nil, err
 		}
 	}
-	return line, nil
+	return starter.byLevel(ctx, projectID, line), nil
+}
+
+// byLevel orders a line by its work orders' priority level, P0 first and
+// work outside the plan last, keeping the order they joined within a level
+// (TECH_TREE_PLAN.md, T3). A first in line already working on its merge
+// keeps its turn: a merge under way is never pre-empted.
+func (starter *RemoteLeadStarter) byLevel(ctx context.Context, projectID string, line []string) []string {
+	if starter.levels == nil || len(line) < 2 {
+		return line
+	}
+	levels := starter.levels(ctx, projectID)
+	if len(levels) == 0 {
+		return line
+	}
+	levelOf := map[string]int{}
+	working := false
+	for index, runID := range line {
+		levelOf[runID] = math.MaxInt
+		run, err := starter.executions.GetRun(ctx, runID)
+		if err != nil {
+			continue
+		}
+		if level, ok := levels[run.FeatureID]; ok {
+			levelOf[runID] = level
+		}
+		if index == 0 && run.Status == execution.RunStatusRunning {
+			working = true
+		}
+	}
+	rest := line
+	if working {
+		rest = line[1:]
+	}
+	slices.SortStableFunc(rest, func(a, b string) int { return cmp.Compare(levelOf[a], levelOf[b]) })
+	return line
 }
 
 // leaveMergeQueue takes a run out of line, and lets the next one take its
