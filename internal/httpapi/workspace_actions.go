@@ -60,9 +60,11 @@ func (api *API) projectNames(ctx context.Context, ids []string) string {
 }
 
 // moveProjects moves each project into groupID, or out when it is empty,
-// through the workspace routes. It answers how many moved before one failed.
-func (api *API) moveProjects(ctx context.Context, ids []string, groupID string) (int, error) {
-	for index, id := range ids {
+// through the workspace routes. One that cannot move does not stop the
+// rest: it answers the ones that moved, and why each other did not.
+func (api *API) moveProjects(ctx context.Context, ids []string, groupID string) ([]string, []string) {
+	var moved, failed []string
+	for _, id := range ids {
 		path := "/api/v1/projects/" + url.PathEscape(id) + "/group"
 		var err error
 		if groupID == "" {
@@ -71,10 +73,12 @@ func (api *API) moveProjects(ctx context.Context, ids []string, groupID string) 
 			err = api.callOwn(ctx, http.MethodPut, path, "", projectGroupRequest{GroupID: groupID}, nil)
 		}
 		if err != nil {
-			return index, err
+			failed = append(failed, fmt.Sprintf("%s could not move: %v.", api.projectNames(ctx, []string{id}), err))
+			continue
 		}
+		moved = append(moved, id)
 	}
-	return len(ids), nil
+	return moved, failed
 }
 
 // applyCreateWorkspace creates the workspace and moves its projects in. A
@@ -91,12 +95,12 @@ func (api *API) applyCreateWorkspace(w http.ResponseWriter, r *http.Request, act
 		return "", "", false
 	}
 	result := fmt.Sprintf("Created the workspace “%s”.", created.Name)
-	moved, err := api.moveProjects(r.Context(), action.ProjectIDs, created.ID)
-	if moved > 0 {
-		result = fmt.Sprintf("Created the workspace “%s” with %s.", created.Name, api.projectNames(r.Context(), action.ProjectIDs[:moved]))
+	moved, failed := api.moveProjects(r.Context(), action.ProjectIDs, created.ID)
+	if len(moved) > 0 {
+		result = fmt.Sprintf("Created the workspace “%s” with %s.", created.Name, api.projectNames(r.Context(), moved))
 	}
-	if err != nil {
-		result += fmt.Sprintf(" %s could not move into it: %v", api.projectNames(r.Context(), action.ProjectIDs[moved:moved+1]), err)
+	if len(failed) > 0 {
+		result += " " + strings.Join(failed, " ")
 	}
 	return result, created.ID, true
 }
@@ -116,22 +120,21 @@ func (api *API) applyMoveProject(w http.ResponseWriter, r *http.Request, action 
 		}
 		into = target.Name
 	}
-	names := api.projectNames(r.Context(), action.ProjectIDs)
-	moved, err := api.moveProjects(r.Context(), action.ProjectIDs, action.WorkspaceID)
-	if err != nil && moved == 0 {
-		writeError(w, http.StatusBadGateway, "project_not_moved", fmt.Sprintf("%s could not move: %v", names, err))
+	moved, failed := api.moveProjects(r.Context(), action.ProjectIDs, action.WorkspaceID)
+	if len(moved) == 0 {
+		writeError(w, http.StatusBadGateway, "project_not_moved", strings.Join(failed, " "))
 		return "", false
 	}
-	done := api.projectNames(r.Context(), action.ProjectIDs[:moved])
+	done := api.projectNames(r.Context(), moved)
 	result := fmt.Sprintf("Moved %s out of its workspace.", done)
-	if moved > 1 {
+	if len(moved) > 1 {
 		result = fmt.Sprintf("Moved %s out of their workspaces.", done)
 	}
 	if into != "" {
 		result = fmt.Sprintf("Moved %s into “%s”.", done, into)
 	}
-	if err != nil {
-		result += fmt.Sprintf(" %s could not move: %v", api.projectNames(r.Context(), action.ProjectIDs[moved:moved+1]), err)
+	if len(failed) > 0 {
+		result += " " + strings.Join(failed, " ")
 	}
 	return result, true
 }

@@ -387,6 +387,16 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 		writeConversationError(w, err)
 		return
 	}
+	if featureartifact.WorkspaceCard(action.Type) {
+		// A second approval of the same card waits for the first and then
+		// finds it no longer pending, so it never makes a second workspace.
+		unlock := api.workspaceCards.lock(scope + "/" + actionID)
+		defer unlock()
+		if action, err = api.conversations.Action(r.Context(), scope, actionID); err != nil {
+			writeConversationError(w, err)
+			return
+		}
+	}
 	if action.Chat != "" {
 		// What the action does acts in the chat that proposed it: a goal it
 		// starts reports there (ADR-038).
