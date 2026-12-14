@@ -71,8 +71,14 @@ func IsGroup(scope string) bool {
 func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	switch action.Type {
 	case featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
-		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan:
+		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan,
+		// Workspaces do not nest.
+		featureartifact.AssistantCreateWorkspace:
 		return false, false
+	case featureartifact.AssistantMoveProject, featureartifact.AssistantDeleteWorkspace:
+		// They name their projects and workspace themselves
+		// (WorkspaceScope).
+		return true, false
 	case featureartifact.AssistantResearch, featureartifact.AssistantAnswerHelper, featureartifact.AssistantRevise,
 		featureartifact.AssistantCreateApp, featureartifact.AssistantPlanProject:
 		return true, false
@@ -847,6 +853,8 @@ func (service *Service) Action(ctx context.Context, scope, actionID string) (Act
 // Created names what an applied action created, so the app can open it.
 type Created struct {
 	WorkOrderID, ProjectID string
+	// WorkspaceID is the workspace a create_workspace card created.
+	WorkspaceID string
 	// Helper is a helper the action started, whose questions and results
 	// come back to the assistant (helpers.go).
 	Helper *Helper
@@ -890,6 +898,9 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 			// What a create_app or plan_project card created; an action on
 			// a project keeps the project it names.
 			action.ProjectID = created.ProjectID
+		}
+		if created.WorkspaceID != "" {
+			action.WorkspaceID = created.WorkspaceID
 		}
 		if status == ActionApplied && created.Helper != nil {
 			// Its questions and results come back to this chat.

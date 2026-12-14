@@ -2922,12 +2922,13 @@ optional `chat_title`.
   "change_models"|"add_vision_item"|"start_autopilot"|"drop_goal_item"|"continue_work_order"|
   "recover_work_order"|"close_work_order"|"create_app"|"set_up_preview"|"write_vision"|"set_up_stack"|
   "answer_helper"|"write_brief"|"accept_brief"|"design_stack"|"apply_stack"|"research"|
-  "plan_project"|"update_plan"|"build_plan"|"set_say", "priority", "reason",
+  "plan_project"|"update_plan"|"build_plan"|"set_say"|"create_workspace"|"move_project"|
+  "delete_workspace", "priority", "reason",
   "title", "description", "vision_item_id",
   "steps", "lead_agent", "lead_model", "reviewer_agent",
   "reviewer_model", "work_order_id", "when", "how", "guidance", "after", "helper", "brief",
   "app_brief", "assumptions", "decisions", "open_questions", "plan_items", "stack_presets",
-  "frameworks", "take", "asked", "level", "words", "status", "premium",
+  "frameworks", "take", "asked", "level", "words", "workspace_id", "project_ids", "status", "premium",
   "result", "auto_tried", "left_for_user", "left_reason", "queued"}`.
   `take` is the assistant's choice for each action (ADR-041): `true` takes
   it, and the coordinator applies it right after the turn through the same
@@ -3047,6 +3048,23 @@ optional `chat_title`.
   app, and the server's cards name none; `create_app` and `plan_project`
   make the new project inside the workspace, and the chat stays there. In a
   project's own chat `project_id` is empty or names that project.
+  Workspace cards (WORKSPACE_ACTIONS_PLAN.md) always wait for the user's
+  approval, also when `asked`. `create_workspace` creates a workspace named
+  `title` and moves `project_ids` into it; from a project's chat that
+  project joins too and the chat stays, and from the top level the chat
+  moves into the new workspace, whose ID the card then carries in
+  `workspace_id`. `move_project` moves `project_ids` into `workspace_id`,
+  or out of their workspace when it is empty; a project's chat moves only
+  itself, and a workspace's chat moves projects into or out of itself.
+  `delete_workspace` deletes `workspace_id` (empty in its own chat) as
+  `DELETE /api/v1/groups/{id}` does; from the workspace's own chat the chat
+  goes with it, so the approval answers `{"deleted_workspace", "result"}`
+  instead of the conversation. A project's chat whose project is in a
+  workspace may propose `create_app` and `plan_project`: the new project
+  joins that workspace and the chat stays. `409 action_not_here` when a card
+  does not fit its chat: workspaces do not nest, a project's chat names
+  another project, a workspace's chat names another workspace or a project
+  it does not hold, or a project outside any workspace proposes a new app.
 - `POST .../{scope}/actions/{actionID}/dismiss` dismisses it.
 - `POST .../{scope}/autopilot` with `{"level"}` turns autopilot on for the open
   items of that vision priority (ADR-023); the user's approval of a

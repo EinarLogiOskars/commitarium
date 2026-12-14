@@ -55,6 +55,11 @@ func Member(ctx context.Context, projects ProjectReader, groupID, projectID stri
 // none has it cleared. Work it follows in another project is checked too
 // (checkAfter).
 func (service *Service) checkProject(ctx context.Context, scope string, action *featureartifact.AssistantAction) string {
+	if why, err := WorkspaceScope(ctx, service.config.Projects, scope, action); why != "" {
+		return why
+	} else if err != nil {
+		return "Commitarium could not check the projects it names now; propose it again in a moment"
+	}
 	if !IsGroup(scope) {
 		if action.ProjectID != "" && action.ProjectID != scope {
 			return "this chat acts only in its own project; leave project_id empty"
@@ -253,4 +258,102 @@ func siblingsInstructions(scope string, siblings []workspace.Sibling) string {
 		"edited there. The published OpenAPI contract stays the stable interface between the projects: work " +
 		"orders rely on it over another project's internals.")
 	return builder.String()
+}
+
+// WorkspaceScope checks a workspace card, or a new app or project, against
+// the chat it is proposed in (WORKSPACE_ACTIONS_PLAN.md), filling what the
+// chat implies: a project's chat moves itself, and a workspace's chat
+// deletes itself. It answers why the chat cannot carry it, "" when it can,
+// and leaves other actions alone. Any other error means it could not be
+// told now.
+func WorkspaceScope(ctx context.Context, projects ProjectReader, scope string, action *featureartifact.AssistantAction) (string, error) {
+	switch action.Type {
+	case featureartifact.AssistantCreateApp, featureartifact.AssistantPlanProject:
+		if !inProject(scope) {
+			return "", nil
+		}
+		// A project's chat adds a sibling only to the workspace it is in.
+		own, err := projects.GetByID(ctx, scope)
+		if err != nil {
+			return "", err
+		}
+		if own.GroupID == "" {
+			return "a new app or project is made at the top level, or from a project's chat once the project is in a workspace", nil
+		}
+		return "", nil
+	case featureartifact.AssistantCreateWorkspace:
+		if IsGroup(scope) {
+			return "workspaces do not nest: create one from the top level or a project's chat", nil
+		}
+		if inProject(scope) && !slices.Contains(action.ProjectIDs, scope) {
+			action.ProjectIDs = append([]string{scope}, action.ProjectIDs...)
+		}
+		if len(action.ProjectIDs) > featureartifact.MaxWorkspaceProjects {
+			return fmt.Sprintf("a workspace card moves at most %d projects", featureartifact.MaxWorkspaceProjects), nil
+		}
+		return projectsExist(ctx, projects, action.ProjectIDs)
+	case featureartifact.AssistantMoveProject:
+		switch {
+		case inProject(scope):
+			if len(action.ProjectIDs) == 0 {
+				action.ProjectIDs = []string{scope}
+			}
+			if len(action.ProjectIDs) != 1 || action.ProjectIDs[0] != scope {
+				return "this chat moves only its own project; leave project_ids empty", nil
+			}
+		case IsGroup(scope):
+			if action.WorkspaceID != "" && action.WorkspaceID != scope {
+				return "this chat moves projects into this workspace or out of it", nil
+			}
+		}
+		if len(action.ProjectIDs) == 0 {
+			return "move_project names the projects to move in project_ids", nil
+		}
+		if why, err := projectsExist(ctx, projects, action.ProjectIDs); why != "" || err != nil {
+			return why, err
+		}
+		if IsGroup(scope) {
+			for _, id := range action.ProjectIDs {
+				stored, err := projects.GetByID(ctx, id)
+				if err != nil {
+					return "", err
+				}
+				if action.WorkspaceID == "" && stored.GroupID != scope {
+					return fmt.Sprintf("“%s” is not in this workspace, so it cannot move out of it", stored.Name), nil
+				}
+				if action.WorkspaceID == scope && stored.GroupID == scope {
+					return fmt.Sprintf("“%s” is already in this workspace", stored.Name), nil
+				}
+			}
+		}
+		return "", nil
+	case featureartifact.AssistantDeleteWorkspace:
+		switch {
+		case inProject(scope):
+			return "a workspace is deleted from the top level or its own chat", nil
+		case IsGroup(scope):
+			if action.WorkspaceID == "" {
+				action.WorkspaceID = scope
+			}
+			if action.WorkspaceID != scope {
+				return "this chat deletes only its own workspace", nil
+			}
+		case action.WorkspaceID == "":
+			return "delete_workspace names the workspace in workspace_id", nil
+		}
+		return "", nil
+	}
+	return "", nil
+}
+
+// projectsExist answers which of ids names no project.
+func projectsExist(ctx context.Context, projects ProjectReader, ids []string) (string, error) {
+	for _, id := range ids {
+		if _, err := projects.GetByID(ctx, id); errors.Is(err, project.ErrNotFound) {
+			return fmt.Sprintf("there is no project %s", id), nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", nil
 }

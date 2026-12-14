@@ -269,6 +269,9 @@ type API struct {
 	// bringIns serializes bringing in one local commit, so a second click
 	// finds the work order the first created.
 	bringIns keyedLocks
+	// workspaceCards serializes approving one workspace card, so a double
+	// click creates one workspace.
+	workspaceCards keyedLocks
 	// previewReports is the last commit the host reported failing, by
 	// project and target (reportedBefore).
 	previewReportsMu   sync.Mutex
