@@ -19,7 +19,6 @@ import {
   cardOutline,
   edgePath,
   entranceDelays,
-  graphColumns,
   graphRows,
   graphEdges,
   graphLayout,
@@ -223,8 +222,6 @@ export function WorkGraph({
   const [entering, setEntering] = useState<Map<string, number>>(new Map());
 
   const columns = useMemo(() => graphRows(nodes ?? []), [nodes]);
-  // Work draws in by when it really ran, wherever it sits in the tree.
-  const ran = useMemo(() => graphColumns(nodes ?? []), [nodes]);
   const edges = useMemo(() => graphEdges(columns), [columns]);
   const layout = useMemo(() => graphLayout(columns, zoom), [columns, zoom]);
   const phaseDelays = useMemo(() => {
@@ -280,7 +277,7 @@ export function WorkGraph({
     stopReplay();
     setAway(false);
     setNewWork(false);
-    const delays = entranceDelays(ran, new Set(layout.nodes.map((p) => p.node.id)));
+    const delays = entranceDelays(columns, new Set(layout.nodes.map((p) => p.node.id)));
     const stops = replayPath(layout, delays, element.clientHeight);
     const top = canvas.current?.offsetTop ?? 0;
     const place = (time: number) => {
@@ -296,7 +293,7 @@ export function WorkGraph({
       replaying.current = time < end ? requestAnimationFrame(step) : null;
     };
     replaying.current = requestAnimationFrame(step);
-  }, [ran, layout, play, setAway]);
+  }, [columns, layout, play, setAway]);
 
   // New work draws in as it appears. Opening the graph shows what's there,
   // unless it's the project's first time here.
@@ -313,7 +310,7 @@ export function WorkGraph({
     }
     const fresh = new Set([...ids].filter((id) => !before.has(id)));
     if (fresh.size > 0) {
-      play(entranceDelays(ran, fresh));
+      play(entranceDelays(columns, fresh));
       if (awayRef.current) setNewWork(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `nodeKey` stands for the ids.
@@ -322,7 +319,11 @@ export function WorkGraph({
   // Where the work is: the oldest work still running, as the view stays on it
   // until that's done, or the newest work.
   const focus = useMemo(
-    () => layout.nodes.filter((p) => p.node.status === "running").pop() ?? layout.nodes[0],
+    () =>
+      layout.nodes
+        .filter((p) => p.node.status === "running")
+        .sort((a, b) => (a.node.start ?? Infinity) - (b.node.start ?? Infinity))[0] ??
+      layout.nodes[0],
     [layout],
   );
   const goToNow = useCallback(
