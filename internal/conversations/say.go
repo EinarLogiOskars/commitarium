@@ -116,6 +116,11 @@ func HardLimit(action Action, limits Limits) string {
 		// A goal is only ever the user's to hand her (ADR-041), from the
 		// Vision page or by approving this card.
 		return "an autopilot goal is yours to hand Mayka."
+	case featureartifact.AssistantCreateWorkspace, featureartifact.AssistantMoveProject:
+		// Moves wait for the user, also when they asked (WORKSPACE_ACTIONS_PLAN.md).
+		return "moving projects between workspaces waits for your approval."
+	case featureartifact.AssistantDeleteWorkspace:
+		return "deleting a workspace waits for your approval."
 	}
 	if featureartifact.AppliedOnHost(action.Type) {
 		// The server's host applies the server's cards once the user

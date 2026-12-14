@@ -1137,13 +1137,14 @@ func (service *Service) otherChats(stored record) string {
 }
 
 // MoveChat moves a chat into another scope, as a loose chat moves into the
-// project made from it (ADR-038): it is the project's first chat, or one
+// project made from it (ADR-038), or into the workspace made from it
+// (WORKSPACE_ACTIONS_PLAN.md): it is the scope's first chat, or one
 // more, with its messages, cards, and the events it has yet to hear. Its
 // provider session stays behind, as it ran on the old scope's workspace;
 // the next turn starts a fresh one that reads the chat so far.
 func (service *Service) MoveChat(ctx context.Context, from, chat, to string) (Conversation, error) {
-	if from == to || !inProject(to) {
-		return Conversation{}, fmt.Errorf("%w: a chat moves into a project", ErrInvalid)
+	if from == to || !(inProject(to) || (IsGroup(to) && from == TopLevel)) {
+		return Conversation{}, fmt.Errorf("%w: a chat moves into a project, or from the top level into a workspace", ErrInvalid)
 	}
 	for _, scope := range []string{from, to} {
 		if err := service.checkScope(ctx, scope); err != nil {

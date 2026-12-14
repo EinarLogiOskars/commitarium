@@ -406,6 +406,15 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// everything else acts in a project, except research and helpers, which need none,
 	// and the server's cards, which act on the server.
 	topLevel := action.Type == featureartifact.AssistantCreateApp || action.Type == featureartifact.AssistantPlanProject
+	// Workspace cards, and a new app or project from a project's chat,
+	// carry their own rules of where they may be (WORKSPACE_ACTIONS_PLAN.md).
+	if why, err := conversations.WorkspaceScope(r.Context(), api.projects, scope, &action.AssistantAction); err != nil {
+		writeConversationError(w, err)
+		return
+	} else if why != "" {
+		writeError(w, http.StatusConflict, "action_not_here", why)
+		return
+	}
 	// target is the project the action acts on: the chat's own, or, from a
 	// workspace's chat, the workspace's project it names, on which it is
 	// applied exactly as if that project's chat had proposed it.
@@ -430,7 +439,10 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 		}
 	} else if action.Type != featureartifact.AssistantResearch && action.Type != featureartifact.AssistantDelegate &&
 		action.Type != featureartifact.AssistantRevise &&
-		!featureartifact.AnyChat(action.Type) &&
+		!featureartifact.AnyChat(action.Type) && !featureartifact.WorkspaceCard(action.Type) &&
+		// A new app or project from a project's chat joins its workspace,
+		// which WorkspaceScope checked.
+		!(topLevel && scope != conversations.TopLevel) &&
 		(scope == conversations.TopLevel) != topLevel {
 		writeError(w, http.StatusConflict, "action_needs_project", "this action runs in a project's conversation, and a new app at the top level")
 		return
@@ -521,11 +533,22 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// The work order the action touched, for the app to open; a new one's ID
 	// is known only once it exists.
 	workOrderID := action.WorkOrderID
-	projectID := ""
+	projectID, workspaceID := "", ""
 	// A helper the action started, whose questions and results come back to
 	// the assistant (ADR-035).
 	var helper *conversations.Helper
 	switch action.Type {
+	case featureartifact.AssistantCreateWorkspace:
+		result, workspaceID, ok = api.applyCreateWorkspace(w, r, action)
+	case featureartifact.AssistantMoveProject:
+		result, ok = api.applyMoveProject(w, r, action)
+	case featureartifact.AssistantDeleteWorkspace:
+		var answered bool
+		result, answered, ok = api.applyDeleteWorkspace(w, r, scope, action)
+		if answered {
+			// Its own chat went with the workspace.
+			return
+		}
 	case featureartifact.AssistantCreateApp:
 		result, projectID, ok = api.applyCreateApp(w, r, scope, action)
 	case featureartifact.AssistantPlanProject:
@@ -650,10 +673,16 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	if len(chosen) > 0 {
 		result += " The user chose " + strings.Join(chosen, " and ") + "."
 	}
-	conversation, err := api.conversations.Resolve(r.Context(), scope, actionID, status, result, conversations.Created{WorkOrderID: workOrderID, ProjectID: projectID, Helper: helper})
+	conversation, err := api.conversations.Resolve(r.Context(), scope, actionID, status, result, conversations.Created{WorkOrderID: workOrderID, ProjectID: projectID, WorkspaceID: workspaceID, Helper: helper})
 	if err != nil {
 		writeConversationError(w, err)
 		return
+	}
+	if action.Type == featureartifact.AssistantCreateWorkspace && scope == conversations.TopLevel {
+		// The chat that made the workspace carries on in it.
+		if moved, ok := api.followIntoWorkspace(r.Context(), action, workspaceID); ok {
+			conversation = moved
+		}
 	}
 	if action.Type == featureartifact.AssistantCreateApp || action.Type == featureartifact.AssistantPlanProject {
 		if conversation, err = api.startCreated(r.Context(), scope, action, projectID, conversation.Developer, false); err != nil {

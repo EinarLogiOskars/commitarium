@@ -27,7 +27,8 @@ import (
 // checks; a retry repeats them with the same keys. Its launch and vision
 // start once the card is applied (startCreated), after the chat that
 // proposed it has moved in, in Developer mode (ADR-038). From a workspace's
-// chat (scope) the app is made inside the workspace.
+// chat (scope), or a project's chat in a workspace, the app is made inside
+// the workspace.
 func (api *API) applyCreateApp(w http.ResponseWriter, r *http.Request, scope string, action conversations.Action) (string, string, bool) {
 	ctx := r.Context()
 	key := "assistant-" + action.ID
@@ -57,8 +58,11 @@ func (api *API) applyCreateApp(w http.ResponseWriter, r *http.Request, scope str
 		{http.MethodPut, base + "/assistant-mode", "", map[string]project.AssistantMode{"assistant_mode": project.AssistantModeBuilds}},
 		{http.MethodPut, base + "/app", "", map[string]bool{"app": true}},
 	}
-	if conversations.IsGroup(scope) {
-		steps = append(steps, appStep{http.MethodPut, base + "/group", "", projectGroupRequest{GroupID: scope}})
+	if groupID, err := api.newProjectGroup(ctx, scope); err != nil {
+		writeError(w, http.StatusBadGateway, "app_not_started", fmt.Sprintf("the app %q was created, but its workspace could not be read: %v", action.Title, err))
+		return "", "", false
+	} else if groupID != "" {
+		steps = append(steps, appStep{http.MethodPut, base + "/group", "", projectGroupRequest{GroupID: groupID}})
 	}
 	if !api.runAppSteps(w, ctx, action, steps) {
 		return "", "", false
@@ -116,13 +120,19 @@ func (api *API) applyPlanProject(w http.ResponseWriter, r *http.Request, scope s
 	if !ok {
 		return "", "", false
 	}
-	if conversations.IsGroup(scope) {
+	groupID, err := api.newProjectGroup(r.Context(), scope)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "project_not_started",
+			fmt.Sprintf("the project %q was created, but its workspace could not be read: %v", action.Title, err))
+		return "", "", false
+	}
+	if groupID != "" {
 		path := "/api/v1/projects/" + url.PathEscape(projectID) + "/group"
 		// Joining is part of creating it, not a raise: it follows the
 		// workspace's level from here, but nothing is built until the user
 		// says so.
 		joining := context.WithValue(r.Context(), ownSetup{}, true)
-		if err := api.callOwn(joining, http.MethodPut, path, "", projectGroupRequest{GroupID: scope}, nil); err != nil {
+		if err := api.callOwn(joining, http.MethodPut, path, "", projectGroupRequest{GroupID: groupID}, nil); err != nil {
 			writeError(w, http.StatusBadGateway, "project_not_started",
 				fmt.Sprintf("the project %q was created, but it could not join the workspace: %v", action.Title, err))
 			return "", "", false
@@ -209,8 +219,9 @@ func (api *API) startPlanning(ctx context.Context, projectID string, moved conve
 // fails is recorded on the card rather than answered as an error, so the
 // app follows the chat to where the card now is; approving the card again
 // (retry, from scope, where the card is) runs these steps once more on the
-// same project. A chat that already moved is not moved again, and a
-// workspace's chat never moves. It answers the conversation that holds the
+// same project. A chat that already moved is not moved again, and only a
+// top-level chat moves: a workspace's chat, or a project's that made a
+// sibling in its workspace, stays. It answers the conversation that holds the
 // card.
 func (api *API) startCreated(
 	ctx context.Context, scope string, action conversations.Action, projectID string, developer, retry bool,
@@ -219,14 +230,14 @@ func (api *API) startCreated(
 	where, chat := scope, action.Chat
 	var moved conversations.Conversation
 	err := func() error {
-		if retry && scope != conversations.TopLevel && !conversations.IsGroup(scope) {
+		if retry && scope == projectID {
 			// The chat moved on an earlier try; the card is in it.
 			current, err := api.conversations.Get(conversations.InChat(ctx, chat), projectID)
 			if err != nil {
 				return err
 			}
 			moved = current
-		} else if mover, ok := api.conversations.(chatMover); ok && chat != "" && !conversations.IsGroup(scope) &&
+		} else if mover, ok := api.conversations.(chatMover); ok && chat != "" && scope == conversations.TopLevel &&
 			(developer || action.Type == featureartifact.AssistantPlanProject) {
 			// A workspace's chat stays in the workspace; the new project's
 			// own chats start fresh.

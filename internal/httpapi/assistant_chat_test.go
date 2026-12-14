@@ -510,9 +510,11 @@ func TestTheTopLevelCreatesAppsAndProjectsDoTheRest(t *testing.T) {
 	for name, test := range map[string]struct {
 		scope  string
 		action featureartifact.AssistantActionType
+		code   string
 	}{
-		"a work order at the top level": {"commitarium", featureartifact.AssistantCreateWorkOrder},
-		"an app inside a project":       {"prj_test", featureartifact.AssistantCreateApp},
+		"a work order at the top level": {"commitarium", featureartifact.AssistantCreateWorkOrder, "action_needs_project"},
+		// Only a project in a workspace adds a sibling app.
+		"an app inside a project": {"prj_test", featureartifact.AssistantCreateApp, "action_not_here"},
 	} {
 		stub := &conversationStub{action: conversations.Action{
 			ID: "act_1", Status: conversations.ActionProposed,
@@ -525,7 +527,7 @@ func TestTheTopLevelCreatesAppsAndProjectsDoTheRest(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
 			"/api/v1/assistant/conversations/"+test.scope+"/actions/act_1/approve", strings.NewReader(`{}`)))
-		if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "action_needs_project") {
+		if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), test.code) {
 			t.Errorf("%s: %d %s", name, recorder.Code, recorder.Body.String())
 		}
 	}

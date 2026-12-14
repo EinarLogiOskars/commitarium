@@ -178,7 +178,27 @@ const (
 	// user handed Mayka, when the user said to skip it, with Reason why, so
 	// the goal can finish without it (ADR-041). Applied at once.
 	AssistantDropGoalItem AssistantActionType = "drop_goal_item"
+	// AssistantCreateWorkspace creates a workspace named Title and moves
+	// ProjectIDs into it; from a project's chat that project joins too, and
+	// from the top level the chat moves into the workspace
+	// (WORKSPACE_ACTIONS_PLAN.md). Always waits for the user's approval.
+	AssistantCreateWorkspace AssistantActionType = "create_workspace"
+	// AssistantMoveProject moves ProjectIDs into WorkspaceID, or out of
+	// their workspace when it is empty. Always waits for approval.
+	AssistantMoveProject AssistantActionType = "move_project"
+	// AssistantDeleteWorkspace deletes WorkspaceID: its projects stay,
+	// moved out, and only its own chats go. Always waits for approval.
+	AssistantDeleteWorkspace AssistantActionType = "delete_workspace"
 )
+
+// WorkspaceCard reports an action that changes the user's workspaces.
+func WorkspaceCard(kind AssistantActionType) bool {
+	switch kind {
+	case AssistantCreateWorkspace, AssistantMoveProject, AssistantDeleteWorkspace:
+		return true
+	}
+	return false
+}
 
 // The levels of Mayka's say in a project (ADR-041).
 const (
@@ -339,6 +359,14 @@ type AssistantAction struct {
 	// project. Once a create_app or plan_project card is applied, it names
 	// the project it created.
 	ProjectID string `json:"project_id,omitempty"`
+	// WorkspaceID, for move_project, is the workspace the projects move
+	// into, empty to move them out; for delete_workspace, the workspace to
+	// delete, empty in that workspace's own chat. Once a create_workspace
+	// card is applied, it names the workspace it created.
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	// ProjectIDs, for create_workspace and move_project, are the projects
+	// to move; a project's own chat names only itself, or none.
+	ProjectIDs []string `json:"project_ids,omitempty"`
 }
 
 // AppAddress is an address under one of the server's domains: Name is empty
@@ -781,6 +809,24 @@ func (action AssistantAction) validate() error {
 		if len(action.Words) > MaxSayWordsBytes {
 			return fmt.Errorf("the say's words are too long")
 		}
+	case AssistantCreateWorkspace:
+		if strings.TrimSpace(action.Title) == "" || len(action.Title) > maxWorkspaceName {
+			return fmt.Errorf("a workspace needs a name of at most %d characters", maxWorkspaceName)
+		}
+		if err := validProjectIDs(action.ProjectIDs); err != nil {
+			return err
+		}
+	case AssistantMoveProject:
+		if err := validProjectIDs(action.ProjectIDs); err != nil {
+			return err
+		}
+		if action.WorkspaceID != "" && !strings.HasPrefix(action.WorkspaceID, "grp_") {
+			return fmt.Errorf("workspace_id names a workspace (grp_…), or is empty to move the projects out")
+		}
+	case AssistantDeleteWorkspace:
+		if action.WorkspaceID != "" && !strings.HasPrefix(action.WorkspaceID, "grp_") {
+			return fmt.Errorf("workspace_id names a workspace (grp_…)")
+		}
 	case AssistantChangeModels:
 		if action.WorkOrderID == "" || (action.LeadModel == "" && action.ReviewerModel == "") {
 			return fmt.Errorf("changing models needs a work order and a model")
@@ -790,6 +836,26 @@ func (action AssistantAction) validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown action type %q", action.Type)
+	}
+	return nil
+}
+
+// maxWorkspaceName and maxWorkspaceProjects bound a workspace card: a
+// workspace's name as the workspace store does, and the projects one moves.
+const (
+	maxWorkspaceName     = 120
+	maxWorkspaceProjects = 20
+)
+
+// validProjectIDs checks the projects a workspace card moves.
+func validProjectIDs(ids []string) error {
+	if len(ids) > maxWorkspaceProjects {
+		return fmt.Errorf("a workspace card moves at most %d projects", maxWorkspaceProjects)
+	}
+	for _, id := range ids {
+		if !strings.HasPrefix(id, "prj_") || len(id) > 64 {
+			return fmt.Errorf("project_ids name projects by their IDs (prj_…)")
+		}
 	}
 	return nil
 }

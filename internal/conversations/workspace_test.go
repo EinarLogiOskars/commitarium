@@ -410,3 +410,59 @@ func TestAWorkspaceActionWaitsWhenItsProjectCannotBeRead(t *testing.T) {
 		t.Fatalf("targets once readable = %v", targets)
 	}
 }
+
+// Workspace cards fit the chat they are proposed in: a project's chat
+// moves only itself and fills it in, a workspace's chat moves in or out of
+// itself and deletes only itself, and workspaces do not nest. A project's
+// chat adds a sibling app only once it is in a workspace.
+func TestWorkspaceCardsFitTheirChat(t *testing.T) {
+	ctx := context.Background()
+	check := func(scope string, action featureartifact.AssistantAction) (featureartifact.AssistantAction, string) {
+		t.Helper()
+		why, err := WorkspaceScope(ctx, shop(), scope, &action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return action, why
+	}
+	if filled, why := check("prj_out", featureartifact.AssistantAction{Type: featureartifact.AssistantCreateWorkspace, Title: "Shop"}); why != "" ||
+		!slices.Equal(filled.ProjectIDs, []string{"prj_out"}) {
+		t.Fatalf("create from a project = %q %v", why, filled.ProjectIDs)
+	}
+	if filled, why := check("prj_out", featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, WorkspaceID: "grp_shop"}); why != "" ||
+		!slices.Equal(filled.ProjectIDs, []string{"prj_out"}) {
+		t.Fatalf("move from a project = %q %v", why, filled.ProjectIDs)
+	}
+	if filled, why := check("grp_shop", featureartifact.AssistantAction{Type: featureartifact.AssistantDeleteWorkspace}); why != "" || filled.WorkspaceID != "grp_shop" {
+		t.Fatalf("delete from its chat = %q %q", why, filled.WorkspaceID)
+	}
+	for name, test := range map[string]struct {
+		scope  string
+		action featureartifact.AssistantAction
+	}{
+		"nested":              {"grp_shop", featureartifact.AssistantAction{Type: featureartifact.AssistantCreateWorkspace, Title: "Inner"}},
+		"another project":     {"prj_out", featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, ProjectIDs: []string{"prj_api"}}},
+		"out of a stranger":   {"grp_shop", featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, ProjectIDs: []string{"prj_out"}}},
+		"in twice":            {"grp_shop", featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, ProjectIDs: []string{"prj_api"}, WorkspaceID: "grp_shop"}},
+		"elsewhere":           {"grp_shop", featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, ProjectIDs: []string{"prj_out"}, WorkspaceID: "grp_home"}},
+		"nothing to move":     {TopLevel, featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, WorkspaceID: "grp_shop"}},
+		"no such project":     {TopLevel, featureartifact.AssistantAction{Type: featureartifact.AssistantMoveProject, ProjectIDs: []string{"prj_gone"}}},
+		"another workspace":   {"grp_shop", featureartifact.AssistantAction{Type: featureartifact.AssistantDeleteWorkspace, WorkspaceID: "grp_home"}},
+		"delete from project": {"prj_api", featureartifact.AssistantAction{Type: featureartifact.AssistantDeleteWorkspace, WorkspaceID: "grp_shop"}},
+		"unnamed at the top":  {TopLevel, featureartifact.AssistantAction{Type: featureartifact.AssistantDeleteWorkspace}},
+		"an app alone":        {"prj_out", featureartifact.AssistantAction{Type: featureartifact.AssistantCreateApp, Title: "Admin"}},
+	} {
+		if _, why := check(test.scope, test.action); why == "" {
+			t.Errorf("%s: allowed", name)
+		}
+	}
+	if _, why := check("prj_api", featureartifact.AssistantAction{Type: featureartifact.AssistantCreateApp, Title: "Admin"}); why != "" {
+		t.Fatalf("a sibling app from a workspace project: %q", why)
+	}
+	for _, kind := range []featureartifact.AssistantActionType{featureartifact.AssistantCreateWorkspace,
+		featureartifact.AssistantMoveProject, featureartifact.AssistantDeleteWorkspace} {
+		if HardLimit(Action{AssistantAction: featureartifact.AssistantAction{Type: kind, Asked: true}}, Limits{Builds: true}) == "" {
+			t.Errorf("%s does not wait for the user", kind)
+		}
+	}
+}
