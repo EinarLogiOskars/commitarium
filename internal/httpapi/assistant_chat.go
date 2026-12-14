@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -688,6 +689,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	if len(chosen) > 0 {
 		result += " The user chose " + strings.Join(chosen, " and ") + "."
 	}
+	api.keepBuildsOn(r.Context(), action, workOrderID)
 	conversation, err := api.conversations.Resolve(r.Context(), scope, actionID, status, result, conversations.Created{WorkOrderID: workOrderID, ProjectID: projectID, WorkspaceID: workspaceID, Helper: helper})
 	if err != nil {
 		writeConversationError(w, err)
@@ -1259,5 +1261,29 @@ func (api *API) actHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "the action could not be recorded")
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"result": result}, "act")
+	}
+}
+
+// keepBuildsOn records what a created or started work order builds on in
+// its own project, for the Work graph (TECH_TREE_PLAN.md, T1): her
+// builds_on, and an After that names work in the same project.
+func (api *API) keepBuildsOn(ctx context.Context, action conversations.Action, created string) {
+	if api.buildsOn == nil || (action.Type != featureartifact.AssistantCreateWorkOrder &&
+		action.Type != featureartifact.AssistantStartWorkOrder) {
+		return
+	}
+	id := created
+	if id == "" {
+		id = action.WorkOrderID
+	}
+	entries := slices.Clone(action.BuildsOn)
+	if action.After != "" && action.AfterProject == "" && !slices.Contains(entries, action.After) {
+		entries = append(entries, action.After)
+	}
+	if id == "" || len(entries) == 0 {
+		return
+	}
+	if err := api.buildsOn.SetBuildsOn(ctx, id, entries); err != nil {
+		log.Printf("keep what work order %q builds on: %v", id, err)
 	}
 }

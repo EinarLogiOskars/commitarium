@@ -269,6 +269,9 @@ type API struct {
 	// bringIns serializes bringing in one local commit, so a second click
 	// finds the work order the first created.
 	bringIns keyedLocks
+	// buildsOn keeps what each work order builds on (TECH_TREE_PLAN.md, T1);
+	// nil keeps nothing.
+	buildsOn BuildsOnService
 	// workspaceCards serializes approving one workspace card, so a double
 	// click creates one workspace.
 	workspaceCards keyedLocks
@@ -397,6 +400,13 @@ func NewWithWorkspaceRealWorkflowDeletionAndModels(
 	)
 }
 
+// BuildsOnService keeps what each work order builds on, as Mayka named it
+// (TECH_TREE_PLAN.md, T1).
+type BuildsOnService interface {
+	SetBuildsOn(ctx context.Context, featureID string, entries []string) error
+	BuildsOnByProject(ctx context.Context, projectID string) (map[string][]string, error)
+}
+
 func newAPI(
 	projects ProjectService,
 	features FeatureService,
@@ -432,9 +442,13 @@ func newAPI(
 	var testAccountService TestAccountService
 	var testPreviewService TestPreviewService
 	var groupService GroupService
+	var buildsOn BuildsOnService
 	for _, extra := range extras {
 		if typed, ok := extra.(ProjectUsageService); ok {
 			projectUsage = typed
+		}
+		if typed, ok := extra.(BuildsOnService); ok {
+			buildsOn = typed
 		}
 		switch typed := extra.(type) {
 		case GroupService:
@@ -482,6 +496,7 @@ func newAPI(
 		}
 	}
 	api := &API{
+		buildsOn:           buildsOn,
 		projects:           projects,
 		features:           features,
 		workflow:           workflow,

@@ -1187,7 +1187,7 @@ func goalInstructions(goal *Goal) string {
 		"approval, except those using a premium model. Start every item whose real dependencies have merged, " +
 		"side by side like a team, as many as the agents' usage left can carry without running out mid-work (say " +
 		"in a line what you hold back and why): work orders run side by side and merge one at a time, each lead bringing in " +
-		"what merged before it and resolving any conflicts. Touching the same screens or files is fine. Set after " +
+		"what merged before it and resolving any conflicts. Touching the same screens or files is fine. Set builds_on " +
 		"only when an item needs another's code or result, or both rewrite the same thing wholesale: an item " +
 		"waits on the plan's foundation, or on an item whose behaviour it truly uses (its description says " +
 		"\"Needs: …\"), never on a sibling that only adds to the same page. Work that waits still plans early, " +

@@ -2989,7 +2989,13 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   named by `title`; it runs at the top level too. `answer_helper` and
   `research` change nothing in the project, so they are always taken. `after`,
   on a create or start, names a work order ID or another action's title it
-  follows: autopilot holds it (`queued`) until that work has merged. `recover_work_order` recovers the work order's
+  follows: autopilot holds it (`queued`) until that work has merged.
+  `builds_on`, on a create or start, lists the work in the same project it
+  builds on, by work order ID or another action's title; autopilot holds it
+  until all of them have merged. Once applied, the work order keeps them
+  (with an `after` in its own project), and the work order list answers them
+  as work order IDs in `builds_on`, for the Work graph (TECH_TREE_PLAN.md,
+  T1). `recover_work_order` recovers the work order's
   newest run when it waits on a blocker, the way `how` names (ADR-032):
   `recheck`, `continue` (with `guidance` for its agents), `message` (`guidance`
   is a message to the lead, queued as an intervention), `fresh_conversation`

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/conversations"
@@ -56,6 +58,9 @@ type featureResponse struct {
 	// QueuedAfter names the work this one waits for before autopilot starts
 	// it, because it needs that work's code or result.
 	QueuedAfter string `json:"queued_after,omitempty"`
+	// BuildsOn lists the work orders in the same project this one builds on
+	// (TECH_TREE_PLAN.md, T1): the Work graph draws it under them.
+	BuildsOn []string `json:"builds_on,omitempty"`
 	// QueuedProject names the workspace's other project that work is in,
 	// and QueuedUntil is "deployed" when it waits for that work to be
 	// deployed rather than merged.
@@ -256,10 +261,12 @@ func (api *API) listFeaturesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	queued := api.queuedStarts(r.Context(), projectID)
+	buildsOn := api.resolvedBuildsOn(r.Context(), projectID, features)
 	response := make([]featureResponse, 0, len(features))
 	for _, storedFeature := range features {
 		item := newFeatureResponse(storedFeature)
 		item.queuedFor(queued[storedFeature.ID])
+		item.BuildsOn = buildsOn[storedFeature.ID]
 		if storedFeature.Kind == feature.KindSession {
 			item.Session = api.sessionActivity(r.Context(), storedFeature.ID)
 		}
@@ -427,4 +434,40 @@ func (api *API) sessionActivity(ctx context.Context, featureID string) *sessionA
 	}
 	run := execution.NewestRun(runs)
 	return &sessionActivityResponse{Working: run.Status == execution.RunStatusRunning, UpdatedAt: run.UpdatedAt}
+}
+
+// resolvedBuildsOn answers what each of a project's work orders builds on,
+// as work order IDs: an entry names one by its ID or, once applied, by its
+// title. An entry that names none, or the work order itself, is left out.
+func (api *API) resolvedBuildsOn(ctx context.Context, projectID string, features []feature.Feature) map[string][]string {
+	if api.buildsOn == nil {
+		return nil
+	}
+	stored, err := api.buildsOn.BuildsOnByProject(ctx, projectID)
+	if err != nil {
+		log.Printf("builds_on for project %q: %v", projectID, err)
+		return nil
+	}
+	byID, byTitle := map[string]bool{}, map[string]string{}
+	for _, item := range features {
+		byID[item.ID] = true
+		title := strings.ToLower(strings.TrimSpace(item.Title))
+		if _, taken := byTitle[title]; !taken {
+			byTitle[title] = item.ID
+		}
+	}
+	resolved := make(map[string][]string, len(stored))
+	for id, entries := range stored {
+		for _, entry := range entries {
+			target := entry
+			if !byID[target] {
+				target = byTitle[strings.ToLower(strings.TrimSpace(entry))]
+			}
+			if target == "" || target == id || slices.Contains(resolved[id], target) {
+				continue
+			}
+			resolved[id] = append(resolved[id], target)
+		}
+	}
+	return resolved
 }
