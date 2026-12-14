@@ -392,9 +392,14 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 	}
 	builder.WriteString("\n")
 	if describer.Overview != nil {
-		if overview := describer.overviewOf(current.ID); overview != "" {
+		// Only a project's own chat keeps its overview.
+		own := heading == "This project"
+		switch overview := describer.overviewOf(current.ID); {
+		case overview != "" && own:
 			builder.WriteString("Overview, what it does and offers other apps (yours to keep current): " + overview + "\n")
-		} else {
+		case overview != "":
+			builder.WriteString("Overview, what it does and offers other apps: " + overview + "\n")
+		case own:
 			builder.WriteString("Overview: none yet.\n")
 		}
 	}
