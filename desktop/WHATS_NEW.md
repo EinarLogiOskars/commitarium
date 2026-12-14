@@ -1,5 +1,6 @@
-- **Workspaces.** Group projects that belong together, such as an app and its API, into a workspace with its own chat. Mayka sees every project in it and can plan and start work across them. Move projects in and out from the sidebar or Settings.
-- **Agents can read the other projects.** Agents and Mayka in a workspace get read-only copies of its other projects, so a change to one can follow the code of another.
-- **Work can wait for other work.** A work order can wait until work in another project of the workspace has merged, or has been deployed.
-- **Deployments report when they go down.** Mayka hears when a deployed app stops, so waiting work and her answers stay true to what's live.
-- **Smaller fixes.** Forgejo now comes from its own registry, so starting up no longer fails when Codeberg is slow or down.
+- **Mayka deploys for you.** Ask her to put an app online and she does it herself: she picks its address, deploys the latest version, and changes who may open it when you ask.
+- **A default app password.** Set one in Settings → Server. An app Mayka puts behind a password uses it, and you can still give any app its own on its Deployment page. In Homelab mode new apps are open to anyone; elsewhere, with no default set, Mayka asks you how it should be opened.
+- **The server does the work, the app shows it.** Deploying, previews, checks, sign-ins and setup now run on your server even when this app is closed, so every device sees the same thing.
+- **Agents suggested in one place.** The server suggests which agents and models to use for new work; you and Mayka still choose.
+- **Bring in goes through Mayka.** Your local changes go to the server, and Mayka creates and starts the work order that brings them in.
+- **Clearer updates.** When this app and your server don't match, a banner says which one to update, and the server won't update itself while work is running.
