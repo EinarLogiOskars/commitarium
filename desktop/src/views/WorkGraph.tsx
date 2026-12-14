@@ -20,6 +20,7 @@ import {
   edgePath,
   entranceDelays,
   graphColumns,
+  graphRows,
   graphEdges,
   graphLayout,
   replayPath,
@@ -150,6 +151,7 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
               (feature.created_by === "user" ? "Manual" : undefined),
             // Work in another project has no node here.
             after: feature.queued_project ? undefined : feature.queued_after,
+            buildsOn: feature.builds_on,
           };
         }),
       );
@@ -194,8 +196,8 @@ function useHandovers(running: string[], edges: { from: string; to: string }[]) 
   return playing;
 }
 
-// The project's work as a graph growing upwards (DEV_MODE_PLAN.md): what ran
-// together in rows, a line at each phase, the newest work on top. Running work
+// The project's work as a tech tree growing upwards (TECH_TREE_PLAN.md): each
+// work order a row above what it builds on, lines only where it does. Running work
 // pulses, new work draws itself in along its line, and the line lights up when
 // work hands over.
 export function WorkGraph({
@@ -220,7 +222,9 @@ export function WorkGraph({
   // The cards drawing in, by when each starts.
   const [entering, setEntering] = useState<Map<string, number>>(new Map());
 
-  const columns = useMemo(() => graphColumns(nodes ?? []), [nodes]);
+  const columns = useMemo(() => graphRows(nodes ?? []), [nodes]);
+  // Work draws in by when it really ran, wherever it sits in the tree.
+  const ran = useMemo(() => graphColumns(nodes ?? []), [nodes]);
   const edges = useMemo(() => graphEdges(columns), [columns]);
   const layout = useMemo(() => graphLayout(columns, zoom), [columns, zoom]);
   const phaseDelays = useMemo(() => {
@@ -276,7 +280,7 @@ export function WorkGraph({
     stopReplay();
     setAway(false);
     setNewWork(false);
-    const delays = entranceDelays(columns, new Set(layout.nodes.map((p) => p.node.id)));
+    const delays = entranceDelays(ran, new Set(layout.nodes.map((p) => p.node.id)));
     const stops = replayPath(layout, delays, element.clientHeight);
     const top = canvas.current?.offsetTop ?? 0;
     const place = (time: number) => {
@@ -292,7 +296,7 @@ export function WorkGraph({
       replaying.current = time < end ? requestAnimationFrame(step) : null;
     };
     replaying.current = requestAnimationFrame(step);
-  }, [columns, layout, play, setAway]);
+  }, [ran, layout, play, setAway]);
 
   // New work draws in as it appears. Opening the graph shows what's there,
   // unless it's the project's first time here.
@@ -309,7 +313,7 @@ export function WorkGraph({
     }
     const fresh = new Set([...ids].filter((id) => !before.has(id)));
     if (fresh.size > 0) {
-      play(entranceDelays(columns, fresh));
+      play(entranceDelays(ran, fresh));
       if (awayRef.current) setNewWork(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `nodeKey` stands for the ids.

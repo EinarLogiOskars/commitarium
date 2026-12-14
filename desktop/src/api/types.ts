@@ -326,6 +326,8 @@ export interface Feature {
   // needs that work's code or result. The user may still start it, after a
   // warning.
   queued_after?: string;
+  /** The work orders in this project it builds on (TECH_TREE_PLAN.md). */
+  builds_on?: string[];
   // The workspace's other project that work is in, when it is another's
   // (ONE_MAYKA_PLAN.md, W6), and "deployed" when it waits for that work to
   // be deployed rather than merged.

@@ -1,8 +1,7 @@
-// The project's work as a graph: columns of work orders that ran at the same
-// time, read left to right, with phases as gates between them. Commits can't
-// say what ran together, since each work order's base is the merge before it,
-// so the columns come from when the work really ran, and a line from
-// `queued_after` where the work asked for one.
+// The project's work as a tech tree (TECH_TREE_PLAN.md, T2): each work order
+// sits a row above the work it builds on, and a line means "needs that
+// first", nothing else. graphColumns still groups work by when it really ran,
+// for the replay, which plays the work in the order it ran.
 
 export type GraphStatus = "done" | "running" | "waiting" | "idle" | "queued";
 
@@ -20,6 +19,8 @@ export interface GraphInput {
   label?: string;
   /** The work order it waits for. */
   after?: string;
+  /** The work orders it builds on. */
+  buildsOn?: string[];
 }
 
 export interface GraphColumn {
@@ -104,20 +105,66 @@ export function graphColumns(nodes: GraphInput[]): GraphColumn[] {
   return result;
 }
 
-/** A work order's line comes from what it waits for. Otherwise every work
- * order of the row before leads to it: the row finished, then this one
- * started, and no one of them is what it builds on. */
+/** What a work order builds on among `ids`: its builds_on, and what it
+ * waits for. */
+function buildsOn(node: GraphInput, ids: Set<string>): string[] {
+  const named = [...(node.buildsOn ?? []), ...(node.after ? [node.after] : [])];
+  return [...new Set(named)].filter((id) => id !== node.id && ids.has(id));
+}
+
+/** Its place in the plan, P3.2, as numbers to sort by; work outside the plan
+ * goes last. */
+function planPlace(node: GraphInput): [number, number] {
+  const match = /^P(\d+)\.(\d+)$/.exec(node.label ?? "");
+  if (match) return [Number(match[1]), Number(match[2])];
+  return [node.phase ?? Infinity, Infinity];
+}
+
+/** The tree's rows, bottom first: a work order's row is one above the
+ * highest of what it builds on, and work that builds on nothing is on the
+ * first. Within a row, the plan's order: P0 work on the left. */
+export function graphRows(nodes: GraphInput[]): GraphColumn[] {
+  const ids = new Set(nodes.map((n) => n.id));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const depth = new Map<string, number>();
+  const depthOf = (node: GraphInput, seen: Set<string>): number => {
+    const known = depth.get(node.id);
+    if (known !== undefined) return known;
+    // Work that builds on itself in a loop stops at the loop.
+    if (seen.has(node.id)) return -1;
+    const next = new Set(seen).add(node.id);
+    const below = buildsOn(node, ids).map((id) => depthOf(byId.get(id)!, next));
+    const at = Math.max(-1, ...below) + 1;
+    depth.set(node.id, at);
+    return at;
+  };
+  const rows: GraphInput[][] = [];
+  for (const node of nodes) {
+    const at = depthOf(node, new Set());
+    while (rows.length <= at) rows.push([]);
+    rows[at].push(node);
+  }
+  return rows
+    .filter((row) => row.length > 0)
+    .map((row) => ({
+      nodes: [...row].sort((a, b) => {
+        const [pa, ia] = planPlace(a);
+        const [pb, ib] = planPlace(b);
+        return (
+          pa - pb ||
+          ia - ib ||
+          (a.start ?? Infinity) - (b.start ?? Infinity) ||
+          a.id.localeCompare(b.id)
+        );
+      }),
+    }));
+}
+
+/** A line runs from each work order to what builds on it, and only there. */
 export function graphEdges(columns: GraphColumn[]): GraphEdge[] {
-  const edges: GraphEdge[] = [];
-  const ids = new Set(columns.flatMap((c) => c.nodes.map((n) => n.id)));
-  columns.forEach((column, i) => {
-    if (i === 0) return;
-    for (const node of column.nodes) {
-      if (node.after && ids.has(node.after)) edges.push({ from: node.after, to: node.id });
-      else for (const from of columns[i - 1].nodes) edges.push({ from: from.id, to: node.id });
-    }
-  });
-  return edges;
+  const nodes = columns.flatMap((c) => c.nodes);
+  const ids = new Set(nodes.map((n) => n.id));
+  return nodes.flatMap((node) => buildsOn(node, ids).map((from) => ({ from, to: node.id })));
 }
 
 export const ZOOMS = [25, 50, 75, 100] as const;
