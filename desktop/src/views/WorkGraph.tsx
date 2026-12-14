@@ -19,7 +19,7 @@ import {
   cardOutline,
   edgePath,
   entranceDelays,
-  graphColumns,
+  graphRows,
   graphEdges,
   graphLayout,
   replayPath,
@@ -150,6 +150,7 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
               (feature.created_by === "user" ? "Manual" : undefined),
             // Work in another project has no node here.
             after: feature.queued_project ? undefined : feature.queued_after,
+            buildsOn: feature.builds_on,
           };
         }),
       );
@@ -194,8 +195,8 @@ function useHandovers(running: string[], edges: { from: string; to: string }[]) 
   return playing;
 }
 
-// The project's work as a graph growing upwards (DEV_MODE_PLAN.md): what ran
-// together in rows, a line at each phase, the newest work on top. Running work
+// The project's work as a tech tree growing upwards (TECH_TREE_PLAN.md): each
+// work order a row above what it builds on, lines only where it does. Running work
 // pulses, new work draws itself in along its line, and the line lights up when
 // work hands over.
 export function WorkGraph({
@@ -220,7 +221,7 @@ export function WorkGraph({
   // The cards drawing in, by when each starts.
   const [entering, setEntering] = useState<Map<string, number>>(new Map());
 
-  const columns = useMemo(() => graphColumns(nodes ?? []), [nodes]);
+  const columns = useMemo(() => graphRows(nodes ?? []), [nodes]);
   const edges = useMemo(() => graphEdges(columns), [columns]);
   const layout = useMemo(() => graphLayout(columns, zoom), [columns, zoom]);
   const phaseDelays = useMemo(() => {
@@ -318,7 +319,11 @@ export function WorkGraph({
   // Where the work is: the oldest work still running, as the view stays on it
   // until that's done, or the newest work.
   const focus = useMemo(
-    () => layout.nodes.filter((p) => p.node.status === "running").pop() ?? layout.nodes[0],
+    () =>
+      layout.nodes
+        .filter((p) => p.node.status === "running")
+        .sort((a, b) => (a.node.start ?? Infinity) - (b.node.start ?? Infinity))[0] ??
+      layout.nodes[0],
     [layout],
   );
   const goToNow = useCallback(

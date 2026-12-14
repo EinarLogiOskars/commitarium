@@ -6,6 +6,7 @@ import {
   graphColumns,
   graphEdges,
   graphLayout,
+  graphRows,
   replayPath,
   replayPosition,
   type GraphInput,
@@ -95,34 +96,57 @@ describe("phases", () => {
   });
 });
 
-describe("graphEdges", () => {
-  it("links every work order of a row to each of the next", () => {
-    const columns = graphColumns([
-      node("a", { start: 0, end: 1 }),
-      node("b", { start: 2, end: 9 }),
-      node("c", { start: 3, end: 20 }),
-      node("d", { start: 21, end: 30 }),
-      node("e", { start: 22, end: 30 }),
+describe("graphRows", () => {
+  it("puts a work order one row above the highest of what it builds on", () => {
+    // A diamond: B and C build on A, D on both.
+    const rows = graphRows([
+      node("d", { buildsOn: ["b", "c"] }),
+      node("c", { buildsOn: ["a"] }),
+      node("b", { buildsOn: ["a"] }),
+      node("a"),
     ]);
-    expect(graphEdges(columns)).toEqual([
+    expect(ids(rows)).toEqual([["a"], ["b", "c"], ["d"]]);
+    expect(rows.every((row) => row.opens === undefined)).toBe(true);
+  });
+
+  it("keeps work that builds on nothing on the first row, in the plan's order", () => {
+    const rows = graphRows([
+      node("late", { label: "P1.1", phase: 1 }),
+      node("manual", { label: "Manual" }),
+      node("second", { label: "P0.2", phase: 0 }),
+      node("first", { label: "P0.1", phase: 0 }),
+    ]);
+    expect(ids(rows)).toEqual([["first", "second", "late", "manual"]]);
+  });
+
+  it("counts what a work order waits for, and ignores work not shown", () => {
+    expect(ids(graphRows([node("b", { after: "a", buildsOn: ["gone"] }), node("a")]))).toEqual([
+      ["a"],
+      ["b"],
+    ]);
+  });
+
+  it("survives work that builds on itself in a loop", () => {
+    const rows = graphRows([node("a", { buildsOn: ["b"] }), node("b", { buildsOn: ["a"] })]);
+    expect(rows.flatMap((row) => row.nodes)).toHaveLength(2);
+  });
+});
+
+describe("graphEdges", () => {
+  it("runs a line only from what a work order builds on", () => {
+    const rows = graphRows([
+      node("a"),
+      node("b", { buildsOn: ["a"] }),
+      node("c", { buildsOn: ["a"] }),
+      node("d", { buildsOn: ["b", "c"], after: "b" }),
+      node("e"),
+    ]);
+    expect(graphEdges(rows)).toEqual([
       { from: "a", to: "b" },
       { from: "a", to: "c" },
       { from: "b", to: "d" },
       { from: "c", to: "d" },
-      { from: "b", to: "e" },
-      { from: "c", to: "e" },
     ]);
-  });
-
-  it("prefers what a work order waits for", () => {
-    const columns = graphColumns([
-      node("a", { start: 0, end: 5 }),
-      node("b", { start: 1, end: 9 }),
-      node("c", { status: "queued", after: "a" }),
-      node("d", { status: "queued" }),
-    ]);
-    expect(graphEdges(columns)).toContainEqual({ from: "a", to: "c" });
-    expect(graphEdges(columns)).toContainEqual({ from: "b", to: "d" });
   });
 });
 
