@@ -90,6 +90,46 @@ func (service *Service) waitsFor(
 	ctx context.Context, projectID string, action Action, others []Action,
 	titles map[string]string, states map[string]feature.State,
 ) (waiting, bool) {
+	if found, waits := service.waitsForAfter(ctx, projectID, action, others, titles, states); waits {
+		return found, true
+	}
+	return waitsForBuildsOn(action, others, titles, states)
+}
+
+// waitsForBuildsOn reports whether an action waits for work in its own
+// project it builds on (TECH_TREE_PLAN.md, T1): one that is proposed, or a
+// work order not merged or closed yet. Work it cannot find does not hold it
+// back, as with After.
+func waitsForBuildsOn(action Action, others []Action, titles map[string]string,
+	states map[string]feature.State) (waiting, bool) {
+	if action.Type != featureartifact.AssistantCreateWorkOrder && action.Type != featureartifact.AssistantStartWorkOrder {
+		return waiting{}, false
+	}
+	for _, entry := range action.BuildsOn {
+		title, workOrderID, proposed, ok := follows(entry, action.ID, others, titles)
+		if !ok {
+			continue
+		}
+		if title == "" {
+			title = entry
+		}
+		found := waiting{Wait: Wait{Title: title}}
+		if proposed {
+			return found, true
+		}
+		if state, known := states[workOrderID]; known && !state.IsTerminal() {
+			found.workOrderID = workOrderID
+			return found, true
+		}
+	}
+	return waiting{}, false
+}
+
+// waitsForAfter is waitsFor for After alone.
+func (service *Service) waitsForAfter(
+	ctx context.Context, projectID string, action Action, others []Action,
+	titles map[string]string, states map[string]feature.State,
+) (waiting, bool) {
 	after := strings.TrimSpace(action.After)
 	if after == "" || (action.Type != featureartifact.AssistantCreateWorkOrder &&
 		action.Type != featureartifact.AssistantStartWorkOrder) {
