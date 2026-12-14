@@ -26,6 +26,9 @@ import {
 } from "react";
 import {
   approveAssistantAction,
+  isDeletedWorkspace,
+  type DeletedWorkspace,
+  WORKSPACE_DELETED,
   dismissAssistantAction,
   getAssistantSettings,
   type AssistantSettings,
@@ -1414,12 +1417,23 @@ function ActionCard({
   // An agent whose models are not known yet leaves its model to choose.
   const unchosen = choosable && roles.some((role) => !chosen[role].model);
 
-  const run = async (kind: NonNullable<typeof busy>, fn: () => Promise<Conversation>) => {
+  const run = async (
+    kind: NonNullable<typeof busy>,
+    fn: () => Promise<Conversation | DeletedWorkspace>,
+  ) => {
     setBusy(kind);
     setError(null);
     try {
       const conversation = await fn();
       const from = typeof scope === "string" ? scope : scope.scope;
+      if (isDeletedWorkspace(conversation)) {
+        // The workspace went, and this chat with it: the shell leaves it.
+        window.dispatchEvent(new Event(WORK_CHANGED));
+        window.dispatchEvent(
+          new CustomEvent(WORKSPACE_DELETED, { detail: conversation.deleted_workspace }),
+        );
+        return;
+      }
       if (onMoved && conversation.chat && conversation.scope !== from) {
         // The chat now lives in what the card created, and shows its work
         // there: the shell opens it rather than another window.
@@ -1469,70 +1483,81 @@ function ActionCard({
     );
 
   const heading =
-    action.type === "create_work_order"
-      ? `New work order: ${action.title}`
-      : action.type === "start_work_order"
-        ? "Start a work order"
-        : action.type === "add_vision_item"
-          ? `Add to the vision as P${action.priority}: ${action.title}`
-          : action.type === "start_autopilot"
-            ? `Autopilot: finish P${action.priority}`
-            : action.type === "continue_work_order"
-              ? "Continue a work order"
-              : action.type === "recover_work_order"
-                ? action.how === "back_to_ready"
-                  ? "Start a work order over"
-                  : "Recover a work order"
-                : action.type === "close_work_order"
-                  ? "Close a work order"
-                  : action.type === "create_app"
-                    ? `New app: ${action.title}`
-                    : action.type === "plan_project"
-                      ? `Plan a project: ${action.title}`
-                      : action.type === "set_up_preview"
-                        ? "Set up the app's preview"
-                        : action.type === "write_vision"
-                          ? "Write the vision"
-                          : action.type === "set_up_stack"
-                            ? "Set up the stack"
-                            : action.type === "answer_helper"
-                              ? "Answer a question about the work"
-                              : action.type === "write_brief"
-                                ? "Write the brief for a work order"
-                                : action.type === "accept_brief"
-                                  ? `Brief: ${action.title}`
-                                  : action.type === "design_stack"
-                                    ? "Design the stack"
-                                    : action.type === "apply_stack"
-                                      ? "Suggested stack"
-                                      : action.type === "research"
-                                        ? `Look up: ${action.title}`
-                                        : action.type === "delegate"
-                                          ? `Have a helper make: ${action.title}`
-                                          : action.type === "revise"
-                                            ? "Change a file a helper made"
-                                            : action.type === "build_plan"
-                                              ? "Build it"
-                                              : action.type === "deploy_app"
-                                                ? action.domain
-                                                  ? `Deploy at ${deployAddress(action)}`
-                                                  : "Deploy the latest version"
-                                                : SERVER_CARDS.has(action.type)
-                                                  ? serverCardQuestion(action)[0].replace("?", "")
-                                                  : action.type === "set_apps_page"
-                                                    ? appsPageQuestion(
-                                                        action.how,
-                                                        action.domain,
-                                                      ).replace("?", "")
-                                                    : action.type === "list_on_apps_page"
-                                                      ? action.how === "hide"
-                                                        ? "Hide this app on the apps page"
-                                                        : "List this app on the apps page"
-                                                      : action.type === "start_planning"
-                                                        ? "Plan it first"
-                                                        : action.type === "update_plan"
-                                                          ? "Update the plan"
-                                                          : "Switch models";
+    action.type === "create_workspace"
+      ? `New workspace: ${action.title}`
+      : action.type === "move_project"
+        ? action.workspace_id
+          ? "Move into a workspace"
+          : "Move out of its workspace"
+        : action.type === "delete_workspace"
+          ? "Delete a workspace"
+          : action.type === "create_work_order"
+            ? `New work order: ${action.title}`
+            : action.type === "start_work_order"
+              ? "Start a work order"
+              : action.type === "add_vision_item"
+                ? `Add to the vision as P${action.priority}: ${action.title}`
+                : action.type === "start_autopilot"
+                  ? `Autopilot: finish P${action.priority}`
+                  : action.type === "continue_work_order"
+                    ? "Continue a work order"
+                    : action.type === "recover_work_order"
+                      ? action.how === "back_to_ready"
+                        ? "Start a work order over"
+                        : "Recover a work order"
+                      : action.type === "close_work_order"
+                        ? "Close a work order"
+                        : action.type === "create_app"
+                          ? `New app: ${action.title}`
+                          : action.type === "plan_project"
+                            ? `Plan a project: ${action.title}`
+                            : action.type === "set_up_preview"
+                              ? "Set up the app's preview"
+                              : action.type === "write_vision"
+                                ? "Write the vision"
+                                : action.type === "set_up_stack"
+                                  ? "Set up the stack"
+                                  : action.type === "answer_helper"
+                                    ? "Answer a question about the work"
+                                    : action.type === "write_brief"
+                                      ? "Write the brief for a work order"
+                                      : action.type === "accept_brief"
+                                        ? `Brief: ${action.title}`
+                                        : action.type === "design_stack"
+                                          ? "Design the stack"
+                                          : action.type === "apply_stack"
+                                            ? "Suggested stack"
+                                            : action.type === "research"
+                                              ? `Look up: ${action.title}`
+                                              : action.type === "delegate"
+                                                ? `Have a helper make: ${action.title}`
+                                                : action.type === "revise"
+                                                  ? "Change a file a helper made"
+                                                  : action.type === "build_plan"
+                                                    ? "Build it"
+                                                    : action.type === "deploy_app"
+                                                      ? action.domain
+                                                        ? `Deploy at ${deployAddress(action)}`
+                                                        : "Deploy the latest version"
+                                                      : SERVER_CARDS.has(action.type)
+                                                        ? serverCardQuestion(action)[0].replace(
+                                                            "?",
+                                                            "",
+                                                          )
+                                                        : action.type === "set_apps_page"
+                                                          ? appsPageQuestion(
+                                                              action.how,
+                                                              action.domain,
+                                                            ).replace("?", "")
+                                                          : action.type === "list_on_apps_page"
+                                                            ? action.how === "hide"
+                                                              ? "Hide this app on the apps page"
+                                                              : "List this app on the apps page"
+                                                            : action.type === "start_planning"
+                                                              ? "Plan it first"
+                                                              : action.type === "update_plan"
+                                                                ? "Update the plan"
+                                                                : "Switch models";
   const models = [
     action.lead_model &&
       `Lead ${action.lead_agent ? agentName(agents, action.lead_agent) + " · " : ""}${modelName(action.lead_model)}`,
@@ -1893,6 +1918,9 @@ function ActionCard({
 }
 
 const APPLY_LABEL: Record<AssistantAction["type"], string> = {
+  create_workspace: "Create workspace",
+  move_project: "Move",
+  delete_workspace: "Delete workspace",
   create_work_order: "Create",
   start_work_order: "Start",
   change_models: "Switch",

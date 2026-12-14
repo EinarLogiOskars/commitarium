@@ -550,6 +550,11 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	switch action.Type {
 	case featureartifact.AssistantCreateWorkspace:
 		result, workspaceID, ok = api.applyCreateWorkspace(w, r, action)
+		if setter, isSetter := api.conversations.(developerModeSetter); ok && isSetter {
+			// Workspaces are a Developer mode card: its chat knows that
+			// before the user writes there.
+			_ = setter.SetDeveloperMode(r.Context(), workspaceID, true)
+		}
 	case featureartifact.AssistantMoveProject:
 		result, ok = api.applyMoveProject(w, r, action)
 	case featureartifact.AssistantDeleteWorkspace:

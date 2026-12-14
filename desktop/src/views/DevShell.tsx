@@ -8,6 +8,7 @@ import {
   makeChatProject,
   renameChat,
   searchChats,
+  WORKSPACE_DELETED,
   type ChatMatch,
   type ChatSummary,
   type Conversation,
@@ -665,6 +666,28 @@ export function DevShell({
       setDialogBusy(false);
     }
   };
+  // A deleted workspace leaves the sidebar, and the shell leaves it.
+  const forgetGroup = (id: string) => {
+    if (selection.scope === id) select({ scope: TOP });
+    setGroups((current) => (current ?? []).filter((g) => g.id !== id));
+    setChats((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    expand(id, false);
+    // Its projects moved out: their pages read them again.
+    window.dispatchEvent(new Event(WORK_CHANGED));
+    window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+  };
+  const forgetGroupRef = useRef(forgetGroup);
+  forgetGroupRef.current = forgetGroup;
+  useEffect(() => {
+    // Mayka deleted it from its own chat.
+    const deleted = (event: Event) => forgetGroupRef.current((event as CustomEvent<string>).detail);
+    window.addEventListener(WORKSPACE_DELETED, deleted);
+    return () => window.removeEventListener(WORKSPACE_DELETED, deleted);
+  }, []);
   const removeGroup = async () => {
     if (!deletingGroup) return;
     const gone = deletingGroup;
@@ -673,17 +696,7 @@ export function DevShell({
     try {
       await deleteGroup(gone.id);
       setDeletingGroup(null);
-      if (selection.scope === gone.id) select({ scope: TOP });
-      setGroups((current) => (current ?? []).filter((g) => g.id !== gone.id));
-      setChats((current) => {
-        const next = { ...current };
-        delete next[gone.id];
-        return next;
-      });
-      expand(gone.id, false);
-      // Its projects moved out: their pages read them again.
-      window.dispatchEvent(new Event(WORK_CHANGED));
-      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+      forgetGroup(gone.id);
     } catch (e) {
       setDialogError(
         e instanceof ApiError && e.status === 409

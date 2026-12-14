@@ -1215,15 +1215,20 @@ func (service *Service) move(stored record, to string) (string, error) {
 		return "", err
 	}
 	events := source.PendingEvents[stored.Chat]
-	if len(events) > 0 {
+	if len(events) > 0 || source.Developer {
 		shared, _, err := service.readShared(to)
 		if err != nil {
 			return "", err
 		}
-		if shared.PendingEvents == nil {
+		if len(events) > 0 && shared.PendingEvents == nil {
 			shared.PendingEvents = map[string][]string{}
 		}
-		shared.PendingEvents[chat.ID] = append(shared.PendingEvents[chat.ID], events...)
+		if len(events) > 0 {
+			shared.PendingEvents[chat.ID] = append(shared.PendingEvents[chat.ID], events...)
+		}
+		// The chat keeps Developer mode where it moves, before the user
+		// writes there.
+		shared.Developer = shared.Developer || source.Developer
 		shared.UpdatedAt = now
 		if err := writeJSON(service.sharedPath(to), shared); err != nil {
 			return "", err

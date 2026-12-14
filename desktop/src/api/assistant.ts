@@ -43,6 +43,9 @@ export interface AssistantQuestion {
 }
 
 export type AssistantActionType =
+  | "create_workspace"
+  | "move_project"
+  | "delete_workspace"
   | "create_work_order"
   | "start_work_order"
   | "change_models"
@@ -163,6 +166,12 @@ export interface AssistantAction {
    * projects it names; once a create_app or plan_project card is applied,
    * the project it created. Empty in a project's own chat. */
   project_id?: string;
+  /** For move_project, the workspace the projects move into (empty moves
+   * them out); for delete_workspace, the one to delete. Once a
+   * create_workspace card is applied, the workspace it created. */
+  workspace_id?: string;
+  /** For create_workspace and move_project, the projects to move. */
+  project_ids?: string[];
   /** Why what follows an applied create_app or plan_project failed: its
    * chat moving in, the app's start, or the project's planning. Approving
    * the card again finishes it on the same project. */
@@ -326,6 +335,19 @@ export const setAssistantFocus = (
 export const saveAssistantNotes = (scope: string, notes: string): Promise<Conversation> =>
   request(`${conversationPath(scope)}/notes`, { method: "PUT", body: { notes } });
 
+/** What approving delete_workspace in that workspace's own chat answers:
+ * the chat went with the workspace. */
+export interface DeletedWorkspace {
+  deleted_workspace: string;
+  result: string;
+}
+
+export const isDeletedWorkspace = (answer: unknown): answer is DeletedWorkspace =>
+  typeof answer === "object" && answer !== null && "deleted_workspace" in answer;
+
+/** Fired with the workspace's ID when Mayka deleted it from its own chat. */
+export const WORKSPACE_DELETED = "commitarium:workspace-deleted";
+
 /** Run an action the assistant proposed. A premium model needs
  * confirm_premium; start also starts a created work order. */
 export const approveAssistantAction = (
@@ -341,8 +363,8 @@ export const approveAssistantAction = (
     reviewer_agent?: string;
     reviewer_model?: string;
   },
-): Promise<Conversation> =>
-  request<Conversation>(
+): Promise<Conversation | DeletedWorkspace> =>
+  request<Conversation | DeletedWorkspace>(
     `${conversationPath(scope)}/actions/${encodeURIComponent(actionId)}/approve`,
     { method: "POST", body: options },
   );
