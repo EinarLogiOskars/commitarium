@@ -2747,8 +2747,15 @@ The assistant (ADR-022, ASSISTANT_PLAN.md) works in scopes: `commitarium`
 for the top level, or a project ID. A scope holds many chats that share one
 assistant (ADR-038). Each turn runs on the assistant's agent as a consultant
 with a read-only checkout of the project's default branch, and returns the
-`assistant_turn` result: its reply, proposed actions, its notes, and an
-optional `chat_title`.
+`assistant_turn` result: its reply, proposed actions, its notes, an
+optional `chat_title`, and, in a project's chat, an optional `overview`.
+
+- A project's `overview` says what it does and what it offers other apps.
+  Mayka keeps it from her turns in the project's chat (an empty one keeps
+  it); a project her `create_app` or `plan_project` made starts with that
+  card's description. Every chat's state lists each project with its
+  overview, or its vision's first line when it has none
+  (APP_OVERVIEW_PLAN.md).
 
 - What belongs to the project is shared by its chats: the notes, the
   autopilot `goal`, the work the coordinator watches, the events the

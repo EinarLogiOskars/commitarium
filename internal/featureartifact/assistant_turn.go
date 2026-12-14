@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
@@ -19,6 +20,10 @@ type AssistantTurn struct {
 	// ChatTitle names the chat in a few words, while it has no name the user
 	// or the assistant gave it; empty keeps its name.
 	ChatTitle string `json:"chat_title,omitempty"`
+	// Overview replaces, in a project's chat, what the project does and
+	// offers other apps, for every chat to read (APP_OVERVIEW_PLAN.md);
+	// empty keeps it.
+	Overview string `json:"overview,omitempty"`
 	// Questions are what the assistant asks the user as cards with suggested
 	// answers (ADR-039), at most MaxAssistantQuestions; the user answers each
 	// once, with an option or in their own words.
@@ -459,9 +464,26 @@ const (
 	maxPlanLines          = 40
 )
 
+// MaxOverviewBytes bounds a project's overview: a few sentences.
+const MaxOverviewBytes = 600
+
+// ShortOverview is an overview on one line, cut at MaxOverviewBytes.
+func ShortOverview(overview string) string {
+	overview = strings.Join(strings.Fields(overview), " ")
+	if len(overview) <= MaxOverviewBytes {
+		return overview
+	}
+	cut := MaxOverviewBytes
+	for cut > 0 && !utf8.RuneStart(overview[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(overview[:cut]) + "…"
+}
+
 // Normalize trims the turn and checks its actions.
 func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 	turn.Notes = strings.TrimSpace(turn.Notes)
+	turn.Overview = ShortOverview(turn.Overview)
 	turn.ChatTitle = strings.Join(strings.Fields(turn.ChatTitle), " ")
 	if len(turn.ChatTitle) > MaxChatTitleBytes {
 		return AssistantTurn{}, fmt.Errorf("%w: the chat's title is too long", ErrInvalidArtifact)

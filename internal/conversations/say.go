@@ -43,6 +43,35 @@ func (service *Service) NotesOf(scope string) string {
 	return shared.Notes
 }
 
+// OverviewOf is what a project does and offers other apps, as Mayka last
+// wrote it (APP_OVERVIEW_PLAN.md).
+func (service *Service) OverviewOf(scope string) string {
+	shared, err := service.sharedOf(scope)
+	if err != nil {
+		return ""
+	}
+	return shared.Overview
+}
+
+// SeedOverview gives a new project its first overview, from what Mayka
+// planned for it, unless it has one.
+func (service *Service) SeedOverview(ctx context.Context, scope, overview string) error {
+	overview = featureartifact.ShortOverview(overview)
+	if overview == "" || !inProject(scope) {
+		return nil
+	}
+	if err := service.checkScope(ctx, scope); err != nil {
+		return err
+	}
+	return service.updateShared(scope, func(shared *sharedState) bool {
+		if shared.Overview != "" {
+			return false
+		}
+		shared.Overview = overview
+		return true
+	})
+}
+
 // MarkHandedOver records that a scope's say just became Build everything,
 // without waking her: a workspace's raise, whose projects that follow it
 // are each handed over on their own. Cards dismissed in its chats before no

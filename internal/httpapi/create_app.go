@@ -223,10 +223,19 @@ func (api *API) startPlanning(ctx context.Context, projectID string, moved conve
 // top-level chat moves: a workspace's chat, or a project's that made a
 // sibling in its workspace, stays. It answers the conversation that holds the
 // card.
+// overviewSeeder gives a new project its first overview.
+type overviewSeeder interface {
+	SeedOverview(ctx context.Context, scope, overview string) error
+}
+
 func (api *API) startCreated(
 	ctx context.Context, scope string, action conversations.Action, projectID string, developer, retry bool,
 ) (conversations.Conversation, error) {
 	ctx = conversations.InChat(ctx, "")
+	if seeder, ok := api.conversations.(overviewSeeder); ok && !retry {
+		// Every chat knows what the new app is for before its first turn.
+		_ = seeder.SeedOverview(ctx, projectID, action.Description)
+	}
 	if setter, ok := api.conversations.(developerModeSetter); ok && developer {
 		// The new project's first turns know Developer mode before the user
 		// writes there.
