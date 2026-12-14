@@ -1,7 +1,6 @@
 // The project's work as a tech tree (TECH_TREE_PLAN.md, T2): each work order
 // sits a row above the work it builds on, and a line means "needs that
-// first", nothing else. graphColumns still groups work by when it really ran,
-// for the replay, which plays the work in the order it ran.
+// first", nothing else. The replay grows the tree row by row, from its roots.
 
 export type GraphStatus = "done" | "running" | "waiting" | "idle" | "queued";
 
