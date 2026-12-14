@@ -105,9 +105,13 @@ func waitsForBuildsOn(action Action, others []Action, titles map[string]string,
 	if action.Type != featureartifact.AssistantCreateWorkOrder && action.Type != featureartifact.AssistantStartWorkOrder {
 		return waiting{}, false
 	}
+	// It plans early only while everything it waits on is being built: one
+	// proposed or not started yet is what it waits on first.
+	var building *waiting
 	for _, entry := range action.BuildsOn {
 		title, workOrderID, proposed, ok := follows(entry, action.ID, others, titles)
-		if !ok {
+		if !ok || (workOrderID != "" && workOrderID == action.WorkOrderID) {
+			// Nothing by that name, or the work order itself.
 			continue
 		}
 		if title == "" {
@@ -117,10 +121,20 @@ func waitsForBuildsOn(action Action, others []Action, titles map[string]string,
 		if proposed {
 			return found, true
 		}
-		if state, known := states[workOrderID]; known && !state.IsTerminal() {
-			found.workOrderID = workOrderID
+		state, known := states[workOrderID]
+		if !known || state.IsTerminal() {
+			continue
+		}
+		if !implementing(state) {
 			return found, true
 		}
+		if building == nil {
+			found.workOrderID = workOrderID
+			building = &found
+		}
+	}
+	if building != nil {
+		return *building, true
 	}
 	return waiting{}, false
 }

@@ -36,6 +36,24 @@ func TestWorkWaitsForAllItBuildsOn(t *testing.T) {
 		t.Fatalf("with all merged it still waits: %+v", found)
 	}
 
+	// One being built and one not started: it waits on the one not started,
+	// so it does not plan early.
+	states["fea_storage"], states["fea_editor"] = feature.StateImplementing, feature.StateReady
+	editor.Status = ActionApplied
+	found, waits = waitsForBuildsOn(markdown, []Action{editor, markdown}, titles, states)
+	if !waits || found.Title != "Editor" || found.workOrderID != "" {
+		t.Fatalf("with Editor not started: %+v waits=%v", found, waits)
+	}
+	states["fea_editor"] = feature.StateCompleted
+
+	// Its own work order never holds it.
+	start := Action{ID: "act_4", AssistantAction: featureartifact.AssistantAction{
+		Type: featureartifact.AssistantStartWorkOrder, WorkOrderID: "fea_storage", BuildsOn: []string{"fea_storage", "Storage"},
+	}}
+	if found, waits = waitsForBuildsOn(start, nil, titles, states); waits {
+		t.Fatalf("it waited for itself: %+v", found)
+	}
+
 	markdown.Type = featureartifact.AssistantResearch
 	states["fea_storage"] = feature.StateImplementing
 	if _, waits = waitsForBuildsOn(markdown, nil, titles, states); waits {
