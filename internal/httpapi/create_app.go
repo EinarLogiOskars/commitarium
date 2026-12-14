@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -212,6 +213,11 @@ func (api *API) startPlanning(ctx context.Context, projectID string, moved conve
 		startPlanningRequest{Goal: goal, Transcript: transcript(moved.Messages), Chat: moved.Chat, Idea: goal}, nil)
 }
 
+// overviewSeeder gives a new project its first overview.
+type overviewSeeder interface {
+	SeedOverview(ctx context.Context, scope, overview string) error
+}
+
 // startCreated runs what follows an applied create_app or plan_project card
 // (ADR-038): the loose chat that proposed it moves into the new project
 // with the card (always for a project to plan, in Developer mode for an
@@ -227,6 +233,13 @@ func (api *API) startCreated(
 	ctx context.Context, scope string, action conversations.Action, projectID string, developer, retry bool,
 ) (conversations.Conversation, error) {
 	ctx = conversations.InChat(ctx, "")
+	if seeder, ok := api.conversations.(overviewSeeder); ok {
+		// Every chat knows what the new app is for before its first turn; a
+		// retry leaves one already kept.
+		if err := seeder.SeedOverview(ctx, projectID, action.Description); err != nil {
+			log.Printf("seed overview for project %q: %v", projectID, err)
+		}
+	}
 	if setter, ok := api.conversations.(developerModeSetter); ok && developer {
 		// The new project's first turns know Developer mode before the user
 		// writes there.

@@ -504,6 +504,7 @@ func ResolveStructuredOutput(
 			Actions   []featureartifact.AssistantAction   `json:"actions"`
 			Notes     string                              `json:"notes"`
 			ChatTitle string                              `json:"chat_title"`
+			Overview  string                              `json:"overview"`
 			Questions []featureartifact.AssistantQuestion `json:"questions"`
 			Plan      *struct {
 				Goal          string                     `json:"goal"`
@@ -526,6 +527,7 @@ func ResolveStructuredOutput(
 		}
 		turn, err := featureartifact.AssistantTurn{
 			Actions: response.Actions, Notes: response.Notes, ChatTitle: response.ChatTitle, Questions: response.Questions,
+			Overview: response.Overview,
 		}.Normalize()
 		if err != nil {
 			return StructuredOutput{}, invalidStructuredOutput("assistant turn: %v", err)
@@ -760,6 +762,8 @@ func assistantTurnSchema(planning bool) map[string]any {
 		"notes":   map[string]any{"type": "string", "description": "Your full notes, replacing the old ones; empty keeps them."},
 		"chat_title": map[string]any{"type": "string", "description": "When Commitarium says this chat has no name yet: " +
 			"a few words saying what it is about. Otherwise empty."},
+		"overview": map[string]any{"type": "string", "description": "In a project's chat, when what the project does or " +
+			"offers other apps changed or has no overview yet: its new overview, in full, a few sentences. Otherwise empty."},
 	}
 	properties["questions"] = map[string]any{
 		"type": "array",
@@ -775,7 +779,7 @@ func assistantTurnSchema(planning bool) map[string]any {
 			[]string{"text", "options", "suggested"},
 		),
 	}
-	required := []string{"message", "actions", "notes", "chat_title", "questions"}
+	required := []string{"message", "actions", "notes", "chat_title", "overview", "questions"}
 	if planning {
 		// The keys of both planning checklists (vision.PlanningChecklist and
 		// RoundChecklist), and review.

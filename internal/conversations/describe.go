@@ -89,6 +89,8 @@ type StateDescriber struct {
 	// read too (W3).
 	Groups GroupReader
 	Notes  func(scope string) string
+	// Overview, when set, reads what a project does and offers other apps.
+	Overview func(scope string) string
 	// Facts, when set, says what a project still lacks to run, as plain
 	// facts (Watcher.Facts, ADR-041).
 	Facts func(ctx context.Context, scope string) []string
@@ -133,7 +135,9 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 			continue
 		}
 		statement := ""
-		if describer.Visions != nil {
+		if overview := describer.overviewOf(other.ID); overview != "" {
+			statement = " — " + overview
+		} else if describer.Visions != nil {
 			if stored, err := describer.Visions.Get(ctx, other.ID); err == nil {
 				statement = " — " + firstLine(stored.Plan.Statement)
 			}
@@ -157,6 +161,14 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		}
 	}
 	return strings.TrimSpace(builder.String()), nil
+}
+
+// overviewOf is a project's overview, if one is kept.
+func (describer StateDescriber) overviewOf(id string) string {
+	if describer.Overview == nil {
+		return ""
+	}
+	return describer.Overview(id)
 }
 
 // workspaceName is how a project's line names its workspace, read once per
@@ -379,6 +391,18 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 		}
 	}
 	builder.WriteString("\n")
+	if describer.Overview != nil {
+		// Only a project's own chat keeps its overview.
+		own := heading == "This project"
+		switch overview := describer.overviewOf(current.ID); {
+		case overview != "" && own:
+			builder.WriteString("Overview, what it does and offers other apps (yours to keep current): " + overview + "\n")
+		case overview != "":
+			builder.WriteString("Overview, what it does and offers other apps: " + overview + "\n")
+		case own:
+			builder.WriteString("Overview: none yet.\n")
+		}
+	}
 	if current.ForgejoRepository != nil {
 		if overview, err := describer.Projects.GetRepositoryOverview(ctx, current.ID); err == nil {
 			builder.WriteString(fmt.Sprintf("Repository default branch %s at %s.\n", overview.DefaultBranch, overview.Head.CommitID))

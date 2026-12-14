@@ -259,6 +259,9 @@ type Conversation struct {
 	// Say is Mayka's own words on how much she does in the project
 	// (ADR-041); its level is the project's assistant mode.
 	Say *Say `json:"say,omitempty"`
+	// Overview is what the project does and offers other apps, which Mayka
+	// keeps and every chat reads (APP_OVERVIEW_PLAN.md).
+	Overview string `json:"overview,omitempty"`
 	// Queued are the user's messages sent while the assistant answered; they
 	// start its next turn.
 	Queued []Message `json:"queued,omitempty"`

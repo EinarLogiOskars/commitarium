@@ -57,6 +57,7 @@ type Chat struct {
 type sharedState struct {
 	Scope     string            `json:"scope"`
 	Notes     string            `json:"notes,omitempty"`
+	Overview  string            `json:"overview,omitempty"`
 	Goal      *Goal             `json:"goal,omitempty"`
 	Launch    *Launch           `json:"launch,omitempty"`
 	Developer bool              `json:"developer,omitempty"`
@@ -128,7 +129,7 @@ func join(shared sharedState, chat chatState) record {
 		Conversation: Conversation{
 			Scope: shared.Scope, Chat: chat.ID, Title: chat.Title, Status: chat.Status, Agent: chat.Agent,
 			Model: chat.Model, Messages: chat.Messages, Actions: chat.Actions, Notes: shared.Notes, Goal: shared.Goal,
-			Say:    shared.Say,
+			Say: shared.Say, Overview: shared.Overview,
 			Queued: chat.Queued, Launch: shared.Launch, UpdatedAt: chat.UpdatedAt, SignIn: chat.SignIn,
 			Focus: chat.Focus, Developer: shared.Developer, TurnStartedAt: chat.TurnStartedAt, Failure: chat.Failure,
 		},
@@ -156,7 +157,7 @@ func join(shared sharedState, chat chatState) record {
 // and its chat.
 func (stored record) split() (sharedState, chatState) {
 	return sharedState{
-		Scope: stored.Scope, Notes: stored.Notes, Goal: stored.Goal, Launch: stored.Launch,
+		Scope: stored.Scope, Notes: stored.Notes, Overview: stored.Overview, Goal: stored.Goal, Launch: stored.Launch,
 		Developer: stored.Developer, Watched: stored.Watched, AutoContinues: stored.AutoContinues,
 		Refusals: stored.Refusals, BuildEverythingSince: stored.BuildEverythingSince, IdleLook: stored.IdleLook,
 		PreviewFailedAt: stored.PreviewFailedAt, Helpers: stored.Helpers,
@@ -178,6 +179,9 @@ func (stored record) split() (sharedState, chatState) {
 func (current *sharedState) merge(base, ours sharedState, chat string, events []string) {
 	if !same(base.Notes, ours.Notes) {
 		current.Notes = ours.Notes
+	}
+	if base.Overview != ours.Overview {
+		current.Overview = ours.Overview
 	}
 	if !same(base.Goal, ours.Goal) {
 		current.Goal = ours.Goal
