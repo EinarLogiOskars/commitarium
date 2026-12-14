@@ -1,6 +1,6 @@
 [package]
 name = "commitarium"
-version = "0.19.0"
+version = "0.20.0"
 description = "Commitarium desktop workspace"
 authors = ["Einar Logi Óskarsson"]
 edition = "2021"
