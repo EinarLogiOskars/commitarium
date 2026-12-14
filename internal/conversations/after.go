@@ -90,6 +90,60 @@ func (service *Service) waitsFor(
 	ctx context.Context, projectID string, action Action, others []Action,
 	titles map[string]string, states map[string]feature.State,
 ) (waiting, bool) {
+	if found, waits := service.waitsForAfter(ctx, projectID, action, others, titles, states); waits {
+		return found, true
+	}
+	return waitsForBuildsOn(action, others, titles, states)
+}
+
+// waitsForBuildsOn reports whether an action waits for work in its own
+// project it builds on (TECH_TREE_PLAN.md, T1): one that is proposed, or a
+// work order not merged or closed yet. Work it cannot find does not hold it
+// back, as with After.
+func waitsForBuildsOn(action Action, others []Action, titles map[string]string,
+	states map[string]feature.State) (waiting, bool) {
+	if action.Type != featureartifact.AssistantCreateWorkOrder && action.Type != featureartifact.AssistantStartWorkOrder {
+		return waiting{}, false
+	}
+	// It plans early only while everything it waits on is being built: one
+	// proposed or not started yet is what it waits on first.
+	var building *waiting
+	for _, entry := range action.BuildsOn {
+		title, workOrderID, proposed, ok := follows(entry, action.ID, others, titles)
+		if !ok || (workOrderID != "" && workOrderID == action.WorkOrderID) {
+			// Nothing by that name, or the work order itself.
+			continue
+		}
+		if title == "" {
+			title = entry
+		}
+		found := waiting{Wait: Wait{Title: title}}
+		if proposed {
+			return found, true
+		}
+		state, known := states[workOrderID]
+		if !known || state.IsTerminal() {
+			continue
+		}
+		if !implementing(state) {
+			return found, true
+		}
+		if building == nil {
+			found.workOrderID = workOrderID
+			building = &found
+		}
+	}
+	if building != nil {
+		return *building, true
+	}
+	return waiting{}, false
+}
+
+// waitsForAfter is waitsFor for After alone.
+func (service *Service) waitsForAfter(
+	ctx context.Context, projectID string, action Action, others []Action,
+	titles map[string]string, states map[string]feature.State,
+) (waiting, bool) {
 	after := strings.TrimSpace(action.After)
 	if after == "" || (action.Type != featureartifact.AssistantCreateWorkOrder &&
 		action.Type != featureartifact.AssistantStartWorkOrder) {

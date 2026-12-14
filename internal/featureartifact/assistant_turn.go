@@ -297,6 +297,11 @@ type AssistantAction struct {
 	// merge (ONE_MAYKA_PLAN.md, Decision 3).
 	AfterProject string `json:"after_project,omitempty"`
 	AfterWhen    string `json:"after_when,omitempty"`
+	// BuildsOn, for a work order to create or start, names the work in its
+	// own project it builds on: work order IDs, or titles of the
+	// assistant's other actions. It starts only once each has merged, and
+	// the Work graph draws it under them (TECH_TREE_PLAN.md, T1).
+	BuildsOn []string `json:"builds_on,omitempty"`
 	// Helper, for answer_helper, names the helper that asked; for a card
 	// from a helper's result, the helper that proposed it.
 	Helper string `json:"helper"`
@@ -464,6 +469,9 @@ const (
 	maxPlanLines          = 40
 )
 
+// MaxBuildsOn bounds the work one work order builds on.
+const MaxBuildsOn = 10
+
 // MaxOverviewBytes bounds a project's overview: a few sentences.
 const MaxOverviewBytes = 600
 
@@ -519,7 +527,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 		}
 		for _, list := range []*[]string{
 			&action.Assumptions, &action.Decisions, &action.OpenQuestions, &action.StackPresets, &action.Attachments,
-			&action.PlanCovered, &action.Groups,
+			&action.PlanCovered, &action.Groups, &action.BuildsOn,
 		} {
 			kept := (*list)[:0:0]
 			for _, line := range *list {
@@ -605,6 +613,17 @@ func (action AssistantAction) validate() error {
 	}
 	if len(action.After) > MaxStepTextBytes || len(action.AfterProject) > MaxStepTextBytes {
 		return fmt.Errorf("after is too long")
+	}
+	if len(action.BuildsOn) > MaxBuildsOn {
+		return fmt.Errorf("builds_on names at most %d work orders", MaxBuildsOn)
+	}
+	for _, entry := range action.BuildsOn {
+		if len(entry) > MaxStepTextBytes {
+			return fmt.Errorf("a builds_on entry is too long")
+		}
+	}
+	if len(action.BuildsOn) > 0 && action.Type != AssistantCreateWorkOrder && action.Type != AssistantStartWorkOrder {
+		return fmt.Errorf("builds_on is for create_work_order and start_work_order")
 	}
 	switch action.AfterWhen {
 	case "", AfterMerged, AfterDeployed:

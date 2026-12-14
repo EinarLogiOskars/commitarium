@@ -831,6 +831,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		testAccountStore,
 		testPreviewStore,
 		groupService,
+		coordinatordatabase.NewBuildsOnStore(db),
 	)
 
 	if assistantWatcher != nil {
