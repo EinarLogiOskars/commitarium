@@ -335,8 +335,6 @@ export const setAssistantFocus = (
 export const saveAssistantNotes = (scope: string, notes: string): Promise<Conversation> =>
   request(`${conversationPath(scope)}/notes`, { method: "PUT", body: { notes } });
 
-/** Run an action the assistant proposed. A premium model needs
- * confirm_premium; start also starts a created work order. */
 /** What approving delete_workspace in that workspace's own chat answers:
  * the chat went with the workspace. */
 export interface DeletedWorkspace {
@@ -350,6 +348,8 @@ export const isDeletedWorkspace = (answer: unknown): answer is DeletedWorkspace 
 /** Fired with the workspace's ID when Mayka deleted it from its own chat. */
 export const WORKSPACE_DELETED = "commitarium:workspace-deleted";
 
+/** Run an action the assistant proposed. A premium model needs
+ * confirm_premium; start also starts a created work order. */
 export const approveAssistantAction = (
   scope: ChatTarget,
   actionId: string,
@@ -363,8 +363,8 @@ export const approveAssistantAction = (
     reviewer_agent?: string;
     reviewer_model?: string;
   },
-): Promise<Conversation> =>
-  request<Conversation>(
+): Promise<Conversation | DeletedWorkspace> =>
+  request<Conversation | DeletedWorkspace>(
     `${conversationPath(scope)}/actions/${encodeURIComponent(actionId)}/approve`,
     { method: "POST", body: options },
   );

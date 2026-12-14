@@ -146,6 +146,16 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		}
 		builder.WriteString(fmt.Sprintf("- %s (%s)%s%s\n", other.Name, other.ID, in, statement))
 	}
+	if lister, ok := describer.Groups.(groupLister); ok && !IsGroup(scope) {
+		// Every workspace, with its ID, empty ones too, for the workspace
+		// cards (WORKSPACE_ACTIONS_PLAN.md).
+		if listed, err := lister.ListGroups(ctx); err == nil && len(listed) > 0 {
+			builder.WriteString("\n## Workspaces\n")
+			for _, each := range listed {
+				builder.WriteString(fmt.Sprintf("- %s (%s)\n", each.Name, each.ID))
+			}
+		}
+	}
 	return strings.TrimSpace(builder.String()), nil
 }
 

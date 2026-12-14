@@ -213,7 +213,9 @@ export function ServerCard({
   const project = cardProject(typeof scope === "string" ? scope : scope.scope, action);
   const app = overview?.apps.find((found) => found.project_id === project);
   const [question, label] = serverCardQuestion(action, overview?.authentik.installed ?? false, app);
-  const approve = () => approveAssistantAction(scope, action.id, {});
+  // A server card never deletes a workspace, so it answers the chat.
+  const approve = () =>
+    approveAssistantAction(scope, action.id, {}).then((answer) => answer as Conversation);
 
   const apply = async (anyway = false) => {
     setBusy("apply");

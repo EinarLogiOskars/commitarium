@@ -227,6 +227,11 @@ func (api *API) startCreated(
 	ctx context.Context, scope string, action conversations.Action, projectID string, developer, retry bool,
 ) (conversations.Conversation, error) {
 	ctx = conversations.InChat(ctx, "")
+	if setter, ok := api.conversations.(developerModeSetter); ok && developer {
+		// The new project's first turns know Developer mode before the user
+		// writes there.
+		_ = setter.SetDeveloperMode(ctx, projectID, true)
+	}
 	where, chat := scope, action.Chat
 	var moved conversations.Conversation
 	err := func() error {

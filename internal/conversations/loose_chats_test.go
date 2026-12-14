@@ -54,6 +54,7 @@ func TestALooseChatMovesIntoItsProject(t *testing.T) {
 	}
 	if err := service.updateShared(TopLevel, func(shared *sharedState) bool {
 		shared.PendingEvents = map[string][]string{MainChat: {"The research on CSV formats finished."}}
+		shared.Developer = true
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -70,6 +71,9 @@ func TestALooseChatMovesIntoItsProject(t *testing.T) {
 	stored, err := service.readChat("prj_bank", MainChat)
 	if err != nil || stored.ProviderSessionID != "" || len(stored.PendingEvents) != 1 {
 		t.Fatalf("moved chat = %+v err=%v", stored, err)
+	}
+	if shared, _ := service.sharedOf("prj_bank"); !shared.Developer {
+		t.Fatal("the chat left Developer mode behind")
 	}
 	if left, err := service.Chats(t.Context(), TopLevel, true); err != nil || len(left) != 0 {
 		t.Fatalf("the top level still has %+v err=%v", left, err)

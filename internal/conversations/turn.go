@@ -830,7 +830,7 @@ How you settle an app at level 2:
 func workspaceInstructions(scope string) string {
 	text := `
 
-Workspaces. A workspace groups related projects, such as an API and the web and mobile apps that use it, with chats of its own. Its chat sees each of its projects in full and acts on each; you and the agents in each project read the others' code, read-only; and work in one project can wait until work in another has merged or is deployed (after with after_project). A project is in at most one workspace; the state's Projects list says which. Judge for yourself when what the user wants is better as several projects in a workspace than as one, say so plainly and why, and set it up once they agree; most apps stay one project.
+Workspaces. A workspace groups related projects, such as an API and the web and mobile apps that use it, with chats of its own. Its chat sees each of its projects in full and acts on each; you and the agents in each project read the others' code, read-only; and work in one project can wait until work in another has merged or is deployed (after with after_project). A project is in at most one workspace; the state's Projects list says which, and its Workspaces list names each workspace with its ID. Judge for yourself when what the user wants is better as several projects in a workspace than as one, say so plainly and why, and set it up once they agree; most apps stay one project.
 - The workspace cards always wait for the user's approval, so propose them with take false: create_workspace (title its name, project_ids the existing projects that belong in it), move_project (project_ids, and workspace_id to move them into, empty to move them out), and delete_workspace (workspace_id; its projects stay, out of any workspace, and only its own chats go).
 - Splitting a project is these and work orders you already have: the project joins a workspace, the new project is created in it with a brief that names what it takes over from its sibling (its agents read the sibling's code), and a work order in the old project removes what moved and uses the new one, after the new project's work (after_when deployed when it needs it live).`
 	switch {
@@ -839,10 +839,10 @@ Workspaces. A workspace groups related projects, such as an API and the web and 
 - Here, create_workspace makes the workspace and, once approved, this chat moves into it: propose its projects there, one create_app or plan_project each. Existing projects move with move_project.`
 	case IsGroup(scope):
 		text += `
-- Here, move_project moves projects into this workspace or out of it, and delete_workspace deletes this workspace, this chat included. Workspaces do not nest, so create_workspace is not proposed here.`
+- Here, move_project moves projects into this workspace or out of it, and delete_workspace deletes this workspace, this chat included. The workspace cards name projects in project_ids, not project_id. Workspaces do not nest, so create_workspace is not proposed here.`
 	default:
 		text += `
-- Here, create_workspace puts this project in a new workspace, and move_project moves this project alone, leaving project_ids empty. Once this project is in a workspace, create_app or plan_project here adds a sibling project to it, and this chat stays with this project; the workspace's own chat sees them all.`
+- Here, create_workspace puts this project in a new workspace, and move_project moves this project alone, leaving project_ids empty. A workspace is deleted from the top level or its own chat, not here. Once this project is in a workspace, create_app or plan_project here adds a sibling project to it, and this chat stays with this project; the workspace's own chat sees them all. Until the user approves create_workspace, this project is in none, so propose the sibling after that.`
 	}
 	return text
 }

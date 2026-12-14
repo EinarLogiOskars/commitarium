@@ -27,6 +27,7 @@ import {
 import {
   approveAssistantAction,
   isDeletedWorkspace,
+  type DeletedWorkspace,
   WORKSPACE_DELETED,
   dismissAssistantAction,
   getAssistantSettings,
@@ -1416,7 +1417,10 @@ function ActionCard({
   // An agent whose models are not known yet leaves its model to choose.
   const unchosen = choosable && roles.some((role) => !chosen[role].model);
 
-  const run = async (kind: NonNullable<typeof busy>, fn: () => Promise<Conversation>) => {
+  const run = async (
+    kind: NonNullable<typeof busy>,
+    fn: () => Promise<Conversation | DeletedWorkspace>,
+  ) => {
     setBusy(kind);
     setError(null);
     try {

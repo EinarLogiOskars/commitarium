@@ -371,6 +371,11 @@ type GroupReader interface {
 	GetGroup(ctx context.Context, id string) (group.Group, error)
 }
 
+// groupLister lists every workspace, for the workspace cards.
+type groupLister interface {
+	ListGroups(ctx context.Context) ([]group.Group, error)
+}
+
 // Describer gives the assistant a plain-text picture of its scope: the
 // project, its vision and work orders, the models it may choose, and the
 // other projects.
