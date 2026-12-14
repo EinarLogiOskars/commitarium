@@ -230,4 +230,21 @@ func TestP0WorkMergesBeforeP1Work(t *testing.T) {
 	if got := strings.Join(line, ","); got != "run_level_p0,run_level_p1,"+fixture.runID+",run_level_none" {
 		t.Fatalf("line = %s", got)
 	}
+
+	// Once its turn starts (it updates onto main), the P0 run stays first,
+	// though it joined after the others: no other run takes a turn beside it.
+	if _, err := fixture.executions.TransitionRun(
+		t.Context(), "run_level_p0", execution.RunStatusWaitingForUser, execution.RunStatusRunning, "", "",
+	); err != nil {
+		t.Fatal(err)
+	}
+	starter.queueMu.Lock()
+	line, err = starter.mergeLine(t.Context(), starter.executions.(mergeQueue), fixture.project.ID, "")
+	starter.queueMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(line, ","); got != "run_level_p0,run_level_p1,"+fixture.runID+",run_level_none" {
+		t.Fatalf("line while the P0 run updates = %s", got)
+	}
 }
