@@ -288,6 +288,9 @@ func WorkspaceScope(ctx context.Context, projects ProjectReader, scope string, a
 		if inProject(scope) && !slices.Contains(action.ProjectIDs, scope) {
 			action.ProjectIDs = append([]string{scope}, action.ProjectIDs...)
 		}
+		if len(action.ProjectIDs) > featureartifact.MaxWorkspaceProjects {
+			return fmt.Sprintf("a workspace card moves at most %d projects", featureartifact.MaxWorkspaceProjects), nil
+		}
 		return projectsExist(ctx, projects, action.ProjectIDs)
 	case featureartifact.AssistantMoveProject:
 		switch {

@@ -840,17 +840,17 @@ func (action AssistantAction) validate() error {
 	return nil
 }
 
-// maxWorkspaceName and maxWorkspaceProjects bound a workspace card: a
+// maxWorkspaceName and MaxWorkspaceProjects bound a workspace card: a
 // workspace's name as the workspace store does, and the projects one moves.
 const (
 	maxWorkspaceName     = 120
-	maxWorkspaceProjects = 20
+	MaxWorkspaceProjects = 20
 )
 
 // validProjectIDs checks the projects a workspace card moves.
 func validProjectIDs(ids []string) error {
-	if len(ids) > maxWorkspaceProjects {
-		return fmt.Errorf("a workspace card moves at most %d projects", maxWorkspaceProjects)
+	if len(ids) > MaxWorkspaceProjects {
+		return fmt.Errorf("a workspace card moves at most %d projects", MaxWorkspaceProjects)
 	}
 	for _, id := range ids {
 		if !strings.HasPrefix(id, "prj_") || len(id) > 64 {
