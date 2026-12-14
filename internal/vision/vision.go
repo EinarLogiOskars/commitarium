@@ -280,6 +280,29 @@ func Find(plan featureartifact.VisionPlan, itemID string) (featureartifact.Visio
 	return featureartifact.VisionItem{}, "", false
 }
 
+// Levels maps each work order and each item of the plan to its priority
+// level (P0 is 0), so the more pressing work goes first when work competes
+// (TECH_TREE_PLAN.md, T3). Work outside the plan has none.
+func Levels(plan featureartifact.VisionPlan) map[string]int {
+	levels := map[string]int{}
+	var walk func([]featureartifact.VisionItem, int)
+	walk = func(items []featureartifact.VisionItem, level int) {
+		for _, item := range items {
+			if item.ID != "" {
+				levels[item.ID] = level
+			}
+			if item.FeatureID != "" {
+				levels[item.FeatureID] = level
+			}
+			walk(item.Items, level)
+		}
+	}
+	for _, priority := range plan.Priorities {
+		walk(priority.Items, priority.Level)
+	}
+	return levels
+}
+
 // ItemOf finds the item a work order is linked to.
 func ItemOf(plan featureartifact.VisionPlan, featureID string) (featureartifact.VisionItem, bool) {
 	var walk func([]featureartifact.VisionItem) (featureartifact.VisionItem, bool)

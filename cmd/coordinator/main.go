@@ -646,10 +646,20 @@ func run(ctx context.Context, coordinatorConfig config) error {
 			Validation:          validationService,
 			PreviewChecks:       previewCheckService,
 			Holds:               implementationHolds(projectConversations),
-			Toolchains:          toolchainService,
-			Usage:               executionStore,
-			Lifetime:            ctx,
-			ReportError:         func(err error) { log.Printf("real agent workflow: %v", err) },
+			Levels: func(ctx context.Context, projectID string) map[string]int {
+				if visionService == nil {
+					return nil
+				}
+				stored, err := visionService.Get(ctx, projectID)
+				if err != nil {
+					return nil
+				}
+				return vision.Levels(stored.Plan)
+			},
+			Toolchains:  toolchainService,
+			Usage:       executionStore,
+			Lifetime:    ctx,
+			ReportError: func(err error) { log.Printf("real agent workflow: %v", err) },
 		})
 		if err != nil {
 			return fmt.Errorf("create real agent workflow runner: %w", err)

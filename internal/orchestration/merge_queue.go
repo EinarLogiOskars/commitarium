@@ -1,9 +1,11 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -63,14 +65,22 @@ func (starter *RemoteLeadStarter) mergeLine(
 		return nil, err
 	}
 	line := make([]string, 0, len(queued))
+	// The run working on its turn stays first, wherever it joined: the line
+	// may have moved it ahead by priority, and a merge under way is never
+	// pre-empted.
+	working := ""
 	for _, runID := range queued {
 		run, err := starter.executions.GetRun(ctx, runID)
 		if err != nil && !errors.Is(err, execution.ErrNotFound) {
 			return nil, err
 		}
 		waiting := run.Status == execution.RunStatusWaitingForUser && run.WaitKind == execution.RunWaitKindMergeGate
-		working := run.Status == execution.RunStatusRunning && len(line) == 0
-		if err == nil && !run.Paused && (waiting || working || runID == joining) {
+		running := run.Status == execution.RunStatusRunning
+		if err == nil && !run.Paused && running && working == "" && runID != joining {
+			working = runID
+			continue
+		}
+		if err == nil && !run.Paused && (waiting || runID == joining) {
 			line = append(line, runID)
 			continue
 		}
@@ -78,7 +88,35 @@ func (starter *RemoteLeadStarter) mergeLine(
 			return nil, err
 		}
 	}
+	line = starter.byLevel(ctx, projectID, line)
+	if working != "" {
+		line = append([]string{working}, line...)
+	}
 	return line, nil
+}
+
+// byLevel orders the runs waiting in line by their work orders' priority
+// level, P0 first and work outside the plan last, keeping the order they
+// joined within a level (TECH_TREE_PLAN.md, T3).
+func (starter *RemoteLeadStarter) byLevel(ctx context.Context, projectID string, line []string) []string {
+	if starter.levels == nil || len(line) < 2 {
+		return line
+	}
+	levels := starter.levels(ctx, projectID)
+	if len(levels) == 0 {
+		return line
+	}
+	levelOf := map[string]int{}
+	for _, runID := range line {
+		levelOf[runID] = math.MaxInt
+		if run, err := starter.executions.GetRun(ctx, runID); err == nil {
+			if level, ok := levels[run.FeatureID]; ok {
+				levelOf[runID] = level
+			}
+		}
+	}
+	slices.SortStableFunc(line, func(a, b string) int { return cmp.Compare(levelOf[a], levelOf[b]) })
+	return line
 }
 
 // leaveMergeQueue takes a run out of line, and lets the next one take its

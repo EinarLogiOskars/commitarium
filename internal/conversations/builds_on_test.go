@@ -1,10 +1,12 @@
 package conversations
 
 import (
+	"math"
 	"testing"
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
 // A work order that builds on several waits until every one has merged or
@@ -58,5 +60,30 @@ func TestWorkWaitsForAllItBuildsOn(t *testing.T) {
 	states["fea_storage"] = feature.StateImplementing
 	if _, waits = waitsForBuildsOn(markdown, nil, titles, states); waits {
 		t.Fatal("an action that is not a work order waited")
+	}
+}
+
+// When work competes for a slot, the more pressing goes first: an action's
+// level is its vision item's, or its work order's, and work outside the
+// plan goes last (TECH_TREE_PLAN.md, T3).
+func TestStartsGoByTheirPriority(t *testing.T) {
+	levels := vision.Levels(featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
+		{Level: 0, Items: []featureartifact.VisionItem{{ID: "item_core", FeatureID: "fea_core"}}},
+		{Level: 1, Items: []featureartifact.VisionItem{{ID: "item_extra", Items: []featureartifact.VisionItem{
+			{ID: "item_sub", FeatureID: "fea_sub"},
+		}}}},
+	}})
+	for _, check := range []struct {
+		action featureartifact.AssistantAction
+		want   int
+	}{
+		{featureartifact.AssistantAction{VisionItemID: "item_core"}, 0},
+		{featureartifact.AssistantAction{WorkOrderID: "fea_sub"}, 1},
+		{featureartifact.AssistantAction{VisionItemID: "item_extra"}, 1},
+		{featureartifact.AssistantAction{WorkOrderID: "fea_manual"}, math.MaxInt},
+	} {
+		if got := actionLevel(Action{AssistantAction: check.action}, levels); got != check.want {
+			t.Errorf("level of %+v = %d, want %d", check.action, got, check.want)
+		}
 	}
 }
