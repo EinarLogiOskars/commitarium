@@ -13,11 +13,13 @@ and what she can do, not when to split ([trust the model](../adr/0041-one-mayka-
 
 ## Decisions
 
-1. **She knows workspaces in every chat.** The top-level chat and every
+1. **She knows workspaces in every chat, in Developer mode,** where the
+   app shows workspaces. The top-level chat and every
    project chat get a short description: what a workspace is (related
    projects with a chat of their own, which sees them all, reads their code
    and lets work in one wait for another), and the actions below. No list of
-   when to split.
+   when to split. Her state names each project's workspace, so she can
+   move them.
 
 2. **`create_workspace`** (`title`, optional `project_ids`), always waits for
    the user's approval, as it moves projects.

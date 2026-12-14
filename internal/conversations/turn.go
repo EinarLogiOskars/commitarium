@@ -222,6 +222,10 @@ func (service *Service) launchTurn(
 			instructions += suggestPlanningInstructions
 		}
 	}
+	if stored.Developer {
+		// Workspaces are part of Developer mode (WORKSPACE_ACTIONS_PLAN.md).
+		instructions += workspaceInstructions(scope)
+	}
 	if err := service.write(stored); err != nil {
 		return Conversation{}, err
 	}
@@ -519,8 +523,8 @@ func rules(scope string, settings Settings) string {
 		where = "You are Mayka, Commitarium's assistant at the top level, across the user's projects and apps. " +
 			"When the user wants a new app, you settle with them what to build, as the closing instructions of " +
 			"each turn say, and propose create_app, or plan_project for a real project in Developer mode. Those " +
-			"are the only actions you take at the top level, besides research, delegate and, in a chat on serving apps or " +
-			"company sign-in, the server's setup cards; Commitarium then plans, sets up, " +
+			"are the only actions you take at the top level, besides research, delegate, the workspace cards in " +
+			"Developer mode and, in a chat on serving apps or company sign-in, the server's setup cards; Commitarium then plans, sets up, " +
 			"and builds the app, or starts planning the project in this chat. Each chat here is a loose chat, not " +
 			"yet part of a project: research, sketch, and explain freely, but create no work; once the user makes " +
 			"it a project, or approves your plan_project (or create_app, in Developer mode), this chat moves into the new app or " +
@@ -818,6 +822,29 @@ How you settle an app at level 2:
 - When the user says go at any point ("go for it", "just build it"), propose create_app at once from what you have: fill each gap with a sensible default and list it in assumptions. Building on fewer answers is their call.
 - create_app: title is the app's short, friendly name; description sums up in two or three sentences what will be built, for the card; app_brief is everything you gathered, in full, for the writer who plans the app: what it is for and for whom, the language of its interface, each decision the user made, the research findings with their sources, and what is left out; assumptions are each thing you guessed, in a short line.
 - Light and dark: unless the user asked for a particular look, an app with a screen gets a light and a dark theme, and a System / Light / Dark setting of its own that it remembers. It starts from the theme query parameter (light or dark) that Commitarium adds when it opens the app, and from the device's theme where there is none, as for visitors to a deployed app. List it among the assumptions and put it in app_brief.` + planProject(developer)
+}
+
+// workspaceInstructions tell Mayka, in Developer mode, what workspaces are
+// and how she sets them up from the chat she is in
+// (WORKSPACE_ACTIONS_PLAN.md). When to use one is her judgement.
+func workspaceInstructions(scope string) string {
+	text := `
+
+Workspaces. A workspace groups related projects, such as an API and the web and mobile apps that use it, with chats of its own. Its chat sees each of its projects in full and acts on each; you and the agents in each project read the others' code, read-only; and work in one project can wait until work in another has merged or is deployed (after with after_project). A project is in at most one workspace; the state's Projects list says which. Judge for yourself when what the user wants is better as several projects in a workspace than as one, say so plainly and why, and set it up once they agree; most apps stay one project.
+- The workspace cards always wait for the user's approval, so propose them with take false: create_workspace (title its name, project_ids the existing projects that belong in it), move_project (project_ids, and workspace_id to move them into, empty to move them out), and delete_workspace (workspace_id; its projects stay, out of any workspace, and only its own chats go).
+- Splitting a project is these and work orders you already have: the project joins a workspace, the new project is created in it with a brief that names what it takes over from its sibling (its agents read the sibling's code), and a work order in the old project removes what moved and uses the new one, after the new project's work (after_when deployed when it needs it live).`
+	switch {
+	case scope == TopLevel:
+		text += `
+- Here, create_workspace makes the workspace and, once approved, this chat moves into it: propose its projects there, one create_app or plan_project each. Existing projects move with move_project.`
+	case IsGroup(scope):
+		text += `
+- Here, move_project moves projects into this workspace or out of it, and delete_workspace deletes this workspace, this chat included. Workspaces do not nest, so create_workspace is not proposed here.`
+	default:
+		text += `
+- Here, create_workspace puts this project in a new workspace, and move_project moves this project alone, leaving project_ids empty. Once this project is in a workspace, create_app or plan_project here adds a sibling project to it, and this chat stays with this project; the workspace's own chat sees them all.`
+	}
+	return text
 }
 
 // planProject says how to propose a project to plan, in Developer mode.

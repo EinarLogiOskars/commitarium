@@ -127,6 +127,7 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 	} else if IsGroup(scope) {
 		builder.WriteString("Projects outside this workspace, to read from and reuse; you act only in the workspace's.\n")
 	}
+	workspaces := map[string]string{}
 	for _, other := range projects {
 		if other.ID == scope || (IsGroup(scope) && other.GroupID == scope) {
 			continue
@@ -137,9 +138,31 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 				statement = " — " + firstLine(stored.Plan.Statement)
 			}
 		}
-		builder.WriteString(fmt.Sprintf("- %s (%s)%s\n", other.Name, other.ID, statement))
+		// Which workspace each is in, for moving projects between them
+		// (WORKSPACE_ACTIONS_PLAN.md).
+		in := ""
+		if other.GroupID != "" {
+			in = describer.workspaceName(ctx, workspaces, other.GroupID)
+		}
+		builder.WriteString(fmt.Sprintf("- %s (%s)%s%s\n", other.Name, other.ID, in, statement))
 	}
 	return strings.TrimSpace(builder.String()), nil
+}
+
+// workspaceName is how a project's line names its workspace, read once per
+// description.
+func (describer StateDescriber) workspaceName(ctx context.Context, read map[string]string, id string) string {
+	if name, ok := read[id]; ok {
+		return name
+	}
+	name := " [in workspace " + id + "]"
+	if describer.Groups != nil {
+		if stored, err := describer.Groups.GetGroup(ctx, id); err == nil {
+			name = fmt.Sprintf(" [in workspace %s (%s)]", stored.Name, id)
+		}
+	}
+	read[id] = name
+	return name
 }
 
 func (describer StateDescriber) writeAgents(ctx context.Context, builder *strings.Builder, agents []agent.Agent) {
