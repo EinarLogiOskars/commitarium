@@ -2,7 +2,13 @@ import { SCREENSHOT_PROMPT, captureScreenshot, nextPaint } from "./screenshot";
 import { WorkingList } from "./WorkingList";
 import { workingOn } from "./workingOn";
 import { BuildEverythingCard, FIRST_LOOK_NOTE } from "./BuildEverythingCard";
-import { AttachmentChips, uploadProgress, SentAttachments, useAttachments } from "./Attachments";
+import {
+  AttachmentChips,
+  forgetKeptFiles,
+  uploadProgress,
+  SentAttachments,
+  useAttachments,
+} from "./Attachments";
 import { OutputChips } from "./Outputs";
 import {
   OPEN_OUTPUT,
@@ -141,6 +147,14 @@ const STEPS_LABEL: Record<string, string> = {
 // lines, cards, live activity, and the composer. The window's drawer shows a
 // scope's most recently used chat in it; Developer mode's chat shell
 // (ADR-038) shows the chat the user picked as its main view.
+/** Text of drafts the user left, by chat. */
+const keptDrafts = new Map<string, string>();
+
+function keepDraft(key: string, text: string) {
+  if (text.trim()) keptDrafts.set(key, text);
+  else keptDrafts.delete(key);
+}
+
 export function ChatView({
   scope,
   chat,
@@ -326,10 +340,30 @@ export function ChatView({
     [onConversation, onGoalChange, onLaunchChange],
   );
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  // A draft waits per chat while the user is in another chat or another
+  // part of the app (until the app quits).
+  const draftKey = `${variant}:${targetKey}`;
+  const [draft, setDraft] = useState(() => keptDrafts.get(draftKey) ?? "");
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
+  const draftKeyNow = useRef(draftKey);
+  useEffect(() => {
+    if (draftKeyNow.current === draftKey) return;
+    keepDraft(draftKeyNow.current, draftNow.current);
+    draftKeyNow.current = draftKey;
+    setDraft(keptDrafts.get(draftKey) ?? "");
+  }, [draftKey]);
+  const composerMounted = useRef(true);
+  useEffect(() => {
+    composerMounted.current = true;
+    return () => {
+      composerMounted.current = false;
+      keepDraft(draftKeyNow.current, draftNow.current);
+    };
+  }, []);
   // The top-level conversation's files are its own; a project's are the
   // project's documents.
-  const attachments = useAttachments(scope);
+  const attachments = useAttachments(scope, draftKey);
   const [sending, setSending] = useState(false);
   // The screenshot button shows where the window can be captured; while it
   // is, the assistant hides, so the image is only the app.
@@ -555,10 +589,6 @@ export function ChatView({
     setOrders(new Map());
     void load();
   }, [load, setConversation]);
-  // A page's message is for the chat it was written in.
-  useEffect(() => {
-    if (page) setDraft("");
-  }, [page, targetKey]);
 
   const running = conversation?.status === "running";
   // Quickly while it answers; slowly otherwise, for the turns that project
@@ -651,7 +681,19 @@ export function ChatView({
   const canSend = !!draft.trim() || attachments.items.length > 0;
   // A message from a control rather than the composer (Write the plan)
   // leaves the user's draft as it is.
+  // A sent draft is cleared where it was written, even when the user went
+  // to another chat or part of the app while it was sending.
+  const clearDraft = (key: string, files: boolean) => {
+    if (composerMounted.current && draftKeyNow.current === key) {
+      setDraft("");
+      if (files) attachments.clear();
+      return;
+    }
+    keptDrafts.delete(key);
+    if (files) forgetKeptFiles(key);
+  };
   const send = async (fixed?: string) => {
+    const sentFrom = draftKey;
     let text = fixed ?? draft.trim();
     if (!fixed && !canSend) return;
     // /plan switches plan mode; /plan with a message turns it on and sends
@@ -660,7 +702,7 @@ export function ChatView({
     if (command) {
       setError(null);
       if (!command.message) {
-        if (await plan.toggle()) setDraft("");
+        if (await plan.toggle()) clearDraft(sentFrom, false);
         return;
       }
       // The message says what to plan, and its turn hears planning start.
@@ -672,10 +714,7 @@ export function ChatView({
     try {
       const names = fixed ? [] : await attachments.upload();
       setConversation(await sendToAssistant(target, text, crypto.randomUUID(), names));
-      if (!fixed) {
-        setDraft("");
-        attachments.clear();
-      }
+      if (!fixed) clearDraft(sentFrom, true);
       setAskChange(false);
     } catch (e) {
       if (e instanceof ApiError && (e.code === "no_agents" || e.code === "assistant_not_set_up")) {
