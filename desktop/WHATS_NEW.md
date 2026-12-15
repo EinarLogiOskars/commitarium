@@ -1,3 +1,1 @@
-- **Mayka knows all your apps.** She keeps a short overview of what each app does and offers, and every chat sees the list. Ask for something an app you have already covers and she says so, and offers to add to it instead of building it again.
-- **Work grows as a tech tree.** Work orders name the work they build on, and the Work graph draws each one above what it builds on, with lines only where one really depends on another. Animate grows the tree from its roots.
-- **Most important work first.** When work waits for a free slot or its turn to merge, P0 work goes before P1, and work outside the plan goes last.
+- **The way back no longer covers your app.** On the Apps page, an open app now sits below a slim strip with "← Apps" and "Open on its own", instead of a floating button over the app. A phone app's bottom tabs stay fully visible.
