@@ -190,42 +190,45 @@ func (service *Service) launchTurn(
 	if err != nil {
 		return Conversation{}, err
 	}
-	instructions := turnInstructions(scope, stored, settings, state, service.otherChats(stored), promptRole, prompt,
-		fresh, service.handedOver(ctx, scope))
+	// What follows the turn's own instructions is always sent whole; the
+	// state gives way to fit the worker's limit.
+	extra := ""
 	if inProject(scope) || IsGroup(scope) {
 		// A workspace's chat carries its projects' work too.
-		instructions += workInstructions
+		extra += workInstructions
 	}
-	instructions += siblingsInstructions(scope, siblings)
+	extra += siblingsInstructions(scope, siblings)
 	if service.isApp(ctx, scope) {
-		instructions += appInstructions
+		extra += appInstructions
 	}
-	instructions += service.outputsInstructions(ctx, stored)
-	instructions += service.focusInstructions(ctx, scope, stored.Focus)
-	instructions += service.serverFactsFor(scope)
-	instructions += toolInstructions
+	extra += service.outputsInstructions(ctx, stored)
+	extra += service.focusInstructions(ctx, scope, stored.Focus)
+	extra += service.serverFactsFor(scope)
+	extra += toolInstructions
 	// While the vision is planned, every turn of the chat it is planned in
 	// carries the plan as it stands (ADR-039).
 	contract := workerhttp.OutputContractAssistantTurn
 	// What an app can and cannot reach shapes every plan and change, so the
 	// assistant always knows how apps run here.
-	instructions += runtimeInstructions
+	extra += runtimeInstructions
 	if scope == TopLevel {
-		instructions += newAppInstructions(stored.Developer)
+		extra += newAppInstructions(stored.Developer)
 	} else if planning := service.planningIn(ctx, stored); planning.here {
-		instructions += planning.instructions()
+		extra += planning.instructions()
 		contract = workerhttp.OutputContractAssistantPlanningTurn
 	} else {
-		instructions += planning.instructions()
+		extra += planning.instructions()
 		// A workspace's chat plans no project of its own.
 		if stored.Developer && inProject(scope) {
-			instructions += suggestPlanningInstructions
+			extra += suggestPlanningInstructions
 		}
 	}
 	if stored.Developer {
 		// Workspaces are part of Developer mode (WORKSPACE_ACTIONS_PLAN.md).
-		instructions += workspaceInstructions(scope)
+		extra += workspaceInstructions(scope)
 	}
+	instructions := turnInstructions(scope, stored, settings, state, service.otherChats(stored), promptRole, prompt,
+		fresh, service.handedOver(ctx, scope), workerhttp.MaxInstructionsBytes-len(extra)) + extra
 	if err := service.write(stored); err != nil {
 		return Conversation{}, err
 	}
@@ -463,6 +466,37 @@ const recentLimit = 16
 // Build everything (nil when it is not).
 func turnInstructions(
 	scope string, stored record, settings Settings, state, others, promptRole, prompt string, fresh bool,
+	handedOver func(Action) *time.Time, budget int,
+) string {
+	build := func() string {
+		return buildTurnInstructions(scope, stored, settings, state, others, promptRole, prompt, fresh, handedOver)
+	}
+	text := build()
+	// The oldest of the recent conversation gives way first, then the
+	// state; the rules and the user's words stay.
+	for len(text) > budget && fresh && len(stored.Messages) > 4 {
+		stored.Messages = stored.Messages[1:]
+		text = build()
+	}
+	if over := len(text) - budget; over > 0 && len(state) > 0 {
+		const cut = "\n…(the rest of the state is left out to fit)"
+		keep := max(0, len(state)-over-len(cut))
+		state = strings.ToValidUTF8(state[:keep], "") + cut
+		text = build()
+	}
+	if len(text) > budget {
+		// Last resort: cut before the user's words, never through them.
+		tail := "\n\n" + prompt
+		if len(tail) > budget {
+			tail = ""
+		}
+		text = strings.ToValidUTF8(text[:max(0, budget-len(tail))], "") + tail
+	}
+	return text
+}
+
+func buildTurnInstructions(
+	scope string, stored record, settings Settings, state, others, promptRole, prompt string, fresh bool,
 	handedOver func(Action) *time.Time,
 ) string {
 	var builder strings.Builder
@@ -486,11 +520,7 @@ func turnInstructions(
 			"(\"Bank CSV import\", \"Sign-in bug\"), once you can tell.")
 	}
 	builder.WriteString("\n\n" + prompt)
-	text := builder.String()
-	if len(text) > workerhttp.MaxInstructionsBytes {
-		text = text[:workerhttp.MaxInstructionsBytes]
-	}
-	return text
+	return builder.String()
 }
 
 func recentConversation(stored record, promptRole string) string {
