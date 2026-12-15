@@ -31,6 +31,15 @@ export const AttachmentOwner = createContext<string | null>(null);
 /** Says a project's documents changed, so a list of them reloads. */
 export const DOCUMENTS_CHANGED = "commitarium:documents-changed";
 
+/** Files of drafts the user left, by draft. */
+const keptFiles = new Map<string, Pending[]>();
+
+function keepFiles(key: string | undefined, items: Pending[]) {
+  if (!key) return;
+  if (items.length > 0) keptFiles.set(key, items);
+  else keptFiles.delete(key);
+}
+
 interface Pending {
   id: string;
   file: File;
@@ -41,17 +50,32 @@ interface Pending {
   stored?: string;
 }
 
-export function useAttachments(owner: string | null) {
-  const [items, setItems] = useState<Pending[]>([]);
+export function useAttachments(owner: string | null, draftKey?: string) {
+  const [items, setItems] = useState<Pending[]>(() => (draftKey && keptFiles.get(draftKey)) || []);
   const [problem, setProblem] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  // Previews are freed once the composer goes.
-  const live = useRef<Pending[]>([]);
+  const live = useRef<Pending[]>(items);
   useEffect(() => {
     live.current = items;
   }, [items]);
+  // A draft's files wait for it while the user is elsewhere: another chat
+  // or another part of the app (until the app quits).
+  const keyRef = useRef(draftKey);
+  useEffect(() => {
+    if (keyRef.current === draftKey) return;
+    keepFiles(keyRef.current, live.current);
+    keyRef.current = draftKey;
+    const next = (draftKey && keptFiles.get(draftKey)) || [];
+    live.current = next;
+    setItems(next);
+    setProblem(null);
+  }, [draftKey]);
   useEffect(
-    () => () => live.current.forEach((item) => item.url && URL.revokeObjectURL(item.url)),
+    () => () => {
+      if (keyRef.current) keepFiles(keyRef.current, live.current);
+      // Without a draft to keep them for, previews are freed with the composer.
+      else live.current.forEach((item) => item.url && URL.revokeObjectURL(item.url));
+    },
     [],
   );
 

@@ -141,6 +141,14 @@ const STEPS_LABEL: Record<string, string> = {
 // lines, cards, live activity, and the composer. The window's drawer shows a
 // scope's most recently used chat in it; Developer mode's chat shell
 // (ADR-038) shows the chat the user picked as its main view.
+/** Text of drafts the user left, by chat. */
+const keptDrafts = new Map<string, string>();
+
+function keepDraft(key: string, text: string) {
+  if (text.trim()) keptDrafts.set(key, text);
+  else keptDrafts.delete(key);
+}
+
 export function ChatView({
   scope,
   chat,
@@ -326,10 +334,23 @@ export function ChatView({
     [onConversation, onGoalChange, onLaunchChange],
   );
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  // A draft waits per chat while the user is in another chat or another
+  // part of the app (until the app quits).
+  const draftKey = `${variant}:${targetKey}`;
+  const [draft, setDraft] = useState(() => keptDrafts.get(draftKey) ?? "");
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
+  const draftKeyNow = useRef(draftKey);
+  useEffect(() => {
+    if (draftKeyNow.current === draftKey) return;
+    keepDraft(draftKeyNow.current, draftNow.current);
+    draftKeyNow.current = draftKey;
+    setDraft(keptDrafts.get(draftKey) ?? "");
+  }, [draftKey]);
+  useEffect(() => () => keepDraft(draftKeyNow.current, draftNow.current), []);
   // The top-level conversation's files are its own; a project's are the
   // project's documents.
-  const attachments = useAttachments(scope);
+  const attachments = useAttachments(scope, draftKey);
   const [sending, setSending] = useState(false);
   // The screenshot button shows where the window can be captured; while it
   // is, the assistant hides, so the image is only the app.
@@ -555,10 +576,6 @@ export function ChatView({
     setOrders(new Map());
     void load();
   }, [load, setConversation]);
-  // A page's message is for the chat it was written in.
-  useEffect(() => {
-    if (page) setDraft("");
-  }, [page, targetKey]);
 
   const running = conversation?.status === "running";
   // Quickly while it answers; slowly otherwise, for the turns that project
