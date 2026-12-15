@@ -610,7 +610,10 @@ mod tests {
     fn a_failing_production_build_says_so() {
         let reason = production_failure("service \"web\" exited with code 1");
         assert!(reason.contains("compose.yaml alone"), "{reason}");
-        assert!(reason.ends_with("service \"web\" exited with code 1"), "{reason}");
+        assert!(
+            reason.ends_with("service \"web\" exited with code 1"),
+            "{reason}"
+        );
         assert!(production_failure("").ends_with("does not."));
     }
 

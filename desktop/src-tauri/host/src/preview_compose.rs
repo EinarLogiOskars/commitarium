@@ -158,7 +158,9 @@ fn find_root_file(checkout: &Path, names: &[&str]) -> Result<Option<PathBuf>, St
         let candidate = checkout.join(name);
         match fs::symlink_metadata(&candidate) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(format!("the root Compose file {name} cannot be a symbolic link"));
+                return Err(format!(
+                    "the root Compose file {name} cannot be a symbolic link"
+                ));
             }
             Ok(metadata) if metadata.is_file() => {
                 let resolved = candidate

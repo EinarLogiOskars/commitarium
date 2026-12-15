@@ -9,7 +9,7 @@ use crate::events::Events;
 use crate::{docker, preview_compose};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -512,6 +512,9 @@ impl PreviewManager {
 /// Set once the host serves a server's apps through its gateway, over HTTPS.
 static DEPLOYMENTS_BEHIND_GATEWAY: AtomicBool = AtomicBool::new(false);
 
+/// The deployments whose new version is being built, by registry key.
+static PREBUILDING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
 /// Tells deployments they are a server's real app, served over HTTPS through
 /// the gateway, from now on.
 #[cfg(unix)]
@@ -655,7 +658,6 @@ pub async fn start_preview(
         preview_compose::Build::Development
     };
     let owned = manager.clone();
-    stop_project(&events, owned.clone(), &key).await?;
     let status = PreviewStatus {
         project_id: project_id.clone(),
         target,
@@ -665,10 +667,88 @@ pub async fn start_preview(
         error: None,
         services: Vec::new(),
     };
-    let generation = owned.begin(&key, status.clone())?;
-    events.publish(STATUS_EVENT, &status);
+    // A deployment first builds the new version while the old one keeps
+    // serving, and replaces it only once that build succeeded
+    // (PRODUCTION_BUILDS_PLAN.md, P4). A preview is replaced at once.
+    let prebuild = match (&source, deployment) {
+        (PreviewSource::Canonical(handoff), true) => Some((
+            handoff.source.repository.clone(),
+            handoff.source.head_commit_id.clone(),
+        )),
+        _ => None,
+    };
+    let begun = match &prebuild {
+        None => {
+            stop_project(&events, owned.clone(), &key).await?;
+            let generation = owned.begin(&key, status.clone())?;
+            events.publish(STATUS_EVENT, &status);
+            Some(generation)
+        }
+        Some(_)
+            if !PREBUILDING
+                .lock()
+                .map_err(|_| "deploy state is unavailable")?
+                .insert(key.clone()) =>
+        {
+            // This deployment is already being built; that build goes on.
+            return Ok(status);
+        }
+        Some(_) => None,
+    };
     let task_events = events.clone();
+    let task_status = status.clone();
     crate::runtime::spawn(async move {
+        let generation = match (begun, prebuild) {
+            (Some(generation), _) => generation,
+            (None, Some((repository, commit))) => {
+                let built = {
+                    let compose_id = compose_id.clone();
+                    let run = run.clone();
+                    crate::runtime::spawn_blocking(move || {
+                        prebuild_deployment(
+                            &repository,
+                            &commit,
+                            &compose_id,
+                            run.as_ref(),
+                            runs_as,
+                        )
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("the deploy build stopped unexpectedly".into()))
+                };
+                let begun = match built {
+                    Ok(()) => match stop_project(&task_events, owned.clone(), &key).await {
+                        Ok(()) => owned.begin(&key, task_status.clone()),
+                        Err(error) => Err(error),
+                    },
+                    Err(error) => Err(error),
+                };
+                if let Ok(mut building) = PREBUILDING.lock() {
+                    building.remove(&key);
+                }
+                match begun {
+                    Ok(generation) => {
+                        task_events.publish(STATUS_EVENT, &task_status);
+                        generation
+                    }
+                    Err(error) => {
+                        // The old version keeps serving; the failed deploy is
+                        // reported like any other.
+                        eprintln!("[deploy] {project_id}: {error}");
+                        let failed = PreviewStatus {
+                            state: PreviewState::Failed,
+                            error: Some(bounded(&format!(
+                                "The new version did not build, so the running one was kept: {error}"
+                            ))),
+                            ..task_status
+                        };
+                        report_failure(&client, &failed).await;
+                        return;
+                    }
+                }
+            }
+            (None, None) => return,
+        };
         let launch_events = task_events.clone();
         let launch_manager = owned.clone();
         let launch_key = key.clone();
@@ -1042,6 +1122,50 @@ async fn cleanup_preview_data(
     })
     .await
     .map_err(|_| "preview data cleanup task stopped unexpectedly".to_string())?
+}
+
+/// Builds a deployment's new version, its production images under the
+/// deployment's own Compose project, without touching the running one. The
+/// start that follows finds them in the build cache.
+fn prebuild_deployment(
+    repository: &Repository,
+    commit: &str,
+    compose_id: &str,
+    run: Option<&RunConfig>,
+    runs_as: preview_compose::RunsAs,
+) -> Result<(), String> {
+    let root = prepare_commit_source(repository, commit)?;
+    let built = (|| {
+        let configured = run.map(|run| preview_compose::OpenTarget {
+            service: run.open.service.clone(),
+            port: run.open.port,
+        });
+        let prepared = preview_compose::normalize_and_rewrite(
+            &root.join("source"),
+            compose_id,
+            configured.as_ref(),
+            None,
+            runs_as,
+            preview_compose::Build::Production,
+        )?;
+        let runtime = ComposeRuntime {
+            project_name: prepared.project_name.clone(),
+            compose_file: root.join("build.compose.json"),
+            environment_file: root.join("build.env"),
+            source_root: root.clone(),
+        };
+        preview_compose::write_rewritten(&prepared, &runtime.compose_file)?;
+        fs::write(&runtime.environment_file, [])
+            .map_err(|e| format!("write isolated build environment file: {e}"))?;
+        compose_capture(
+            &runtime,
+            &["--progress", "plain", "build"],
+            "build the new version",
+        )
+        .map(|_| ())
+    })();
+    remove_source(&root);
+    built
 }
 
 #[allow(clippy::too_many_arguments)]
