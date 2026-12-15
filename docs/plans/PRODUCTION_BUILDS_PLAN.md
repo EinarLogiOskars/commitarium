@@ -1,7 +1,8 @@
 # Production Builds for Deployments: Implementation Plan
 
 **Status:** proposal written 2026-12-15, after Our Week was found serving a
-development build on the homelab. Planned for 0.21.0. Not started.
+development build on the homelab. Open questions answered the same day, as
+proposed. Planned for 0.21.0. Not started.
 
 A deployed app should serve a production build: built output, no dev server,
 no live reload, no source folders mounted in. The preview should keep
@@ -101,17 +102,11 @@ What goes where:
 - Until an app has moved, its deployment behaves as today, because its
   single file is still loaded alone.
 
-## Open questions
+## Decided (2026-12-15)
 
-1. **The override's name:** `compose.override.yaml` (Docker's convention,
-   and `docker compose up` picks it up) or `compose.preview.yaml` (says what
-   it is for, but plain `docker compose up` would then run production).
-   The proposal uses `compose.override.yaml`.
-2. **Hard rule or reviewer rule:** should a deployment refuse a
-   `compose.yaml` that bind-mounts repository folders? That would catch most
-   dev setups for certain, but an app that has not moved over yet would stop
-   deploying. The proposal keeps it as a reviewer rule.
-3. **Is P3 worth its build time?** The alternative is to check production
-   only at deploy time, which P4 already makes safe, since a failed build
-   keeps the old app. P3 catches the failure earlier, before the work order
-   merges.
+1. **The override's name** is `compose.override.yaml`: Docker's convention,
+   so plain `docker compose up` still runs development mode.
+2. **Bind mounts in `compose.yaml`** are a reviewer rule, not a hard refusal,
+   so an app that has not moved over yet keeps deploying.
+3. **P3 stays:** the production stack is checked before the work merges, as
+   well as built first at deploy time (P4).
