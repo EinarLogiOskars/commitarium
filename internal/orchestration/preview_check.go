@@ -80,7 +80,7 @@ func previewCheckGuidance(check previewcheck.Check) string {
 	}
 	return "Commitarium's preview check built and started the app's compose setup for your published commit " +
 		check.CommitID + " in an isolated copy on the user's computer, and it failed: " + plain + ".\n\n" +
-		technical + "\n\nFix the compose file, Dockerfiles, or app so every service builds, starts, and stays up, " +
+		technical + "\n\nFix the compose files (compose.yaml is the production build that gets deployed, compose.override.yaml adds development for the preview), Dockerfiles, or app so every service builds, starts, and stays up, " +
 		"healthchecks pass, and the open target answers HTTP, keeping the preview rules. Do not rebuild or " +
 		"emulate the containers by hand to check it, and do not stop because you cannot run Docker: commit the " +
 		"fix, publish it to the same pull request, and finish the turn as before. Commitarium checks the new " +

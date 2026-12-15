@@ -9,7 +9,7 @@ use crate::events::Events;
 use crate::{docker, preview_compose};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -301,6 +301,10 @@ struct PreviewRecord {
     generation: u64,
     runtime: Option<ComposeRuntime>,
     logs: VecDeque<String>,
+    /// While a deployment's new version builds, the version still serving:
+    /// its status, with its stack kept in `runtime` (PRODUCTION_BUILDS_PLAN.md,
+    /// P4). A stop takes it down like any running stack.
+    kept: Option<PreviewStatus>,
 }
 
 struct StoppedPreview {
@@ -350,9 +354,90 @@ impl PreviewManager {
                 generation,
                 runtime: None,
                 logs: VecDeque::new(),
+                kept: None,
             },
         );
         Ok(generation)
+    }
+
+    /// Begins a deployment's new version while the one serving keeps
+    /// running: its stack stays in the record until the new version is built.
+    fn begin_keeping(&self, key: &str, status: PreviewStatus) -> Result<u64, String> {
+        let mut registry = self
+            .inner
+            .lock()
+            .map_err(|_| "preview state is unavailable")?;
+        registry.generation += 1;
+        let generation = registry.generation;
+        let (runtime, kept) = match registry.projects.remove(key) {
+            Some(mut old) => {
+                let kept = if old.status.state == PreviewState::Running {
+                    Some(old.status)
+                } else {
+                    old.kept.take()
+                };
+                (old.runtime.take(), kept)
+            }
+            None => (None, None),
+        };
+        // Only a stack that is serving is kept; anything else is replaced.
+        let (runtime, kept) = match kept {
+            Some(kept) => (runtime, Some(kept)),
+            None => {
+                if let Some(runtime) = runtime {
+                    std::thread::spawn(move || {
+                        let _ = compose_down(&runtime, false, false);
+                        remove_source(&runtime.source_root);
+                    });
+                }
+                (None, None)
+            }
+        };
+        registry.projects.insert(
+            key.to_string(),
+            PreviewRecord {
+                status,
+                generation,
+                runtime,
+                logs: VecDeque::new(),
+                kept,
+            },
+        );
+        Ok(generation)
+    }
+
+    /// The kept stack, once the new version is built and replaces it.
+    fn take_kept(&self, key: &str, generation: u64) -> Option<ComposeRuntime> {
+        let mut registry = self.inner.lock().ok()?;
+        let record = registry.projects.get_mut(key)?;
+        if record.generation != generation || record.status.state != PreviewState::Starting {
+            return None;
+        }
+        record.kept.take()?;
+        record.runtime.take()
+    }
+
+    /// Puts the kept version back when the new one did not build: it is
+    /// serving again, and the failure is the new version's alone. Answers its
+    /// status and stack, and the new version's failure to report.
+    fn reinstate(
+        &self,
+        key: &str,
+        generation: u64,
+        fallback: &str,
+    ) -> Option<(PreviewStatus, ComposeRuntime, PreviewStatus)> {
+        let mut registry = self.inner.lock().ok()?;
+        let record = registry.projects.get_mut(key)?;
+        if record.generation != generation || record.status.state != PreviewState::Starting {
+            return None;
+        }
+        let runtime = record.runtime.clone()?;
+        let kept = record.kept.take()?;
+        let mut failed = record.status.clone();
+        failed.state = PreviewState::Failed;
+        failed.error = Some(bounded(&recent_detail(&record.logs, fallback)));
+        record.status = kept.clone();
+        Some((kept, runtime, failed))
     }
 
     fn status(&self, project_id: &str) -> Result<Option<PreviewStatus>, String> {
@@ -441,26 +526,7 @@ impl PreviewManager {
         if record.generation != generation || record.status.state == PreviewState::Stopped {
             return None;
         }
-        let detail = if record.logs.is_empty() {
-            fallback.to_string()
-        } else {
-            let recent = record
-                .logs
-                .iter()
-                .rev()
-                .take(20)
-                .cloned()
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join("\n");
-            if recent.contains(fallback) {
-                recent
-            } else {
-                format!("{fallback}\n\n{recent}")
-            }
-        };
+        let detail = recent_detail(&record.logs, fallback);
         // A container that stopped says why in its own log, which is gone
         // once the stack is taken down: it leads the error.
         let stopped = stopped_services(&services);
@@ -488,6 +554,7 @@ impl PreviewManager {
         record.status.urls.clear();
         record.status.error = None;
         record.status.services.clear();
+        record.kept = None;
         Ok(Some(StoppedPreview {
             status: record.status.clone(),
             runtime: record.runtime.take(),
@@ -511,9 +578,6 @@ impl PreviewManager {
 
 /// Set once the host serves a server's apps through its gateway, over HTTPS.
 static DEPLOYMENTS_BEHIND_GATEWAY: AtomicBool = AtomicBool::new(false);
-
-/// The deployments whose new version is being built, by registry key.
-static PREBUILDING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Tells deployments they are a server's real app, served over HTTPS through
 /// the gateway, from now on.
@@ -658,6 +722,11 @@ pub async fn start_preview(
         preview_compose::Build::Development
     };
     let owned = manager.clone();
+    // A deployment's serving version keeps running until the new one is
+    // built (PRODUCTION_BUILDS_PLAN.md, P4); a preview is replaced at once.
+    if !deployment {
+        stop_project(&events, owned.clone(), &key).await?;
+    }
     let status = PreviewStatus {
         project_id: project_id.clone(),
         target,
@@ -667,88 +736,14 @@ pub async fn start_preview(
         error: None,
         services: Vec::new(),
     };
-    // A deployment first builds the new version while the old one keeps
-    // serving, and replaces it only once that build succeeded
-    // (PRODUCTION_BUILDS_PLAN.md, P4). A preview is replaced at once.
-    let prebuild = match (&source, deployment) {
-        (PreviewSource::Canonical(handoff), true) => Some((
-            handoff.source.repository.clone(),
-            handoff.source.head_commit_id.clone(),
-        )),
-        _ => None,
+    let generation = if deployment {
+        owned.begin_keeping(&key, status.clone())?
+    } else {
+        owned.begin(&key, status.clone())?
     };
-    let begun = match &prebuild {
-        None => {
-            stop_project(&events, owned.clone(), &key).await?;
-            let generation = owned.begin(&key, status.clone())?;
-            events.publish(STATUS_EVENT, &status);
-            Some(generation)
-        }
-        Some(_)
-            if !PREBUILDING
-                .lock()
-                .map_err(|_| "deploy state is unavailable")?
-                .insert(key.clone()) =>
-        {
-            // This deployment is already being built; that build goes on.
-            return Ok(status);
-        }
-        Some(_) => None,
-    };
+    events.publish(STATUS_EVENT, &status);
     let task_events = events.clone();
-    let task_status = status.clone();
     crate::runtime::spawn(async move {
-        let generation = match (begun, prebuild) {
-            (Some(generation), _) => generation,
-            (None, Some((repository, commit))) => {
-                let built = {
-                    let compose_id = compose_id.clone();
-                    let run = run.clone();
-                    crate::runtime::spawn_blocking(move || {
-                        prebuild_deployment(
-                            &repository,
-                            &commit,
-                            &compose_id,
-                            run.as_ref(),
-                            runs_as,
-                        )
-                    })
-                    .await
-                    .unwrap_or_else(|_| Err("the deploy build stopped unexpectedly".into()))
-                };
-                let begun = match built {
-                    Ok(()) => match stop_project(&task_events, owned.clone(), &key).await {
-                        Ok(()) => owned.begin(&key, task_status.clone()),
-                        Err(error) => Err(error),
-                    },
-                    Err(error) => Err(error),
-                };
-                if let Ok(mut building) = PREBUILDING.lock() {
-                    building.remove(&key);
-                }
-                match begun {
-                    Ok(generation) => {
-                        task_events.publish(STATUS_EVENT, &task_status);
-                        generation
-                    }
-                    Err(error) => {
-                        // The old version keeps serving; the failed deploy is
-                        // reported like any other.
-                        eprintln!("[deploy] {project_id}: {error}");
-                        let failed = PreviewStatus {
-                            state: PreviewState::Failed,
-                            error: Some(bounded(&format!(
-                                "The new version did not build, so the running one was kept: {error}"
-                            ))),
-                            ..task_status
-                        };
-                        report_failure(&client, &failed).await;
-                        return;
-                    }
-                }
-            }
-            (None, None) => return,
-        };
         let launch_events = task_events.clone();
         let launch_manager = owned.clone();
         let launch_key = key.clone();
@@ -1124,50 +1119,6 @@ async fn cleanup_preview_data(
     .map_err(|_| "preview data cleanup task stopped unexpectedly".to_string())?
 }
 
-/// Builds a deployment's new version, its production images under the
-/// deployment's own Compose project, without touching the running one. The
-/// start that follows finds them in the build cache.
-fn prebuild_deployment(
-    repository: &Repository,
-    commit: &str,
-    compose_id: &str,
-    run: Option<&RunConfig>,
-    runs_as: preview_compose::RunsAs,
-) -> Result<(), String> {
-    let root = prepare_commit_source(repository, commit)?;
-    let built = (|| {
-        let configured = run.map(|run| preview_compose::OpenTarget {
-            service: run.open.service.clone(),
-            port: run.open.port,
-        });
-        let prepared = preview_compose::normalize_and_rewrite(
-            &root.join("source"),
-            compose_id,
-            configured.as_ref(),
-            None,
-            runs_as,
-            preview_compose::Build::Production,
-        )?;
-        let runtime = ComposeRuntime {
-            project_name: prepared.project_name.clone(),
-            compose_file: root.join("build.compose.json"),
-            environment_file: root.join("build.env"),
-            source_root: root.clone(),
-        };
-        preview_compose::write_rewritten(&prepared, &runtime.compose_file)?;
-        fs::write(&runtime.environment_file, [])
-            .map_err(|e| format!("write isolated build environment file: {e}"))?;
-        compose_capture(
-            &runtime,
-            &["--progress", "plain", "build"],
-            "build the new version",
-        )
-        .map(|_| ())
-    })();
-    remove_source(&root);
-    built
-}
-
 #[allow(clippy::too_many_arguments)]
 fn launch_preview(
     events: Events,
@@ -1238,6 +1189,26 @@ fn launch_preview(
         runs_as,
         build,
     ) {
+        // The stack remembers what the preview opens, which can be a port
+        // only the development override publishes; the production file then
+        // opens what it declares itself.
+        Err(error)
+            if build == preview_compose::Build::Production
+                && configured.is_some()
+                && error.contains("preview open") =>
+        {
+            preview_compose::normalize_and_rewrite(
+                &source,
+                &compose_id,
+                None,
+                accounts_file.as_deref(),
+                runs_as,
+                build,
+            )
+        }
+        prepared => prepared,
+    };
+    let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             fail_preview(&events, &manager, &project_id, generation, &error, None);
@@ -1270,6 +1241,38 @@ fn launch_preview(
         environment_file,
         source_root: root,
     };
+    // A deployment builds its new version while the serving one keeps
+    // running, and replaces it only once built (PRODUCTION_BUILDS_PLAN.md,
+    // P4). The start below then finds the images in the build cache.
+    if build == preview_compose::Build::Production {
+        manager.append_log(
+            &project_id,
+            generation,
+            "[deploy] Building the new version; the running one keeps serving until it is built."
+                .into(),
+        );
+        if let Err(error) = compose_stream(
+            &runtime,
+            &manager,
+            &project_id,
+            generation,
+            &["--progress", "plain", "build"],
+            "the new version did not build",
+        ) {
+            fail_preview(&events, &manager, &project_id, generation, &error, None);
+            remove_source(&runtime.source_root);
+            return None;
+        }
+        if !manager.active(&project_id, generation, PreviewState::Starting) {
+            // Stopped, or a newer deploy took over, while this one built.
+            remove_source(&runtime.source_root);
+            return None;
+        }
+        if let Some(serving) = manager.take_kept(&project_id, generation) {
+            let _ = compose_down(&serving, false, false);
+            remove_source(&serving.source_root);
+        }
+    }
     if !manager.attach(&project_id, generation, runtime.clone()) {
         remove_source(&runtime.source_root);
         return None;
@@ -1339,7 +1342,7 @@ fn launch_preview(
         );
         // A target inferred from the Compose file is reported back so the
         // stack remembers it.
-        run.is_none().then_some(open)
+        (run.is_none() && build == preview_compose::Build::Development).then_some(open)
     } else {
         let _ = compose_down(&runtime, false, false);
         remove_source(&runtime.source_root);
@@ -1533,8 +1536,28 @@ fn compose_stream_up(
     project_id: &str,
     generation: u64,
 ) -> Result<(), String> {
+    compose_stream(
+        runtime,
+        manager,
+        project_id,
+        generation,
+        &["--progress", "plain", "up", "-d", "--build"],
+        "start preview stack failed; see preview logs for details",
+    )
+}
+
+/// Runs a Compose command with its output in the preview's log; `failure`
+/// is the error when it fails, and the log's last lines say why.
+fn compose_stream(
+    runtime: &ComposeRuntime,
+    manager: &PreviewManager,
+    project_id: &str,
+    generation: u64,
+    args: &[&str],
+    failure: &str,
+) -> Result<(), String> {
     let mut child = compose_command(runtime)
-        .args(["--progress", "plain", "up", "-d", "--build"])
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1558,7 +1581,7 @@ fn compose_stream_up(
     if status.success() {
         Ok(())
     } else {
-        Err("start preview stack failed; see preview logs for details".into())
+        Err(failure.into())
     }
 }
 
@@ -1678,6 +1701,28 @@ fn watch_stack(
         report_down(&project_id);
         return;
     });
+}
+
+/// Why something failed: the fallback, with the last lines of the log.
+fn recent_detail(logs: &VecDeque<String>, fallback: &str) -> String {
+    if logs.is_empty() {
+        return fallback.to_string();
+    }
+    let recent = logs
+        .iter()
+        .rev()
+        .take(20)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if recent.contains(fallback) {
+        recent
+    } else {
+        format!("{fallback}\n\n{recent}")
+    }
 }
 
 /// Tells the coordinator that a deployment that ran has failed, so work
@@ -1853,6 +1898,26 @@ fn fail_preview(
     error: &str,
     fallback_runtime: Option<ComposeRuntime>,
 ) {
+    // A deployment's new version that fails before it replaced the serving
+    // one leaves that one serving; the failure is reported as the new
+    // version's (PRODUCTION_BUILDS_PLAN.md, P4).
+    if let Some((kept, runtime, failed)) = manager.reinstate(project_id, generation, error) {
+        events.publish(STATUS_EVENT, &kept);
+        if let Some(open) = kept.urls.iter().find(|url| url.open) {
+            watch_stack(
+                events.clone(),
+                manager.clone(),
+                project_id.to_string(),
+                generation,
+                runtime,
+                open.service.clone(),
+            );
+        }
+        crate::runtime::spawn(async move {
+            report_failure(&reqwest::Client::new(), &failed).await;
+        });
+        return;
+    }
     // Why a container stopped is in its own log, not in the build output.
     let services = manager
         .runtime(project_id, generation)
@@ -2292,6 +2357,89 @@ mod tests {
         assert!(status(PreviewState::Running).is_up());
         assert!(!status(PreviewState::Failed).is_up());
         assert!(!status(PreviewState::Stopped).is_up());
+    }
+
+    fn deployment(commit: &str, state: PreviewState) -> PreviewStatus {
+        PreviewStatus {
+            project_id: "prj_todo".into(),
+            target: PreviewTarget::Deployment { commit_id: None },
+            commit_id: commit.into(),
+            state,
+            urls: vec![PreviewUrl {
+                service: "web".into(),
+                url: "http://127.0.0.1:49152".into(),
+                open: true,
+            }],
+            error: None,
+            services: Vec::new(),
+        }
+    }
+
+    fn stack(name: &str) -> ComposeRuntime {
+        ComposeRuntime {
+            project_name: name.into(),
+            compose_file: PathBuf::from("/nonexistent/compose.json"),
+            environment_file: PathBuf::from("/nonexistent/env"),
+            source_root: PathBuf::from("/nonexistent"),
+        }
+    }
+
+    /// A deployment's serving version stays while the new one builds, and
+    /// comes back when the new one does not build (PRODUCTION_BUILDS_PLAN.md,
+    /// P4).
+    #[test]
+    fn a_deploy_keeps_the_serving_version_until_the_new_one_is_built() {
+        let manager = PreviewManager::default();
+        let key = deployment_key("prj_todo").unwrap();
+        let first = manager
+            .begin(&key, deployment("aaa", PreviewState::Starting))
+            .unwrap();
+        assert!(manager.attach(&key, first, stack("serving")));
+        assert!(manager.running(&key, first, Vec::new()).is_some());
+
+        // The new version does not build: the serving one is back.
+        let second = manager
+            .begin_keeping(&key, deployment("bbb", PreviewState::Starting))
+            .unwrap();
+        let (kept, runtime, failed) = manager.reinstate(&key, second, "no build").unwrap();
+        assert_eq!(kept.commit_id(), "aaa");
+        assert_eq!(runtime.project_name, "serving");
+        assert_eq!(failed.commit_id(), "bbb");
+        assert_eq!(failed.state, PreviewState::Failed);
+        assert_eq!(manager.status(&key).unwrap().unwrap().commit_id(), "aaa");
+
+        // A newer deploy while one builds keeps the same serving version; it
+        // is handed over only once the newest is built.
+        let third = manager
+            .begin_keeping(&key, deployment("ccc", PreviewState::Starting))
+            .unwrap();
+        let fourth = manager
+            .begin_keeping(&key, deployment("ddd", PreviewState::Starting))
+            .unwrap();
+        assert!(manager.take_kept(&key, third).is_none());
+        assert_eq!(
+            manager.take_kept(&key, fourth).unwrap().project_name,
+            "serving"
+        );
+        assert!(manager.reinstate(&key, fourth, "late").is_none());
+    }
+
+    #[test]
+    fn stopping_a_deploy_that_builds_takes_the_serving_version_down() {
+        let manager = PreviewManager::default();
+        let key = deployment_key("prj_todo").unwrap();
+        let first = manager
+            .begin(&key, deployment("aaa", PreviewState::Starting))
+            .unwrap();
+        assert!(manager.attach(&key, first, stack("serving")));
+        manager.running(&key, first, Vec::new()).unwrap();
+        let building = manager
+            .begin_keeping(&key, deployment("bbb", PreviewState::Starting))
+            .unwrap();
+        let stopped = manager.stop(&key).unwrap().unwrap();
+        assert_eq!(stopped.runtime.unwrap().project_name, "serving");
+        assert!(!manager.active(&key, building, PreviewState::Starting));
+        assert!(manager.take_kept(&key, building).is_none());
     }
 
     #[test]
