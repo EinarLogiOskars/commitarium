@@ -34,9 +34,10 @@ const (
 
 // previewRules are the rules a preview's compose file must follow. They match
 // the desktop's preview validation.
-const previewRules = `- Put one compose file at the repository root (compose.yaml), with one service per part the app needs (for example frontend, API, database). Servers listen on 0.0.0.0. The app opens over plain http://127.0.0.1 in a WebKit window that frames it, where Secure cookies are dropped; Commitarium sets COMMITARIUM_PREVIEW=1 in every preview container. When it is set, sign-in cookies must work over plain http (SameSite=Lax, not Secure, no __Host- or __Secure- names); production keeps its own settings.
-- Run the app for development with live reload: start dev servers that reload on change (for example Vite's dev server, uvicorn --reload, nodemon) and bind-mount the source folders they watch (for example ./frontend/src:/app/src). Do not mount over dependency folders such as node_modules.
-- Keep data in named volumes. The same compose file also runs the real app, as a separate stack whose volumes are kept across updates.
+const previewRules = `- Put two compose files at the repository root. compose.yaml runs the production build, with one service per part the app needs (for example frontend, API, database); it is what gets deployed. compose.override.yaml adds development on top of it, and Commitarium's preview (and plain ` + "`docker compose up`" + `) loads both. Servers listen on 0.0.0.0. The app opens over plain http://127.0.0.1 in a WebKit window that frames it, where Secure cookies are dropped; Commitarium sets COMMITARIUM_PREVIEW=1 in every container it serves over plain http (the preview, and the real app on the user's own computer). When it is set, sign-in cookies must work over plain http (SameSite=Lax, not Secure, no __Host- or __Secure- names); production keeps its own settings.
+- compose.yaml builds each image and serves the built output (for example vite build served by a static server or vite preview, node on the built server, uvicorn without --reload): no dev servers, no watch mode, no bind mounts of the source. Use a Dockerfile production stage (build target) for it.
+- compose.override.yaml runs the app for development with live reload: it overrides command (and the build target if needed) to start dev servers that reload on change (for example Vite's dev server, uvicorn --reload, nodemon) and bind-mounts the source folders they watch (for example ./frontend/src:/app/src). Do not mount over dependency folders such as node_modules. Never use COMMITARIUM_PREVIEW to choose between development and production; which files run decides that.
+- Keep data in named volumes. The real app runs compose.yaml alone, as a separate stack whose volumes are kept across updates.
 - When COMMITARIUM_TEST_ACCOUNTS is set, it names a read-only JSON file of test logins ({"accounts":[{"username","password","role","label"}],"domain":"commitarium.test"}). An app with sign-in seeds them on every start: create missing accounts, set each one's password and role, and remove accounts at that domain that are no longer listed; touch nothing else. Never commit the file or log its contents.
 - Bind mounts, build contexts, and Dockerfiles stay inside the repository. No privileged mode, host networking, added capabilities, devices, secrets, env_file, or external volumes or networks. Every environment variable has an explicit value.
 - The frontend reaches the API through a relative-path dev proxy (for example /api), not a hardcoded localhost port.
@@ -46,7 +47,7 @@ const previewRules = `- Put one compose file at the repository root (compose.yam
     port: <its container port>`
 
 func previewSetupDescription() string {
-	return "Add a compose file that runs this project for Commitarium's preview and for `docker compose up`.\n\n" +
+	return "Add compose files that run this project: compose.yaml for the deployed production build, and compose.override.yaml for Commitarium's preview and `docker compose up` in development.\n\n" +
 		previewRules + "\n- Mention in the README that `docker compose up` runs the project locally."
 }
 
