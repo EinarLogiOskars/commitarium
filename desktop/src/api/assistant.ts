@@ -56,6 +56,7 @@ export type AssistantActionType =
   | "continue_work_order"
   | "recover_work_order"
   | "close_work_order"
+  | "link_work_orders"
   | "create_app"
   | "plan_project"
   | "set_up_preview"
@@ -158,6 +159,8 @@ export interface AssistantAction {
   /** For a work order to create or start: the work order ID, or the title of
    * another action, it waits for; it starts once that has merged. */
   after?: string;
+  /** For link_work_orders: existing work orders and what each builds on. */
+  links?: { work_order_id: string; builds_on: string[] }[];
   /** applying: the server's host is applying it, or will once it runs. */
   status: "proposed" | "applied" | "dismissed" | "failed" | "applying";
   premium?: string[];

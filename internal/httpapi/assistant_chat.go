@@ -656,6 +656,8 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			return
 		}
 		result, ok = fmt.Sprintf("Closed “%s”.", closed.Title), true
+	case featureartifact.AssistantLinkWorkOrders:
+		result, ok = api.applyLinkWorkOrders(w, r, target, action)
 	case featureartifact.AssistantStartAutopilot:
 		if _, err := api.conversations.StartGoal(r.Context(), scope, action.Priority); errors.Is(err, conversations.ErrNothingLeft) {
 			// Everything it would finish is done: the card settles, the

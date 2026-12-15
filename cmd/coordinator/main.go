@@ -497,6 +497,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 				},
 				Guide:    modelGuide,
 				Blockers: executionStore,
+				BuildsOn: coordinatordatabase.NewBuildsOnStore(db).BuildsOnByProject,
 			},
 			Workers: func(agentID string) (workerhttp.Service, error) { return agentWorkers.Client(agentID) },
 			ActivityStreams: func(

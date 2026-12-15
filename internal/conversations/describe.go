@@ -94,7 +94,43 @@ type StateDescriber struct {
 	// Facts, when set, says what a project still lacks to run, as plain
 	// facts (Watcher.Facts, ADR-041).
 	Facts func(ctx context.Context, scope string) []string
-	Now   func() time.Time
+	// BuildsOn, when set, reads what each of a project's work orders builds
+	// on, by work order ID, each entry an ID or a title (TECH_TREE_PLAN.md).
+	BuildsOn func(ctx context.Context, projectID string) (map[string][]string, error)
+	Now      func() time.Time
+}
+
+// buildsOn answers what each work order builds on, as IDs of the project's
+// work orders; nil when it cannot be read.
+func (describer StateDescriber) buildsOn(ctx context.Context, projectID string, features []feature.Feature) map[string][]string {
+	if describer.BuildsOn == nil {
+		return nil
+	}
+	stored, err := describer.BuildsOn(ctx, projectID)
+	if err != nil {
+		return nil
+	}
+	byID, byTitle := map[string]bool{}, map[string]string{}
+	for _, item := range features {
+		byID[item.ID] = true
+		title := strings.ToLower(strings.TrimSpace(item.Title))
+		if _, taken := byTitle[title]; !taken {
+			byTitle[title] = item.ID
+		}
+	}
+	resolved := map[string][]string{}
+	for id, entries := range stored {
+		for _, entry := range entries {
+			target := entry
+			if !byID[target] {
+				target = byTitle[strings.ToLower(strings.TrimSpace(entry))]
+			}
+			if target != "" && target != id && !slices.Contains(resolved[id], target) {
+				resolved[id] = append(resolved[id], target)
+			}
+		}
+	}
+	return resolved
 }
 
 // maxWorkOrders bounds the work orders listed for a project.
@@ -468,6 +504,7 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 		}
 	}
 
+	builds := describer.buildsOn(ctx, current.ID, features)
 	builder.WriteString("\n### Work orders (newest first)\n")
 	sort.Slice(features, func(i, j int) bool { return features[i].UpdatedAt.After(features[j].UpdatedAt) })
 	listed := 0
@@ -490,12 +527,20 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 		} else if !linked[item.ID] {
 			outside = " — outside the vision"
 		}
-		builder.WriteString(fmt.Sprintf("- %s %q (%s, %s): %s, steps %s, %s%s%s\n",
+		on := ""
+		if entries := builds[item.ID]; len(entries) > 0 {
+			on = ", builds on " + strings.Join(entries, ", ")
+		}
+		builder.WriteString(fmt.Sprintf("- %s %q (%s, %s): %s, steps %s, %s%s%s%s\n",
 			kind, item.Title, item.ID, creatorNote(item), item.State, stepsName(item.Steps),
-			agentsNote(item), outside, describer.runNote(ctx, item)))
+			agentsNote(item), on, outside, describer.runNote(ctx, item)))
 	}
 	if listed == 0 {
 		builder.WriteString("- none yet\n")
+	}
+	if builds != nil && len(builds) == 0 && listed > 2 {
+		builder.WriteString("None of these work orders records what it builds on (they were made before that was kept), " +
+			"so the Work graph draws them all side by side. link_work_orders fills it in.\n")
 	}
 }
 

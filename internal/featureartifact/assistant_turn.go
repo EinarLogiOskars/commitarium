@@ -66,6 +66,10 @@ const (
 	// AssistantCloseWorkOrder ends a work order without merging it, keeping
 	// its history: a duplicate, or work the user no longer wants.
 	AssistantCloseWorkOrder AssistantActionType = "close_work_order"
+	// AssistantLinkWorkOrders records what existing work orders build on
+	// (Links), for work made before builds_on was kept: the Work graph then
+	// draws it as a tree (TECH_TREE_PLAN.md).
+	AssistantLinkWorkOrders AssistantActionType = "link_work_orders"
 	// AssistantCreateApp creates a new app at the top level: a project used
 	// as an app, named by Title and built from Description, the card's
 	// summary, and AppBrief, all the assistant gathered (APPS_PLAN.md,
@@ -302,6 +306,9 @@ type AssistantAction struct {
 	// assistant's other actions. It starts only once each has merged, and
 	// the Work graph draws it under them (TECH_TREE_PLAN.md, T1).
 	BuildsOn []string `json:"builds_on,omitempty"`
+	// Links, for link_work_orders, are existing work orders and what each
+	// builds on.
+	Links []WorkOrderLinks `json:"links,omitempty"`
 	// Helper, for answer_helper, names the helper that asked; for a card
 	// from a helper's result, the helper that proposed it.
 	Helper string `json:"helper"`
@@ -381,6 +388,16 @@ type AssistantAction struct {
 
 // AppAddress is an address under one of the server's domains: Name is empty
 // for the domain itself.
+// WorkOrderLinks is one existing work order and the work orders in its own
+// project it builds on, by ID or exact title; empty clears them.
+type WorkOrderLinks struct {
+	WorkOrderID string   `json:"work_order_id"`
+	BuildsOn    []string `json:"builds_on"`
+}
+
+// maxLinks bounds the work orders one link_work_orders names.
+const maxLinks = 100
+
 type AppAddress struct {
 	Domain string `json:"domain"`
 	Name   string `json:"name"`
@@ -537,6 +554,17 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 			}
 			*list = kept
 		}
+		for index := range action.Links {
+			link := &action.Links[index]
+			link.WorkOrderID = strings.TrimSpace(link.WorkOrderID)
+			kept := link.BuildsOn[:0:0]
+			for _, entry := range link.BuildsOn {
+				if entry = strings.TrimSpace(entry); entry != "" {
+					kept = append(kept, entry)
+				}
+			}
+			link.BuildsOn = kept
+		}
 		for index := range action.PlanItems {
 			item := &action.PlanItems[index]
 			item.Title, item.Description = strings.TrimSpace(item.Title), strings.TrimSpace(item.Description)
@@ -625,6 +653,9 @@ func (action AssistantAction) validate() error {
 	if len(action.BuildsOn) > 0 && action.Type != AssistantCreateWorkOrder && action.Type != AssistantStartWorkOrder {
 		return fmt.Errorf("builds_on is for create_work_order and start_work_order")
 	}
+	if len(action.Links) > 0 && action.Type != AssistantLinkWorkOrders {
+		return fmt.Errorf("links are for link_work_orders")
+	}
 	switch action.AfterWhen {
 	case "", AfterMerged, AfterDeployed:
 	default:
@@ -680,6 +711,23 @@ func (action AssistantAction) validate() error {
 	case AssistantCloseWorkOrder:
 		if action.WorkOrderID == "" {
 			return fmt.Errorf("closing needs a work order")
+		}
+	case AssistantLinkWorkOrders:
+		if len(action.Links) == 0 || len(action.Links) > maxLinks {
+			return fmt.Errorf("link_work_orders names from 1 to %d work orders", maxLinks)
+		}
+		for _, link := range action.Links {
+			if link.WorkOrderID == "" || len(link.WorkOrderID) > MaxStepTextBytes {
+				return fmt.Errorf("each link names a work order")
+			}
+			if len(link.BuildsOn) > MaxBuildsOn {
+				return fmt.Errorf("a work order builds on at most %d others", MaxBuildsOn)
+			}
+			for _, entry := range link.BuildsOn {
+				if len(entry) > MaxStepTextBytes {
+					return fmt.Errorf("a builds_on entry is too long")
+				}
+			}
 		}
 	case AssistantContinueWorkOrder:
 		if action.WorkOrderID == "" || len(action.Guidance) > MaxGoalBytes {

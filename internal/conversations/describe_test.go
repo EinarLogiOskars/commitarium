@@ -226,3 +226,27 @@ func TestABlockedRunShowsTheWholeBlocker(t *testing.T) {
 		}
 	}
 }
+
+// Each work order says what it builds on, by ID; a project where none does
+// is told link_work_orders can fill it in.
+func TestTheStateSaysWhatWorkBuildsOn(t *testing.T) {
+	work := []feature.Feature{
+		{ID: "fea_a", Title: "Storage", State: feature.StateReady},
+		{ID: "fea_b", Title: "Editor", State: feature.StateReady},
+		{ID: "fea_c", Title: "Search", State: feature.StateReady},
+	}
+	stored := map[string][]string{}
+	describer := StateDescriber{
+		Projects: projectsStub{}, Agents: agentsStub{}, Features: &featuresStub{features: work},
+		BuildsOn: func(context.Context, string) (map[string][]string, error) { return stored, nil },
+	}
+	state, err := describer.Describe(t.Context(), "prj_test")
+	if err != nil || !strings.Contains(state, "link_work_orders fills it in") {
+		t.Fatalf("state without builds_on:\n%s %v", state, err)
+	}
+	stored["fea_c"] = []string{"Editor", "fea_a"}
+	state, err = describer.Describe(t.Context(), "prj_test")
+	if err != nil || !strings.Contains(state, "builds on fea_b, fea_a") || strings.Contains(state, "link_work_orders fills") {
+		t.Fatalf("state with builds_on:\n%s %v", state, err)
+	}
+}

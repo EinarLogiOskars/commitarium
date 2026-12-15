@@ -1507,57 +1507,59 @@ function ActionCard({
                         : "Recover a work order"
                       : action.type === "close_work_order"
                         ? "Close a work order"
-                        : action.type === "create_app"
-                          ? `New app: ${action.title}`
-                          : action.type === "plan_project"
-                            ? `Plan a project: ${action.title}`
-                            : action.type === "set_up_preview"
-                              ? "Set up the app's preview"
-                              : action.type === "write_vision"
-                                ? "Write the vision"
-                                : action.type === "set_up_stack"
-                                  ? "Set up the stack"
-                                  : action.type === "answer_helper"
-                                    ? "Answer a question about the work"
-                                    : action.type === "write_brief"
-                                      ? "Write the brief for a work order"
-                                      : action.type === "accept_brief"
-                                        ? `Brief: ${action.title}`
-                                        : action.type === "design_stack"
-                                          ? "Design the stack"
-                                          : action.type === "apply_stack"
-                                            ? "Suggested stack"
-                                            : action.type === "research"
-                                              ? `Look up: ${action.title}`
-                                              : action.type === "delegate"
-                                                ? `Have a helper make: ${action.title}`
-                                                : action.type === "revise"
-                                                  ? "Change a file a helper made"
-                                                  : action.type === "build_plan"
-                                                    ? "Build it"
-                                                    : action.type === "deploy_app"
-                                                      ? action.domain
-                                                        ? `Deploy at ${deployAddress(action)}`
-                                                        : "Deploy the latest version"
-                                                      : SERVER_CARDS.has(action.type)
-                                                        ? serverCardQuestion(action)[0].replace(
-                                                            "?",
-                                                            "",
-                                                          )
-                                                        : action.type === "set_apps_page"
-                                                          ? appsPageQuestion(
-                                                              action.how,
-                                                              action.domain,
-                                                            ).replace("?", "")
-                                                          : action.type === "list_on_apps_page"
-                                                            ? action.how === "hide"
-                                                              ? "Hide this app on the apps page"
-                                                              : "List this app on the apps page"
-                                                            : action.type === "start_planning"
-                                                              ? "Plan it first"
-                                                              : action.type === "update_plan"
-                                                                ? "Update the plan"
-                                                                : "Switch models";
+                        : action.type === "link_work_orders"
+                          ? `Draw the work as a tree: link ${action.links?.length ?? 0} work orders`
+                          : action.type === "create_app"
+                            ? `New app: ${action.title}`
+                            : action.type === "plan_project"
+                              ? `Plan a project: ${action.title}`
+                              : action.type === "set_up_preview"
+                                ? "Set up the app's preview"
+                                : action.type === "write_vision"
+                                  ? "Write the vision"
+                                  : action.type === "set_up_stack"
+                                    ? "Set up the stack"
+                                    : action.type === "answer_helper"
+                                      ? "Answer a question about the work"
+                                      : action.type === "write_brief"
+                                        ? "Write the brief for a work order"
+                                        : action.type === "accept_brief"
+                                          ? `Brief: ${action.title}`
+                                          : action.type === "design_stack"
+                                            ? "Design the stack"
+                                            : action.type === "apply_stack"
+                                              ? "Suggested stack"
+                                              : action.type === "research"
+                                                ? `Look up: ${action.title}`
+                                                : action.type === "delegate"
+                                                  ? `Have a helper make: ${action.title}`
+                                                  : action.type === "revise"
+                                                    ? "Change a file a helper made"
+                                                    : action.type === "build_plan"
+                                                      ? "Build it"
+                                                      : action.type === "deploy_app"
+                                                        ? action.domain
+                                                          ? `Deploy at ${deployAddress(action)}`
+                                                          : "Deploy the latest version"
+                                                        : SERVER_CARDS.has(action.type)
+                                                          ? serverCardQuestion(action)[0].replace(
+                                                              "?",
+                                                              "",
+                                                            )
+                                                          : action.type === "set_apps_page"
+                                                            ? appsPageQuestion(
+                                                                action.how,
+                                                                action.domain,
+                                                              ).replace("?", "")
+                                                            : action.type === "list_on_apps_page"
+                                                              ? action.how === "hide"
+                                                                ? "Hide this app on the apps page"
+                                                                : "List this app on the apps page"
+                                                              : action.type === "start_planning"
+                                                                ? "Plan it first"
+                                                                : action.type === "update_plan"
+                                                                  ? "Update the plan"
+                                                                  : "Switch models";
   const models = [
     action.lead_model &&
       `Lead ${action.lead_agent ? agentName(agents, action.lead_agent) + " · " : ""}${modelName(action.lead_model)}`,
@@ -1931,6 +1933,7 @@ const APPLY_LABEL: Record<AssistantAction["type"], string> = {
   continue_work_order: "Continue",
   recover_work_order: "Recover",
   close_work_order: "Close",
+  link_work_orders: "Link them",
   create_app: "Create app",
   plan_project: "Plan it",
   set_up_preview: "Set up preview",
