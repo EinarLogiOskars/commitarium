@@ -18,6 +18,14 @@ const COMPOSE_FILENAMES: &[&str] = &[
     "docker-compose.yaml",
     "docker-compose.yml",
 ];
+/// The development override a preview adds on top of the production file
+/// (PRODUCTION_BUILDS_PLAN.md, P1), by Docker's own names for it.
+const OVERRIDE_FILENAMES: &[&str] = &[
+    "compose.override.yaml",
+    "compose.override.yml",
+    "docker-compose.override.yaml",
+    "docker-compose.override.yml",
+];
 const SERVICE_KEYS: &[&str] = &[
     "image",
     "build",
@@ -131,31 +139,52 @@ pub(crate) fn project_name(project_id: &str) -> Result<String, String> {
 }
 
 pub(crate) fn find_compose_file(checkout: &Path) -> Result<PathBuf, String> {
+    find_root_file(checkout, COMPOSE_FILENAMES)?.ok_or_else(|| {
+        "add a compose.yaml or compose.yml file at the repository root before starting a preview"
+            .to_string()
+    })
+}
+
+/// The project's development override, when it has one.
+pub(crate) fn find_override_file(checkout: &Path) -> Result<Option<PathBuf>, String> {
+    find_root_file(checkout, OVERRIDE_FILENAMES)
+}
+
+fn find_root_file(checkout: &Path, names: &[&str]) -> Result<Option<PathBuf>, String> {
     let checkout = checkout
         .canonicalize()
         .map_err(|e| format!("resolve preview checkout: {e}"))?;
-    for name in COMPOSE_FILENAMES {
+    for name in names {
         let candidate = checkout.join(name);
         match fs::symlink_metadata(&candidate) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err("the root Compose file cannot be a symbolic link".into());
+                return Err(format!("the root Compose file {name} cannot be a symbolic link"));
             }
             Ok(metadata) if metadata.is_file() => {
                 let resolved = candidate
                     .canonicalize()
                     .map_err(|e| format!("resolve project Compose file: {e}"))?;
                 if !resolved.starts_with(&checkout) {
-                    return Err("the root Compose file resolves outside the repository".into());
+                    return Err(format!(
+                        "the root Compose file {name} resolves outside the repository"
+                    ));
                 }
-                return Ok(resolved);
+                return Ok(Some(resolved));
             }
             Ok(_) | Err(_) => {}
         }
     }
-    Err(
-        "add a compose.yaml or compose.yml file at the repository root before starting a preview"
-            .into(),
-    )
+    Ok(None)
+}
+
+/// Which build of the app a stack runs (PRODUCTION_BUILDS_PLAN.md, P1). A
+/// deployment runs the production file alone; a preview, a session's preview,
+/// a test preview and a preview check add the development override on top,
+/// when the project has one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Build {
+    Development,
+    Production,
 }
 
 /// What a rewritten Compose file runs as. A preview, and anything else opened
@@ -176,18 +205,30 @@ pub(crate) fn normalize_and_rewrite(
     open: Option<&OpenTarget>,
     test_accounts: Option<&Path>,
     runs_as: RunsAs,
+    build: Build,
 ) -> Result<PreparedCompose, String> {
     let compose_file = find_compose_file(checkout)?;
     validate_raw_compose(&compose_file)?;
+    let override_file = match build {
+        Build::Development => find_override_file(checkout)?,
+        Build::Production => None,
+    };
+    if let Some(override_file) = &override_file {
+        validate_raw_compose(override_file)?;
+    }
     let empty_environment = tempfile::NamedTempFile::new()
         .map_err(|e| format!("create isolated Compose environment file: {e}"))?;
     let mut command = docker::docker_command();
     sanitize_compose_command(&mut command, checkout);
-    let output = command
+    command
         .args(["compose", "--env-file"])
         .arg(empty_environment.path())
         .arg("-f")
-        .arg(&compose_file)
+        .arg(&compose_file);
+    if let Some(override_file) = &override_file {
+        command.arg("-f").arg(override_file);
+    }
+    let output = command
         .args(["config", "--no-interpolate", "--format", "json"])
         .current_dir(checkout)
         .output()
@@ -1341,6 +1382,97 @@ mod tests {
             model,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn the_development_override_is_found_by_dockers_names() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("compose.yaml"), "services: {}\n").unwrap();
+        assert_eq!(find_override_file(root.path()).unwrap(), None);
+        fs::write(root.path().join("compose.override.yml"), "services: {}\n").unwrap();
+        let found = find_override_file(root.path()).unwrap().unwrap();
+        assert!(found.ends_with("compose.override.yml"), "{found:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_development_override_cannot_be_a_symbolic_link() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("dev.yaml"), "services: {}\n").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("dev.yaml"),
+            root.path().join("compose.override.yaml"),
+        )
+        .unwrap();
+        let error = find_override_file(root.path()).unwrap_err();
+        assert!(error.contains("symbolic link"), "{error}");
+    }
+
+    #[test]
+    fn a_preview_validates_its_override_like_the_production_file() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("compose.yaml"),
+            "services:\n  web:\n    image: nginx\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("compose.override.yaml"),
+            "services:\n  web:\n    env_file: /tmp/secret\n",
+        )
+        .unwrap();
+        let error = normalize_and_rewrite(
+            root.path(),
+            "prj_override",
+            None,
+            None,
+            RunsAs::Preview,
+            Build::Development,
+        )
+        .unwrap_err();
+        assert!(error.contains("env_file"), "{error}");
+    }
+
+    /// A deployment runs the production file alone; a preview adds the
+    /// development override. Needs Docker Compose, so it is skipped where
+    /// there is none.
+    #[test]
+    fn a_deployment_never_sees_the_development_override() {
+        let compose_available = docker::docker_command()
+            .args(["compose", "version"])
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false);
+        if !compose_available {
+            eprintln!("skipped: Docker Compose is not available");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("compose.yaml"),
+            "services:\n  web:\n    image: nginx\n    command: [\"serve\", \"dist\"]\n    ports: [\"8080\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("compose.override.yaml"),
+            "services:\n  web:\n    command: [\"vite\", \"--host\"]\n",
+        )
+        .unwrap();
+        let command = |build| {
+            let prepared = normalize_and_rewrite(
+                root.path(),
+                "prj_override",
+                None,
+                None,
+                RunsAs::Preview,
+                build,
+            )
+            .unwrap();
+            prepared.model["services"]["web"]["command"].clone()
+        };
+        assert_eq!(command(Build::Production), json!(["serve", "dist"]));
+        assert_eq!(command(Build::Development), json!(["vite", "--host"]));
     }
 
     #[test]

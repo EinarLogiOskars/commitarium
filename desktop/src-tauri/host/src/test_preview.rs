@@ -337,6 +337,7 @@ fn launch(
         configured.as_ref(),
         accounts_file.as_deref(),
         preview_compose::RunsAs::Preview,
+        preview_compose::Build::Development,
     )?;
     let runtime = ComposeRuntime {
         project_name: prepared.project_name.clone(),

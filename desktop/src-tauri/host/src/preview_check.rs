@@ -251,6 +251,7 @@ fn check_source(project_id: &str, root: &Path, open: Option<RunOpen>) -> (bool, 
         configured.as_ref(),
         None,
         preview_compose::RunsAs::Preview,
+        preview_compose::Build::Development,
     ) {
         Err(error) if configured.is_some() && error.contains("preview open") => {
             preview_compose::normalize_and_rewrite(
@@ -259,6 +260,7 @@ fn check_source(project_id: &str, root: &Path, open: Option<RunOpen>) -> (bool, 
                 None,
                 None,
                 preview_compose::RunsAs::Preview,
+                preview_compose::Build::Development,
             )
         }
         prepared => prepared,

@@ -647,6 +647,13 @@ pub async fn start_preview(
     };
 
     let deployment = pinned.is_some();
+    // A deployment serves the production build; everything else previews
+    // with the development override (PRODUCTION_BUILDS_PLAN.md, P1).
+    let build = if deployment {
+        preview_compose::Build::Production
+    } else {
+        preview_compose::Build::Development
+    };
     let owned = manager.clone();
     stop_project(&events, owned.clone(), &key).await?;
     let status = PreviewStatus {
@@ -676,6 +683,7 @@ pub async fn start_preview(
                 compose_id,
                 test_accounts,
                 runs_as,
+                build,
             )
         })
         .await;
@@ -1047,6 +1055,7 @@ fn launch_preview(
     compose_id: String,
     test_accounts: Option<crate::test_accounts::TestAccounts>,
     runs_as: preview_compose::RunsAs,
+    build: preview_compose::Build,
 ) -> Option<RunOpen> {
     // `project_id` here is the preview's registry key; `root` holds the
     // generated Compose files and is removed on stop. A session's working
@@ -1103,6 +1112,7 @@ fn launch_preview(
         configured.as_ref(),
         accounts_file.as_deref(),
         runs_as,
+        build,
     ) {
         Ok(prepared) => prepared,
         Err(error) => {
