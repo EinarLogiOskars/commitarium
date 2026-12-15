@@ -1196,7 +1196,7 @@ func goalInstructions(goal *Goal) string {
 		"what merged before it and resolving any conflicts. Touching the same screens or files is fine. Set builds_on " +
 		"only when an item needs another's code or result, or both rewrite the same thing wholesale: an item " +
 		"waits on the plan's foundation, or on an item whose behaviour it truly uses (its description says " +
-		"\"Needs: …\"), never on a sibling that only adds to the same page. Work that waits still plans early, " +
+		"\"Needs: …\"), never on a sibling that only adds to the same page; put first the one it grows out of, which the Work graph draws it on. Work that waits still plans early, " +
 		"once the work it follows is implementing. Where the " +
 		"plan gives an order, plan in waves and start each wave together. Restart a goal item that is back in Ready. When one is blocked or failed, recover it " +
 		"with recover_work_order the way its blocker calls for (see How you recover blocked work); one at its round " +

@@ -31,6 +31,8 @@ export interface GraphColumn {
 export interface GraphEdge {
   from: string;
   to: string;
+  /** A dotted line: work it also waits for, drawn only while it waits. */
+  waits?: boolean;
 }
 
 /** Work that ran at the same time shares a column: a work order joins the
@@ -119,51 +121,77 @@ function planPlace(node: GraphInput): [number, number] {
   return [node.phase ?? Infinity, Infinity];
 }
 
-/** The tree's rows, bottom first: a work order's row is one above the
- * highest of what it builds on, and work that builds on nothing is on the
- * first. Within a row, the plan's order: P0 work on the left. */
-export function graphRows(nodes: GraphInput[]): GraphColumn[] {
+/** The one work order each is drawn on, by ID: the first it builds on
+ * (Mayka names the best fitting first), unless that would make a loop. */
+export function graphParents(nodes: GraphInput[]): Map<string, string> {
   const ids = new Set(nodes.map((n) => n.id));
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const parents = new Map<string, string>();
+  const reaches = (from: string, target: string) => {
+    for (let at: string | undefined = from, steps = 0; at && steps <= nodes.length; steps++) {
+      if (at === target) return true;
+      at = parents.get(at);
+    }
+    return false;
+  };
+  for (const node of nodes) {
+    const parent = buildsOn(node, ids).find((id) => !reaches(id, node.id));
+    if (parent) parents.set(node.id, parent);
+  }
+  return parents;
+}
+
+/** The tree's rows, bottom first: a work order sits a row above the one it
+ * is drawn on, and work that builds on nothing is on the first. Within a
+ * row, the plan's order: P0 work on the left. */
+export function graphRows(nodes: GraphInput[]): GraphColumn[] {
+  const parents = graphParents(nodes);
   const depth = new Map<string, number>();
-  const depthOf = (node: GraphInput, seen: Set<string>): number => {
-    const known = depth.get(node.id);
+  const depthOf = (id: string, steps = 0): number => {
+    const known = depth.get(id);
     if (known !== undefined) return known;
-    // Work that builds on itself in a loop stops at the loop.
-    if (seen.has(node.id)) return -1;
-    const next = new Set(seen).add(node.id);
-    const below = buildsOn(node, ids).map((id) => depthOf(byId.get(id)!, next));
-    const at = Math.max(-1, ...below) + 1;
-    depth.set(node.id, at);
+    const parent = parents.get(id);
+    const at = parent && steps <= nodes.length ? depthOf(parent, steps + 1) + 1 : 0;
+    depth.set(id, at);
     return at;
   };
   const rows: GraphInput[][] = [];
   for (const node of nodes) {
-    const at = depthOf(node, new Set());
+    const at = depthOf(node.id);
     while (rows.length <= at) rows.push([]);
     rows[at].push(node);
   }
-  return rows
-    .filter((row) => row.length > 0)
-    .map((row) => ({
-      nodes: [...row].sort((a, b) => {
-        const [pa, ia] = planPlace(a);
-        const [pb, ib] = planPlace(b);
-        return (
-          pa - pb ||
-          ia - ib ||
-          (a.start ?? Infinity) - (b.start ?? Infinity) ||
-          a.id.localeCompare(b.id)
-        );
-      }),
-    }));
+  return rows.filter((row) => row.length > 0).map((row) => ({ nodes: [...row].sort(byPlan) }));
 }
 
-/** A line runs from each work order to what builds on it, and only there. */
+function byPlan(a: GraphInput, b: GraphInput): number {
+  const [pa, ia] = planPlace(a);
+  const [pb, ib] = planPlace(b);
+  return (
+    pa - pb || ia - ib || (a.start ?? Infinity) - (b.start ?? Infinity) || a.id.localeCompare(b.id)
+  );
+}
+
+/** Not started yet: what it waits for still matters. */
+const waiting = (node: GraphInput) => node.status !== "done" && node.status !== "running";
+
+/** A full line from each work order to what is drawn on it; a dotted one to
+ * a work order from anything else it waits for, while it waits and that work
+ * is not done. */
 export function graphEdges(columns: GraphColumn[]): GraphEdge[] {
   const nodes = columns.flatMap((c) => c.nodes);
   const ids = new Set(nodes.map((n) => n.id));
-  return nodes.flatMap((node) => buildsOn(node, ids).map((from) => ({ from, to: node.id })));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const parents = graphParents(nodes);
+  return nodes.flatMap((node) => {
+    const parent = parents.get(node.id);
+    const builds: GraphEdge[] = parent ? [{ from: parent, to: node.id }] : [];
+    const waits = waiting(node)
+      ? buildsOn(node, ids)
+          .filter((id) => id !== parent && byId.get(id)?.status !== "done")
+          .map((from) => ({ from, to: node.id, waits: true }))
+      : [];
+    return [...builds, ...waits];
+  });
 }
 
 export const ZOOMS = [25, 50, 75, 100] as const;
@@ -171,7 +199,7 @@ export type Zoom = (typeof ZOOMS)[number];
 
 const CARD_WIDTH = 340;
 const CARD_HEIGHT = 128;
-const GAP_X = 72;
+const GAP_X = 48;
 const GAP_Y = 72;
 /** The cards' corner radius, which the lines between them turn on too. */
 const RADIUS = 6;
@@ -188,30 +216,8 @@ export interface PlacedPhase {
   y: number;
 }
 
-/** One line's way across one gap between rows. */
-export interface Run {
-  fromX: number;
-  toX: number;
-  turn: number;
-}
-
-/** Where a line that skips rows passes one of them. */
-export interface LanePoint {
-  id: string;
-  x: number;
-  /** The top of the row it passes. */
-  y: number;
-}
-
 export interface GraphLayout {
   nodes: PlacedNode[];
-  /** For a line that skips rows, by "from>to", where it passes each row
-   * between, from the lower row up. */
-  lanes: Map<string, LanePoint[]>;
-  /** Each line's run across one gap, by "lower>upper" (a card's or lane's
-   * ID): where it leaves the lower, where it enters the upper, and the height
-   * it turns at, each its own, so no two lines merge. */
-  runs: Map<string, Run>;
   phases: PlacedPhase[];
   cardWidth: number;
   cardHeight: number;
@@ -220,171 +226,104 @@ export interface GraphLayout {
   height: number;
 }
 
-/** How many times the rows are reordered, up and down, to untangle lines. */
-const SWEEPS = 4;
-/** The room between two lines' turns in a gap, at full size. */
-const TRACK = 20;
-/** The room between two lines leaving or entering a card, at full size. */
-const PORT = 24;
-/** A gap grows for at most this many turns; more share its room. */
-const MAX_TRACKS = 8;
-/** A line that moves less than this sideways across a gap counts as
- * straight. */
-const STRAIGHT = 2;
+/** Each card's place across, in card widths: every work order centred over
+ * the work drawn on it, and branches packed as close as they go without
+ * touching on any row (a tidy tree). */
+function treeSlots(columns: GraphColumn[]): Map<string, number> {
+  const nodes = columns.flatMap((c) => c.nodes);
+  const parents = graphParents(nodes);
+  const rowOf = new Map<string, number>();
+  columns.forEach((column, r) => column.nodes.forEach((n) => rowOf.set(n.id, r)));
+  const children = new Map<string, string[]>();
+  const roots: string[] = [];
+  for (const column of columns) {
+    for (const node of column.nodes) {
+      const parent = parents.get(node.id);
+      if (parent && rowOf.has(parent)) {
+        children.set(parent, [...(children.get(parent) ?? []), node.id]);
+      } else roots.push(node.id);
+    }
+  }
+  type Shape = { at: Map<string, number>; edge: Map<number, [number, number]> };
+  const pack = (shapes: Shape[]): Shape => {
+    const at = new Map<string, number>();
+    const edge = new Map<number, [number, number]>();
+    for (const shape of shapes) {
+      let shift = 0;
+      if (at.size > 0) {
+        shift = -Infinity;
+        for (const [row, [low]] of shape.edge) {
+          const placed = edge.get(row);
+          if (placed) shift = Math.max(shift, placed[1] + 1 - low);
+        }
+        if (shift === -Infinity)
+          shift = Math.max(...[...edge.values()].map(([, high]) => high)) + 1;
+      }
+      for (const [id, x] of shape.at) at.set(id, x + shift);
+      for (const [row, [low, high]] of shape.edge) {
+        const placed = edge.get(row);
+        edge.set(
+          row,
+          placed
+            ? [Math.min(placed[0], low + shift), Math.max(placed[1], high + shift)]
+            : [low + shift, high + shift],
+        );
+      }
+    }
+    return { at, edge };
+  };
+  const shapeOf = (id: string, steps = 0): Shape => {
+    const kids = steps > nodes.length ? [] : (children.get(id) ?? []);
+    const below = pack(kids.map((kid) => shapeOf(kid, steps + 1)));
+    const centre = kids.length
+      ? (below.at.get(kids[0])! + below.at.get(kids[kids.length - 1])!) / 2
+      : 0;
+    const at = new Map([...below.at].map(([k, x]) => [k, x - centre] as const));
+    at.set(id, 0);
+    const edge = new Map(
+      [...below.edge].map(
+        ([row, [low, high]]) => [row, [low - centre, high - centre] as [number, number]] as const,
+      ),
+    );
+    const row = rowOf.get(id)!;
+    const own = edge.get(row);
+    edge.set(row, own ? [Math.min(own[0], 0), Math.max(own[1], 0)] : [0, 0]);
+    return { at, edge };
+  };
+  const all = pack(roots.map((root) => shapeOf(root)));
+  const least = Math.min(0, ...all.at.values());
+  return new Map([...all.at].map(([id, x]) => [id, x - least] as const));
+}
 
-/** The newest work sits on top and the graph grows upwards, row by row, each
- * centred. A line that skips rows gets a lane of its own in each row it
- * passes, and each row is ordered beside what it connects to, so lines
- * cross as little as they can (a layered drawing). A phase opens with a line
- * under its first row. Sizes follow the zoom, rather than scaling the page,
- * so text stays sharp and a card can show less as it shrinks. */
+/** The newest work sits on top and the graph grows upwards as a tree: each
+ * work order over the work it is drawn on, widening where work branches
+ * and narrowing where a branch ends. A phase opens with a line under its
+ * first row. Sizes follow the zoom, rather than scaling the page, so text
+ * stays sharp and a card can show less as it shrinks. */
 export function graphLayout(columns: GraphColumn[], zoom: Zoom): GraphLayout {
   const scale = zoom / 100;
   const cardWidth = CARD_WIDTH * scale;
   const cardHeight = Math.max(CARD_HEIGHT * scale, 18);
   const gapX = GAP_X * scale;
   const gapY = GAP_Y * scale;
-  const laneWidth = gapX / 2;
-
-  const rowOf = new Map<string, number>();
-  columns.forEach((column, r) => column.nodes.forEach((n) => rowOf.set(n.id, r)));
-  const rows: { id: string; lane: boolean }[][] = columns.map((c) =>
-    c.nodes.map((n) => ({ id: n.id, lane: false })),
-  );
-  const above = new Map<string, string[]>();
-  const below = new Map<string, string[]>();
-  const link = (lower: string, upper: string) => {
-    above.set(lower, [...(above.get(lower) ?? []), upper]);
-    below.set(upper, [...(below.get(upper) ?? []), lower]);
-  };
-  const laneIds = new Map<string, { id: string; row: number }[]>();
-  for (const edge of graphEdges(columns)) {
-    const from = rowOf.get(edge.from)!;
-    const to = rowOf.get(edge.to)!;
-    if (to <= from) continue;
-    const passes: { id: string; row: number }[] = [];
-    for (let row = from + 1; row < to; row++) {
-      const id = `lane:${edge.from}>${edge.to}:${row}`;
-      rows[row].push({ id, lane: true });
-      passes.push({ id, row });
-    }
-    const chain = [edge.from, ...passes.map((p) => p.id), edge.to];
-    chain.slice(1).forEach((id, i) => link(chain[i], id));
-    if (passes.length) laneIds.set(`${edge.from}>${edge.to}`, passes);
-  }
-
-  const centres = (row: { id: string; lane: boolean }[]) => {
-    const widths = row.map((item) => (item.lane ? laneWidth : cardWidth));
-    const used = widths.reduce((a, b) => a + b, 0) + Math.max(row.length - 1, 0) * gapX;
-    const at = new Map<string, number>();
-    let x = -used / 2;
-    row.forEach((item, i) => {
-      at.set(item.id, x + widths[i] / 2);
-      x += widths[i] + gapX;
-    });
-    return { at, used };
-  };
-  const reorder = (r: number, by: Map<string, string[]>, other: number) => {
-    const theirs = centres(rows[other]).at;
-    const mine = centres(rows[r]).at;
-    const weight = (id: string) => {
-      const next = (by.get(id) ?? []).flatMap((n) => (theirs.has(n) ? [theirs.get(n)!] : []));
-      return next.length ? next.reduce((a, b) => a + b, 0) / next.length : mine.get(id)!;
-    };
-    const order = rows[r].map((item, i) => ({ item, i, w: weight(item.id) }));
-    order.sort((a, b) => a.w - b.w || a.i - b.i);
-    rows[r] = order.map((o) => o.item);
-  };
-  for (let sweep = 0; sweep < SWEEPS; sweep++) {
-    for (let r = 1; r < rows.length; r++) reorder(r, below, r - 1);
-    for (let r = rows.length - 2; r >= 0; r--) reorder(r, above, r + 1);
-  }
-
-  const width = Math.max(cardWidth, ...rows.map((row) => centres(row).used));
-  const byId = new Map(columns.flatMap((c) => c.nodes.map((n) => [n.id, n] as const)));
+  const slots = treeSlots(columns);
+  const across = Math.max(0, ...slots.values());
+  const width = across * (cardWidth + gapX) + cardWidth;
   const nodes: PlacedNode[] = [];
   const phases: PlacedPhase[] = [];
-  const laneAt = new Map<string, LanePoint>();
-  const runs = new Map<string, Run>();
-  // Each line leaves a card at its own point along the top and enters one at
-  // its own along the bottom, in the order of where it goes, and turns at
-  // its own height in the gap, which grows to fit them all.
-  const centreOf = new Map<string, number>();
-  rows.forEach((row) => {
-    const { at } = centres(row);
-    row.forEach((item) => centreOf.set(item.id, width / 2 + at.get(item.id)!));
-  });
-  const isLane = new Set(rows.flatMap((row) => row.filter((i) => i.lane).map((i) => i.id)));
-  const port = (id: string, others: string[], other: string) => {
-    if (isLane.has(id) || others.length < 2) return centreOf.get(id)!;
-    const sorted = [...others].sort((a, b) => centreOf.get(a)! - centreOf.get(b)!);
-    const step = Math.min(PORT * scale, (cardWidth * 0.8) / (others.length - 1));
-    return centreOf.get(id)! + (sorted.indexOf(other) - (others.length - 1) / 2) * step;
-  };
-  const crossed = new Map<number, ReturnType<typeof crossingOf>>();
-  const crossing = (r: number) => {
-    if (!crossed.has(r)) crossed.set(r, crossingOf(r));
-    return crossed.get(r)!;
-  };
-  const crossingOf = (r: number) =>
-    r < 0
-      ? []
-      : rows[r]
-          .flatMap((item) => (above.get(item.id) ?? []).map((upper) => ({ lower: item.id, upper })))
-          .map((pair) => ({
-            ...pair,
-            fromX: port(pair.lower, above.get(pair.lower)!, pair.upper),
-            toX: port(pair.upper, below.get(pair.upper)!, pair.lower),
-          }))
-          // Lines going right turn higher the further left they start, lines
-          // going left the further right, so turns cross no other line's
-          // rise; straight ones need no turn.
-          .sort((a, b) => order(a) - order(b));
-  const order = (line: { fromX: number; toX: number }) => {
-    const span = 1e6;
-    if (line.toX > line.fromX + STRAIGHT) return line.fromX;
-    if (line.toX < line.fromX - STRAIGHT) return 2 * span - line.fromX;
-    return span;
-  };
-  const turning = (r: number) =>
-    crossing(r).filter((line) => Math.abs(line.toX - line.fromX) > STRAIGHT);
-  const gapAbove = (r: number) =>
-    Math.max(gapY, (Math.min(turning(r).length, MAX_TRACKS) + 1) * TRACK * scale);
   let y = 0;
-  for (let r = rows.length - 1; r >= 0; r--) {
-    const { at } = centres(rows[r]);
-    for (const item of rows[r]) {
-      const x = width / 2 + at.get(item.id)!;
-      if (item.lane) laneAt.set(item.id, { id: item.id, x, y });
-      else nodes.push({ node: byId.get(item.id)!, x: x - cardWidth / 2, y });
+  for (const row of [...columns].reverse()) {
+    for (const node of row.nodes) {
+      nodes.push({ node, x: slots.get(node.id)! * (cardWidth + gapX), y });
     }
-    y += cardHeight;
-    const gap = r > 0 ? gapAbove(r - 1) : gapY;
-    if (r > 0) {
-      const lines = turning(r - 1);
-      for (const line of crossing(r - 1)) {
-        const i = lines.indexOf(line);
-        runs.set(`${line.lower}>${line.upper}`, {
-          fromX: line.fromX,
-          toX: line.toX,
-          turn: i < 0 ? y + gap / 2 : y + (gap * (i + 1)) / (lines.length + 1),
-        });
-      }
-    }
-    y += gap;
-    const opens = columns[r].opens;
-    if (opens !== undefined) {
-      phases.push({ phase: opens, y });
+    y += cardHeight + gapY;
+    if (row.opens !== undefined) {
+      phases.push({ phase: row.opens, y });
       y += gapY;
     }
   }
-  const lanes = new Map(
-    [...laneIds].map(([key, passes]) => [key, passes.map((p) => laneAt.get(p.id)!)] as const),
-  );
   return {
     nodes,
-    lanes,
-    runs,
     phases,
     cardWidth,
     cardHeight,
@@ -428,46 +367,34 @@ function roundedLine(points: [number, number][]): string {
   return path;
 }
 
-/** The line from a card's top up to a newer card's bottom. Across a phase line
- * the lines gather under it, cross it as one up the middle, and spread again
- * above it. */
-export function edgePath(from: PlacedNode, to: PlacedNode, layout: GraphLayout): string {
+/** The line from a card's top up to the bottom of a card drawn on it,
+ * turning halfway across the gap, so a card's branches leave it together. A
+ * dotted line, to work that also waits for it, turns nearer the waiting
+ * card and enters it off-centre, apart from the full lines. */
+export function edgePath(
+  from: PlacedNode,
+  to: PlacedNode,
+  layout: GraphLayout,
+  waits = false,
+): string {
   const startX = from.x + layout.cardWidth / 2;
-  const startY = from.y;
-  const endX = to.x + layout.cardWidth / 2;
-  const endY = to.y + layout.cardHeight;
-  const upper = endY + layout.gapY / 2;
-  const lanes = layout.lanes.get(`${from.node.id}>${to.node.id}`) ?? [];
-  const stations = [from.node.id, ...lanes.map((lane) => lane.id), to.node.id];
-  const first = layout.runs.get(`${stations[0]}>${stations[1]}`);
-  if (first) {
-    // Across each gap on its own run, and straight up through its own lane
-    // in each row it passes.
-    const points: [number, number][] = [[first.fromX, startY]];
-    stations.slice(1).forEach((upper, i) => {
-      const run = layout.runs.get(`${stations[i]}>${upper}`)!;
-      const lane = lanes[i];
-      points.push([run.fromX, run.turn], [run.toX, run.turn]);
-      points.push([run.toX, lane ? lane.y : endY]);
-    });
-    return roundedLine(points);
-  }
-  if (startY - endY <= layout.gapY * 1.5) {
+  const endX = to.x + layout.cardWidth / 2 + (waits ? layout.cardWidth / 4 : 0);
+  if (from.y <= to.y) {
+    // What it waits for sits level with it or above: down into its top.
+    const turn = to.y - layout.gapY / 4;
     return roundedLine([
-      [startX, startY],
-      [startX, upper],
-      [endX, upper],
-      [endX, endY],
+      [startX, from.y + layout.cardHeight],
+      [startX, turn],
+      [endX, turn],
+      [endX, to.y],
     ]);
   }
-  const lower = startY - layout.gapY / 2;
-  const middle = layout.width / 2;
+  const endY = to.y + layout.cardHeight;
+  const turn = endY + layout.gapY * (waits ? 0.25 : 0.5);
   return roundedLine([
-    [startX, startY],
-    [startX, lower],
-    [middle, lower],
-    [middle, upper],
-    [endX, upper],
+    [startX, from.y],
+    [startX, turn],
+    [endX, turn],
     [endX, endY],
   ]);
 }

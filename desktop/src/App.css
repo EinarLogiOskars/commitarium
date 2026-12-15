@@ -1131,8 +1131,22 @@ progress {
   stroke: var(--border-strong);
   stroke-width: 1.5;
 }
-.work-graph__edge--ahead {
-  stroke-dasharray: 4 5;
+/* What a work order also waits for, while it waits: dotted. */
+.work-graph__edge--waits {
+  stroke-dasharray: 0 5;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+.work-graph__legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.work-graph__legend svg + svg,
+.work-graph__legend svg:nth-of-type(2) {
+  margin-left: 8px;
 }
 .work-graph__phase {
   position: absolute;
@@ -1245,9 +1259,6 @@ progress {
 .work-graph__draw--border {
   stroke-width: 1;
   animation-delay: calc(var(--delay) + 480ms);
-}
-.work-graph__edge--ahead.work-graph__draw {
-  stroke-dasharray: 1;
 }
 .work-graph__lit {
   fill: none;

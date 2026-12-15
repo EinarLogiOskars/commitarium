@@ -133,7 +133,7 @@ describe("graphRows", () => {
 });
 
 describe("graphEdges", () => {
-  it("runs a line only from what a work order builds on", () => {
+  it("runs a full line only from the first a work order builds on", () => {
     const rows = graphRows([
       node("a"),
       node("b", { buildsOn: ["a"] }),
@@ -145,7 +145,6 @@ describe("graphEdges", () => {
       { from: "a", to: "b" },
       { from: "a", to: "c" },
       { from: "b", to: "d" },
-      { from: "c", to: "d" },
     ]);
   });
 });
@@ -157,16 +156,6 @@ describe("graphLayout", () => {
     node("c", { start: 3, end: 9, phase: 1 }),
     node("d", { start: 10, end: 11 }),
   ]);
-
-  it("puts the newest on top and centres each row", () => {
-    const layout = graphLayout(columns, 100);
-    const y = (id: string) => layout.nodes.find((p) => p.node.id === id)!.y;
-    const x = (id: string) => layout.nodes.find((p) => p.node.id === id)!.x;
-    expect(y("d")).toBe(0);
-    expect(y("b")).toBe(y("c"));
-    expect(y("a")).toBeGreaterThan(y("b"));
-    expect(x("d") + layout.cardWidth / 2).toBeCloseTo(layout.width / 2);
-  });
 
   it("draws a phase's line under its first row", () => {
     const layout = graphLayout(columns, 100);
@@ -186,20 +175,6 @@ describe("graphLayout", () => {
     const turn = b.y + layout.cardHeight + layout.gapY / 2;
     expect(edgePath(a, b, layout)).toContain(`${turn}`);
     expect(turn).toBeLessThan(layout.phases[0].y);
-  });
-
-  it("crosses a phase line as one, up the middle", () => {
-    const wide = graphColumns([
-      node("a", { start: 0, end: 5, phase: 0 }),
-      node("b", { start: 1, end: 5, phase: 0 }),
-      node("c", { start: 6, end: 9, phase: 1 }),
-      node("d", { start: 7, end: 9, phase: 1 }),
-    ]);
-    const layout = graphLayout(wide, 100);
-    const card = (id: string) => layout.nodes.find((p) => p.node.id === id)!;
-    const middle = layout.width / 2;
-    expect(edgePath(card("a"), card("c"), layout)).toContain(`${middle} `);
-    expect(edgePath(card("b"), card("d"), layout)).toContain(`${middle} `);
   });
 
   it("grows with the zoom", () => {
@@ -300,35 +275,60 @@ describe("the replay's scroll", () => {
   });
 });
 
-describe("the tree's lines", () => {
-  // a and b are roots; c builds on both; d builds on a and c, skipping a row.
-  const rows = graphRows([
-    node("a"),
-    node("b"),
-    node("c", { buildsOn: ["a", "b"] }),
-    node("d", { buildsOn: ["a", "c"] }),
-  ]);
-  const layout = graphLayout(rows, 100);
+describe("the tree", () => {
+  // a is the root; b and c are drawn on a; d builds on b and also needs c.
+  const nodes = [
+    node("a", { status: "done" }),
+    node("b", { buildsOn: ["a"], status: "done" }),
+    node("c", { buildsOn: ["a"], status: "running" }),
+    node("d", { buildsOn: ["b", "c"], status: "waiting" }),
+  ];
 
-  it("turns each line at its own height", () => {
-    const turns = [...layout.runs.values()]
-      .filter((run) => run.fromX !== run.toX)
-      .map((run) => run.turn);
-    expect(new Set(turns).size).toBe(turns.length);
+  it("draws each work order on the first it builds on", () => {
+    const rows = graphRows(nodes);
+    expect(rows.map((r) => r.nodes.map((n) => n.id))).toEqual([["a"], ["b", "c"], ["d"]]);
   });
 
-  it("runs a line that skips a row through a lane clear of the cards", () => {
-    const [lane] = layout.lanes.get("a>d")!;
-    const c = layout.nodes.find((p) => p.node.id === "c")!;
-    expect(lane.y).toBe(c.y);
-    expect(lane.x < c.x || lane.x > c.x + layout.cardWidth).toBe(true);
+  it("puts a card over the work drawn on it", () => {
+    const layout = graphLayout(graphRows(nodes), 100);
+    const x = (id: string) => layout.nodes.find((p) => p.node.id === id)!.x;
+    expect(x("a")).toBeCloseTo((x("b") + x("c")) / 2);
+    expect(x("d")).toBeCloseTo(x("b"));
   });
 
-  it("leaves a card at its own point for each line", () => {
-    const a = layout.nodes.find((p) => p.node.id === "a")!;
-    const placed = new Map(layout.nodes.map((p) => [p.node.id, p]));
-    const toC = edgePath(a, placed.get("c")!, layout);
-    const toD = edgePath(a, placed.get("d")!, layout);
-    expect(toC.split("L")[0]).not.toBe(toD.split("L")[0]);
+  it("dots what it also waits for, only while it waits", () => {
+    expect(graphEdges(graphRows(nodes))).toEqual([
+      { from: "a", to: "b" },
+      { from: "a", to: "c" },
+      { from: "b", to: "d" },
+      { from: "c", to: "d", waits: true },
+    ]);
+    const started = nodes.map((n) => (n.id === "d" ? { ...n, status: "running" as const } : n));
+    expect(graphEdges(graphRows(started)).some((e) => e.waits)).toBe(false);
+    const merged = nodes.map((n) => (n.id === "c" ? { ...n, status: "done" as const } : n));
+    expect(graphEdges(graphRows(merged)).some((e) => e.waits)).toBe(false);
+  });
+
+  it("packs branches without cards touching", () => {
+    const wide = [
+      node("r"),
+      ...["x", "y", "z"].map((id) => node(id, { buildsOn: ["r"] })),
+      ...["x1", "x2", "z1", "z2"].map((id) => node(id, { buildsOn: [id[0]] })),
+    ];
+    const layout = graphLayout(graphRows(wide), 100);
+    const byRow = new Map<number, number[]>();
+    for (const p of layout.nodes) byRow.set(p.y, [...(byRow.get(p.y) ?? []), p.x]);
+    for (const xs of byRow.values()) {
+      const sorted = [...xs].sort((a, b) => a - b);
+      sorted
+        .slice(1)
+        .forEach((x, i) => expect(x - sorted[i]).toBeGreaterThanOrEqual(layout.cardWidth));
+    }
+  });
+
+  it("does not loop on work that builds on itself in a circle", () => {
+    const loop = [node("p", { buildsOn: ["q"] }), node("q", { buildsOn: ["p"] })];
+    expect(graphRows(loop).flatMap((r) => r.nodes)).toHaveLength(2);
+    expect(() => graphLayout(graphRows(loop), 100)).not.toThrow();
   });
 });

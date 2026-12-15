@@ -408,6 +408,22 @@ export function WorkGraph({
         <span className="work-graph__hint">
           <kbd>Scroll</kbd> up and down · <kbd>Shift</kbd> + <kbd>Scroll</kbd> sideways
         </span>
+        <span className="work-graph__legend" aria-label="Lines">
+          <svg width="22" height="8" aria-hidden>
+            <line x1="1" y1="4" x2="21" y2="4" className="work-graph__edge" />
+          </svg>
+          Builds on
+          <svg width="22" height="8" aria-hidden>
+            <line
+              x1="2"
+              y1="4"
+              x2="21"
+              y2="4"
+              className="work-graph__edge work-graph__edge--waits"
+            />
+          </svg>
+          Waits for
+        </span>
         <div className="work-graph__zoom" role="group" aria-label="Zoom">
           {ZOOMS.map((level) => (
             <button
@@ -469,12 +485,12 @@ export function WorkGraph({
                   return (
                     <path
                       key={`${edge.from}-${edge.to}`}
-                      pathLength={delay === undefined ? undefined : 1}
+                      pathLength={delay === undefined || edge.waits ? undefined : 1}
                       className={`work-graph__edge ${
-                        to.node.status === "queued" ? "work-graph__edge--ahead" : ""
-                      } ${delay === undefined ? "" : "work-graph__draw"}`}
+                        edge.waits ? "work-graph__edge--waits" : ""
+                      } ${delay === undefined || edge.waits ? "" : "work-graph__draw"}`}
                       style={{ "--delay": `${delay ?? 0}ms` } as CSSProperties}
-                      d={edgePath(from, to, layout)}
+                      d={edgePath(from, to, layout, edge.waits)}
                     />
                   );
                 })}
