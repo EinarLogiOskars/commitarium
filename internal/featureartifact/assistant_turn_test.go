@@ -311,3 +311,25 @@ func TestAfterNamesWhenAndWhere(t *testing.T) {
 		}
 	}
 }
+
+// link_work_orders names existing work orders and what each builds on;
+// links belong to it alone.
+func TestLinkingWorkOrdersNamesThem(t *testing.T) {
+	turn, err := AssistantTurn{Actions: []AssistantAction{{
+		Type: AssistantLinkWorkOrders, Reason: "Draw the graph",
+		Links: []WorkOrderLinks{{WorkOrderID: " fea_b ", BuildsOn: []string{" fea_a ", " "}}, {WorkOrderID: "fea_a"}},
+	}}}.Normalize()
+	if err != nil || turn.Actions[0].Links[0].WorkOrderID != "fea_b" || len(turn.Actions[0].Links[0].BuildsOn) != 1 ||
+		turn.Actions[0].Links[0].BuildsOn[0] != "fea_a" {
+		t.Fatalf("normalized = %+v, %v", turn, err)
+	}
+	for _, action := range []AssistantAction{
+		{Type: AssistantLinkWorkOrders, Reason: "Nothing"},
+		{Type: AssistantLinkWorkOrders, Reason: "No ID", Links: []WorkOrderLinks{{BuildsOn: []string{"fea_a"}}}},
+		{Type: AssistantCloseWorkOrder, Reason: "Wrong", WorkOrderID: "fea_a", Links: []WorkOrderLinks{{WorkOrderID: "fea_a"}}},
+	} {
+		if _, err := (AssistantTurn{Actions: []AssistantAction{action}}).Normalize(); !errors.Is(err, ErrInvalidArtifact) {
+			t.Fatalf("%+v = %v", action, err)
+		}
+	}
+}

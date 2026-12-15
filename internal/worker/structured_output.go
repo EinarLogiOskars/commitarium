@@ -865,7 +865,7 @@ func trimmedItems(items []string) []string {
 
 // assistantActionTypes are her actions; start_planning is offered only in
 // a chat that is not planning.
-var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "build_plan", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
+var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "build_plan", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
 
 // AssistantActionSchema is one of Mayka's actions, as her turn's actions
 // list holds it and as her act tool takes it.
@@ -909,6 +909,8 @@ func assistantActionSchema(types []string) map[string]any {
 			"attachments":          map[string]any{"type": "array", "items": text, "description": "For create_work_order: the files the user attached that its agents need, such as screenshots of what to change, by file name (screenshot-2026-10-28-1612.png, as in the user's Attached line); the lead sees them with the work order. Otherwise empty."},
 			"domain":               map[string]any{"type": "string", "description": "For add_domain: the domain to add, such as example.com. For install_authentik and set_apps_page: the domain it is for; empty is the first. For deploy_app: the domain of the address you propose; empty keeps the app's address as it is. Otherwise empty."},
 			"name":                 map[string]any{"type": "string", "description": "For deploy_app: the address's name, such as notes. With a domain, empty is the domain itself, for a website; without one it names a new app's address, and empty is the project's name. Otherwise empty."},
+			"links": map[string]any{"type": "array", "description": "For link_work_orders: existing work orders of this project and what each builds on (work order IDs), by the same rule as builds_on. A work order left out keeps what it has; an empty builds_on clears it. Otherwise empty.",
+				"items": objectSchema(map[string]any{"work_order_id": text, "builds_on": map[string]any{"type": "array", "items": text}}, []string{"work_order_id", "builds_on"})},
 			"aliases": map[string]any{"type": "array", "description": "For deploy_app with a domain: the app's extra addresses, which reach the same app, each a domain and a name (empty for the domain itself). Otherwise empty.",
 				"items": objectSchema(map[string]any{"domain": text, "name": text}, []string{"domain", "name"})},
 			"app":          map[string]any{"type": "string", "description": "For set_app_access: the app's main address, such as notes.example.com, as the server's facts list it; empty is this project's app. Otherwise empty."},
@@ -926,7 +928,7 @@ func assistantActionSchema(types []string) map[string]any {
 			"type", "reason", "title", "description", "vision_item_id", "steps",
 			"lead_agent", "lead_model", "reviewer_agent", "reviewer_model",
 			"lead_plan_model", "lead_plan_effort", "lead_effort", "reviewer_plan_model", "reviewer_plan_effort", "reviewer_effort",
-			"work_order_id", "when", "how", "priority", "guidance", "after", "builds_on", "after_project", "after_when", "helper", "brief", "app_brief", "assumptions",
+			"work_order_id", "when", "how", "priority", "guidance", "after", "builds_on", "links", "after_project", "after_when", "helper", "brief", "app_brief", "assumptions",
 			"attachments", "domain", "name", "aliases", "app", "groups", "asked", "test_app", "take", "level", "words", "project_id",
 			"workspace_id", "project_ids",
 		},
