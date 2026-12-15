@@ -237,28 +237,77 @@ fn run_check(
 }
 
 fn check_source(project_id: &str, root: &Path, open: Option<RunOpen>) -> (bool, Evidence) {
-    let source = root.join("source");
     let compose_id = check_compose_id(project_id);
     let configured = open.map(|open| preview_compose::OpenTarget {
         service: open.service,
         port: open.port,
     });
+    let development = check_build(
+        root,
+        &compose_id,
+        configured.as_ref(),
+        preview_compose::Build::Development,
+    );
+    // With a development override, the preview above is not what gets
+    // deployed: the production file alone is checked too, so a broken
+    // production build never merges (PRODUCTION_BUILDS_PLAN.md, P3).
+    let has_override = matches!(
+        preview_compose::find_override_file(&root.join("source")),
+        Ok(Some(_))
+    );
+    if !development.0 || !has_override {
+        return development;
+    }
+    let (passed, mut evidence) = check_build(
+        root,
+        &compose_id,
+        configured.as_ref(),
+        preview_compose::Build::Production,
+    );
+    if !passed {
+        evidence.reason = production_failure(&evidence.reason);
+    }
+    (passed, evidence)
+}
+
+/// Says that the production build failed, not the preview, so the fix goes
+/// to compose.yaml.
+fn production_failure(reason: &str) -> String {
+    let lead = "The preview (with compose.override.yaml) runs, but the production build \
+                (compose.yaml alone, what gets deployed) does not";
+    if reason.is_empty() {
+        format!("{lead}.")
+    } else {
+        preview::bounded(&format!("{lead}: {reason}"))
+    }
+}
+
+/// Builds and starts one build of the app, watches it, and tears it down.
+fn check_build(
+    root: &Path,
+    compose_id: &str,
+    configured: Option<&preview_compose::OpenTarget>,
+    build: preview_compose::Build,
+) -> (bool, Evidence) {
+    let source = root.join("source");
     // The stack's open target may predate the file the agent just wrote;
     // then the check opens what the file declares.
     let prepared = match preview_compose::normalize_and_rewrite(
         &source,
-        &compose_id,
-        configured.as_ref(),
+        compose_id,
+        configured,
         None,
         preview_compose::RunsAs::Preview,
+        build,
     ) {
         Err(error) if configured.is_some() && error.contains("preview open") => {
             preview_compose::normalize_and_rewrite(
                 &source,
-                &compose_id,
+                compose_id,
                 None,
                 None,
                 preview_compose::RunsAs::Preview,
+                build,
             )
         }
         prepared => prepared,
@@ -556,6 +605,17 @@ impl Settle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_production_build_says_so() {
+        let reason = production_failure("service \"web\" exited with code 1");
+        assert!(reason.contains("compose.yaml alone"), "{reason}");
+        assert!(
+            reason.ends_with("service \"web\" exited with code 1"),
+            "{reason}"
+        );
+        assert!(production_failure("").ends_with("does not."));
+    }
 
     fn state(service: &str, state: &str, exit_code: i64, health: &str) -> ComposeServiceState {
         ComposeServiceState {

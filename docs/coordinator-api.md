@@ -692,8 +692,11 @@ opens in the browser (ADR-013, ADR-014):
 "run": {"open": {"service": "web", "port": 5173}}
 ```
 
-The preview itself runs the compose file at the repository root; `run` only
-says which compose service and container port to open. `service` matches
+The preview itself runs the compose file at the repository root, with
+`compose.override.yaml` on top when there is one; a deployment runs the
+compose file alone, the production build (PRODUCTION_BUILDS_PLAN.md). `run`
+only says which compose service and container port a preview opens; a
+deployment whose file does not publish it opens what that file declares. `service` matches
 `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$` and `port` is an integer from 1 to 65535.
 `run` is optional and omitted when absent; a project without it can't be
 previewed. Invalid `run` input returns `400 invalid_toolchain`. A `runtime`

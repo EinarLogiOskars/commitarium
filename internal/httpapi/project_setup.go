@@ -163,6 +163,6 @@ func projectSetupDescription(statement, runtimes, frameworks string) string {
 		"app's features yet; later work orders do that.\n" +
 		"- Set up the stack's usual test runner with one passing test, so later work orders have a test command.\n" +
 		"- Add a .gitignore for the stack and a README saying what the app is and that `docker compose up` runs it.\n" +
-		"- Add the compose file for Commitarium's preview:\n\n" + previewRules)
+		"- Add the compose files: compose.yaml for the deployed production build and compose.override.yaml for Commitarium's preview in development:\n\n" + previewRules)
 	return builder.String()
 }
