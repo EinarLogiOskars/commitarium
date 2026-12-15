@@ -8,13 +8,11 @@
   :root {
     --bg: #fafafa; --card: #ffffff; --text: #171717; --muted: #666666;
     --border: #eaeaea; --hover: #f2f2f2; --blue: #0070f3; --tile: #171717; --tile-text: #ffffff;
-    --overlay: rgba(255, 255, 255, 0.86);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #000000; --card: #0a0a0a; --text: #ededed; --muted: #a1a1a1;
       --border: #242424; --hover: #1a1a1a; --blue: #3b8eff; --tile: #ededed; --tile-text: #0a0a0a;
-      --overlay: rgba(10, 10, 10, 0.86);
     }
   }
   * { box-sizing: border-box; }
@@ -47,19 +45,21 @@
   .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 4px; }
   .empty, .error { color: var(--muted); padding: 32px 0; }
-  .frame { position: fixed; inset: 0; display: none; background: var(--bg); }
-  .frame.open { display: block; }
-  .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* The open app fills the page below a slim strip of its own, so the way
+     back never covers any of the app (a phone app's tab bar included). */
+  .frame { position: fixed; inset: 0; display: none; flex-direction: column; background: var(--bg); }
+  .frame.open { display: flex; }
+  .frame iframe { flex: 1; min-height: 0; width: 100%; border: 0; display: block; }
   .bar {
-    position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
-    display: flex; gap: 2px; padding: 4px; border-radius: 999px;
-    background: var(--overlay); border: 1px solid var(--border);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    flex: none; display: flex; align-items: center; gap: 2px;
+    padding: calc(3px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 3px
+      calc(8px + env(safe-area-inset-left));
+    background: var(--card); border-bottom: 1px solid var(--border);
   }
+  .bar .outside { margin-left: auto; }
   .bar a, .bar button {
     font: inherit; font-size: 13px; color: var(--text); background: none; border: 0;
-    padding: 6px 12px; border-radius: 999px; cursor: pointer; text-decoration: none;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer; text-decoration: none;
   }
   .bar a:hover, .bar button:hover { background: var(--hover); }
   .bar .outside { color: var(--muted); }
@@ -78,13 +78,13 @@
   <div class="grid" id="apps"></div>
 </main>
 <div class="frame" id="frame">
-  <iframe id="app" title="App"
-    allow="camera; microphone; geolocation; clipboard-read; clipboard-write; fullscreen; screen-wake-lock"></iframe>
   <nav class="bar" aria-label="Apps">
     <button type="button" id="back">&larr; Apps</button>
     <button type="button" class="again" id="again" hidden>Sign in again</button>
     <a class="outside" id="outside" target="_blank" rel="noopener">Open on its own &#8599;</a>
   </nav>
+  <iframe id="app" title="App"
+    allow="camera; microphone; geolocation; clipboard-read; clipboard-write; fullscreen; screen-wake-lock"></iframe>
 </div>
 <script>
   "use strict";
