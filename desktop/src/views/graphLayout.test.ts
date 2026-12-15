@@ -299,3 +299,36 @@ describe("the replay's scroll", () => {
     expect(replayPosition([], 5)).toBe(0);
   });
 });
+
+describe("the tree's lines", () => {
+  // a and b are roots; c builds on both; d builds on a and c, skipping a row.
+  const rows = graphRows([
+    node("a"),
+    node("b"),
+    node("c", { buildsOn: ["a", "b"] }),
+    node("d", { buildsOn: ["a", "c"] }),
+  ]);
+  const layout = graphLayout(rows, 100);
+
+  it("turns each line at its own height", () => {
+    const turns = [...layout.runs.values()]
+      .filter((run) => run.fromX !== run.toX)
+      .map((run) => run.turn);
+    expect(new Set(turns).size).toBe(turns.length);
+  });
+
+  it("runs a line that skips a row through a lane clear of the cards", () => {
+    const [lane] = layout.lanes.get("a>d")!;
+    const c = layout.nodes.find((p) => p.node.id === "c")!;
+    expect(lane.y).toBe(c.y);
+    expect(lane.x < c.x || lane.x > c.x + layout.cardWidth).toBe(true);
+  });
+
+  it("leaves a card at its own point for each line", () => {
+    const a = layout.nodes.find((p) => p.node.id === "a")!;
+    const placed = new Map(layout.nodes.map((p) => [p.node.id, p]));
+    const toC = edgePath(a, placed.get("c")!, layout);
+    const toD = edgePath(a, placed.get("d")!, layout);
+    expect(toC.split("L")[0]).not.toBe(toD.split("L")[0]);
+  });
+});
