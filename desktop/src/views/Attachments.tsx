@@ -34,6 +34,12 @@ export const DOCUMENTS_CHANGED = "commitarium:documents-changed";
 /** Files of drafts the user left, by draft. */
 const keptFiles = new Map<string, Pending[]>();
 
+/** Drops a draft's kept files, once its message was sent from elsewhere. */
+export function forgetKeptFiles(key: string) {
+  keptFiles.get(key)?.forEach((item) => item.url && URL.revokeObjectURL(item.url));
+  keptFiles.delete(key);
+}
+
 function keepFiles(key: string | undefined, items: Pending[]) {
   if (!key) return;
   if (items.length > 0) keptFiles.set(key, items);
@@ -118,7 +124,8 @@ export function useAttachments(owner: string | null, draftKey?: string) {
     );
 
   const clear = () => {
-    items.forEach((item) => item.url && URL.revokeObjectURL(item.url));
+    live.current.forEach((item) => item.url && URL.revokeObjectURL(item.url));
+    live.current = [];
     setItems([]);
     setProblem(null);
   };
