@@ -20,3 +20,22 @@ func TestALargeStateGivesWayToFitTheTurn(t *testing.T) {
 		t.Fatalf("tail = %q", text[len(text)-200:])
 	}
 }
+
+// On a fresh session a long conversation gives way, oldest first, and the
+// user's words are kept.
+func TestALongConversationGivesWayOnAFreshTurn(t *testing.T) {
+	stored := record{}
+	for i := range 20 {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		stored.Messages = append(stored.Messages, Message{Role: role, Text: strings.Repeat("x", 2000)})
+	}
+	none := func(Action) *time.Time { return nil }
+	text := turnInstructions("prj_test", stored, Settings{}, strings.Repeat("s", 10_000), "", "user",
+		"Link the work orders.", true, none, 64*1024-15_000)
+	if len(text) > 64*1024-15_000 || !strings.HasSuffix(text, "Link the work orders.") {
+		t.Fatalf("len = %d, tail = %q", len(text), text[len(text)-100:])
+	}
+}

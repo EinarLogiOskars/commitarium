@@ -468,16 +468,29 @@ func turnInstructions(
 	scope string, stored record, settings Settings, state, others, promptRole, prompt string, fresh bool,
 	handedOver func(Action) *time.Time, budget int,
 ) string {
-	text := buildTurnInstructions(scope, stored, settings, state, others, promptRole, prompt, fresh, handedOver)
+	build := func() string {
+		return buildTurnInstructions(scope, stored, settings, state, others, promptRole, prompt, fresh, handedOver)
+	}
+	text := build()
+	// The oldest of the recent conversation gives way first, then the
+	// state; the rules and the user's words stay.
+	for len(text) > budget && fresh && len(stored.Messages) > 4 {
+		stored.Messages = stored.Messages[1:]
+		text = build()
+	}
 	if over := len(text) - budget; over > 0 && len(state) > 0 {
-		// The state gives way first: the rules and the user's words stay.
 		const cut = "\n…(the rest of the state is left out to fit)"
 		keep := max(0, len(state)-over-len(cut))
 		state = strings.ToValidUTF8(state[:keep], "") + cut
-		text = buildTurnInstructions(scope, stored, settings, state, others, promptRole, prompt, fresh, handedOver)
+		text = build()
 	}
 	if len(text) > budget {
-		text = strings.ToValidUTF8(text[:max(0, budget)], "")
+		// Last resort: cut before the user's words, never through them.
+		tail := "\n\n" + prompt
+		if len(tail) > budget {
+			tail = ""
+		}
+		text = strings.ToValidUTF8(text[:max(0, budget-len(tail))], "") + tail
 	}
 	return text
 }
