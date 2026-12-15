@@ -226,6 +226,11 @@ const SWEEPS = 4;
 const TRACK = 20;
 /** The room between two lines leaving or entering a card, at full size. */
 const PORT = 24;
+/** A gap grows for at most this many turns; more share its room. */
+const MAX_TRACKS = 8;
+/** A line that moves less than this sideways across a gap counts as
+ * straight. */
+const STRAIGHT = 2;
 
 /** The newest work sits on top and the graph grows upwards, row by row, each
  * centred. A line that skips rows gets a lane of its own in each row it
@@ -337,13 +342,14 @@ export function graphLayout(columns: GraphColumn[], zoom: Zoom): GraphLayout {
           .sort((a, b) => order(a) - order(b));
   const order = (line: { fromX: number; toX: number }) => {
     const span = 1e6;
-    if (line.toX > line.fromX + 0.5) return line.fromX;
-    if (line.toX < line.fromX - 0.5) return 2 * span - line.fromX;
+    if (line.toX > line.fromX + STRAIGHT) return line.fromX;
+    if (line.toX < line.fromX - STRAIGHT) return 2 * span - line.fromX;
     return span;
   };
   const turning = (r: number) =>
-    crossing(r).filter((line) => Math.abs(line.toX - line.fromX) > 0.5);
-  const gapAbove = (r: number) => Math.max(gapY, (turning(r).length + 1) * TRACK * scale);
+    crossing(r).filter((line) => Math.abs(line.toX - line.fromX) > STRAIGHT);
+  const gapAbove = (r: number) =>
+    Math.max(gapY, (Math.min(turning(r).length, MAX_TRACKS) + 1) * TRACK * scale);
   let y = 0;
   for (let r = rows.length - 1; r >= 0; r--) {
     const { at } = centres(rows[r]);
