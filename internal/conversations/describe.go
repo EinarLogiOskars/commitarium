@@ -539,8 +539,8 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 		builder.WriteString("- none yet\n")
 	}
 	if builds != nil && len(builds) == 0 && listed > 2 {
-		builder.WriteString("None of these work orders records what it builds on (they were made before that was kept), " +
-			"so the Work graph draws them all side by side. link_work_orders fills it in.\n")
+		builder.WriteString("None of these work orders records what it builds on, so the Work graph draws them all side by side. " +
+			"Work made before that was kept has none; if some of it really needed other work, link_work_orders fills it in.\n")
 	}
 }
 

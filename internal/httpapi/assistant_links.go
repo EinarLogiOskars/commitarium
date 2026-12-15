@@ -35,10 +35,15 @@ func (api *API) applyLinkWorkOrders(
 		}
 	}
 	resolve := func(entry string) string {
+		entry = strings.TrimSpace(entry)
 		if byID[entry] {
 			return entry
 		}
 		return byTitle[strings.ToLower(strings.TrimSpace(entry))]
+	}
+	if len(action.Links) > 100 {
+		writeError(w, http.StatusBadRequest, "invalid_action", "link_work_orders names at most 100 work orders")
+		return "", false
 	}
 	linked, unknown := 0, 0
 	for _, link := range action.Links {
