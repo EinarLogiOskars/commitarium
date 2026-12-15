@@ -9,7 +9,7 @@
 //! Only a server starts its deployments again by itself.
 
 use crate::events::Events;
-use crate::preview::{self, PreviewManager, PreviewStatus, PreviewTarget};
+use crate::preview::{self, PreviewManager, PreviewState, PreviewStatus, PreviewTarget};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,6 +24,10 @@ const HISTORY: usize = 20;
 /// How long a leaving host waits to tell the coordinator its deployments
 /// stopped.
 const QUIT_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How often a deploy looks whether its new version runs yet, and for how
+/// long, to record it once it does.
+const RECORD_POLL: Duration = Duration::from_secs(2);
+const RECORD_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// One deploy: which commit, and when.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -117,7 +121,10 @@ impl Deployments {
     }
 
     /// Deploys `commit_id`, or the default branch's head. The running copy
-    /// is replaced in place, keeping its data.
+    /// is replaced in place, keeping its data. The new version is recorded
+    /// once it runs: until then, and when it does not build, the one serving
+    /// stays what is deployed, and what a host that starts again deploys
+    /// (PRODUCTION_BUILDS_PLAN.md, P4).
     pub async fn deploy(
         &self,
         events: Events,
@@ -131,12 +138,44 @@ impl Deployments {
             PreviewTarget::Deployment { commit_id },
         )
         .await?;
-        let deploy = Deploy {
-            commit_id: status.commit_id().to_string(),
-            deployed_at: now(),
-        };
-        self.change(&project_id, |record| record.deployed(deploy))?;
+        let deployments = self.clone();
+        let commit_id = status.commit_id().to_string();
+        crate::runtime::spawn(async move {
+            deployments.record_once_running(project_id, commit_id).await;
+        });
         Ok(status)
+    }
+
+    /// Records a deploy when its version runs, and nothing when it fails,
+    /// is stopped, or a newer deploy takes over first.
+    async fn record_once_running(&self, project_id: String, commit_id: String) {
+        let deadline = SystemTime::now() + RECORD_WAIT;
+        loop {
+            let status = preview::deployment_status(&self.manager, &project_id)
+                .ok()
+                .flatten();
+            match status
+                .as_ref()
+                .map(|status| (status.state(), status.commit_id()))
+            {
+                Some((PreviewState::Starting, commit)) if commit == commit_id => {}
+                Some((PreviewState::Running, commit)) if commit == commit_id => {
+                    let deploy = Deploy {
+                        commit_id,
+                        deployed_at: now(),
+                    };
+                    if let Err(error) = self.change(&project_id, |record| record.deployed(deploy)) {
+                        eprintln!("[deploy] record the deploy of {project_id}: {error}");
+                    }
+                    return;
+                }
+                _ => return,
+            }
+            if SystemTime::now() > deadline {
+                return;
+            }
+            tokio::time::sleep(RECORD_POLL).await;
+        }
     }
 
     /// Keeps the deployment on the default branch's head: started, or
@@ -228,7 +267,7 @@ impl Deployments {
         records
             .into_keys()
             .filter_map(|project_id| {
-                let status = preview::deployment_status(&self.manager, &project_id).ok()??;
+                let status = preview::deployment_serving(&self.manager, &project_id).ok()??;
                 Some((project_id, status.open_port()?))
             })
             .collect()

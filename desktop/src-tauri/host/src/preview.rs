@@ -333,10 +333,16 @@ impl PreviewManager {
     pub fn serves_port(&self, port: u16) -> bool {
         let wanted = format!("http://127.0.0.1:{port}");
         self.inner.lock().is_ok_and(|registry| {
-            registry
-                .projects
-                .values()
-                .any(|record| record.status.urls.iter().any(|open| open.url == wanted))
+            registry.projects.values().any(|record| {
+                // A deployment's serving version, while a new one builds.
+                let kept = record.kept.iter().flat_map(|kept| kept.urls.iter());
+                record
+                    .status
+                    .urls
+                    .iter()
+                    .chain(kept)
+                    .any(|open| open.url == wanted)
+            })
         })
     }
 
@@ -362,7 +368,11 @@ impl PreviewManager {
 
     /// Begins a deployment's new version while the one serving keeps
     /// running: its stack stays in the record until the new version is built.
-    fn begin_keeping(&self, key: &str, status: PreviewStatus) -> Result<u64, String> {
+    fn begin_keeping(
+        &self,
+        key: &str,
+        status: PreviewStatus,
+    ) -> Result<(u64, Option<ComposeRuntime>), String> {
         let mut registry = self
             .inner
             .lock()
@@ -380,18 +390,12 @@ impl PreviewManager {
             }
             None => (None, None),
         };
-        // Only a stack that is serving is kept; anything else is replaced.
-        let (runtime, kept) = match kept {
-            Some(kept) => (runtime, Some(kept)),
-            None => {
-                if let Some(runtime) = runtime {
-                    std::thread::spawn(move || {
-                        let _ = compose_down(&runtime, false, false);
-                        remove_source(&runtime.source_root);
-                    });
-                }
-                (None, None)
-            }
+        // Only a stack that is serving is kept; anything else (a deploy that
+        // was still starting) is taken down by the caller before the new
+        // version builds, since both share one Compose project.
+        let (runtime, kept, replaced) = match kept {
+            Some(kept) => (runtime, Some(kept), None),
+            None => (None, None, runtime),
         };
         registry.projects.insert(
             key.to_string(),
@@ -403,7 +407,7 @@ impl PreviewManager {
                 kept,
             },
         );
-        Ok(generation)
+        Ok((generation, replaced))
     }
 
     /// The kept stack, once the new version is built and replaces it.
@@ -737,7 +741,16 @@ pub async fn start_preview(
         services: Vec::new(),
     };
     let generation = if deployment {
-        owned.begin_keeping(&key, status.clone())?
+        let (generation, replaced) = owned.begin_keeping(&key, status.clone())?;
+        if let Some(replaced) = replaced {
+            crate::runtime::spawn_blocking(move || {
+                let _ = compose_down(&replaced, false, false);
+                remove_source(&replaced.source_root);
+            })
+            .await
+            .map_err(|_| "stop the deploy it replaces: task stopped unexpectedly".to_string())?;
+        }
+        generation
     } else {
         owned.begin(&key, status.clone())?
     };
@@ -889,6 +902,23 @@ pub(crate) fn deployment_status(
     project_id: &str,
 ) -> Result<Option<PreviewStatus>, String> {
     manager.status(&deployment_key(project_id)?)
+}
+
+/// The deployment's version that serves visitors: while a new one builds,
+/// the one still running (PRODUCTION_BUILDS_PLAN.md, P4).
+pub(crate) fn deployment_serving(
+    manager: &PreviewManager,
+    project_id: &str,
+) -> Result<Option<PreviewStatus>, String> {
+    let key = deployment_key(project_id)?;
+    let registry = manager
+        .inner
+        .lock()
+        .map_err(|_| "preview state is unavailable")?;
+    Ok(registry
+        .projects
+        .get(&key)
+        .map(|record| record.kept.clone().unwrap_or_else(|| record.status.clone())))
 }
 
 pub async fn reset_preview_data(
@@ -2398,9 +2428,18 @@ mod tests {
         assert!(manager.running(&key, first, Vec::new()).is_some());
 
         // The new version does not build: the serving one is back.
-        let second = manager
+        let (second, replaced) = manager
             .begin_keeping(&key, deployment("bbb", PreviewState::Starting))
             .unwrap();
+        assert!(replaced.is_none());
+        // While it builds, visitors still reach the serving version.
+        assert_eq!(
+            deployment_serving(&manager, "prj_todo")
+                .unwrap()
+                .unwrap()
+                .commit_id(),
+            "aaa"
+        );
         let (kept, runtime, failed) = manager.reinstate(&key, second, "no build").unwrap();
         assert_eq!(kept.commit_id(), "aaa");
         assert_eq!(runtime.project_name, "serving");
@@ -2410,18 +2449,27 @@ mod tests {
 
         // A newer deploy while one builds keeps the same serving version; it
         // is handed over only once the newest is built.
-        let third = manager
+        let (third, _) = manager
             .begin_keeping(&key, deployment("ccc", PreviewState::Starting))
             .unwrap();
-        let fourth = manager
+        let (fourth, replaced) = manager
             .begin_keeping(&key, deployment("ddd", PreviewState::Starting))
             .unwrap();
+        assert!(replaced.is_none());
         assert!(manager.take_kept(&key, third).is_none());
         assert_eq!(
             manager.take_kept(&key, fourth).unwrap().project_name,
             "serving"
         );
         assert!(manager.reinstate(&key, fourth, "late").is_none());
+
+        // A deploy that already replaced the serving one and still starts
+        // is handed back to be taken down before the next one builds.
+        assert!(manager.attach(&key, fourth, stack("starting")));
+        let (_, replaced) = manager
+            .begin_keeping(&key, deployment("eee", PreviewState::Starting))
+            .unwrap();
+        assert_eq!(replaced.unwrap().project_name, "starting");
     }
 
     #[test]
@@ -2433,7 +2481,7 @@ mod tests {
             .unwrap();
         assert!(manager.attach(&key, first, stack("serving")));
         manager.running(&key, first, Vec::new()).unwrap();
-        let building = manager
+        let (building, _) = manager
             .begin_keeping(&key, deployment("bbb", PreviewState::Starting))
             .unwrap();
         let stopped = manager.stop(&key).unwrap().unwrap();
