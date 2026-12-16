@@ -7953,7 +7953,7 @@ button.shell-agent:hover {
   display: none;
 }
 .shell--keyboard {
-  --phonetabs: 0px;
+  --phonetabs: var(--keyboard-height, 0px);
 }
 .shell--keyboard .phonetabs {
   display: none;

@@ -20,19 +20,40 @@ export function usePhone(): boolean {
 }
 
 /** Whether the on-screen keyboard is up: it shrinks the visual viewport.
- * The tabs step aside so the composer sits right above it. */
+ * The tabs step aside so the composer sits right above it.
+ *
+ * On iOS the keyboard shrinks only the visual viewport (window.innerHeight
+ * follows it too), so it is measured against the layout viewport, which keeps
+ * its height. While it is up the keyboard's height takes the tabs' place at
+ * the bottom of the shell and its sheets, and the page stays scrolled to the
+ * top, or iOS scrolls the top bar out of view. */
 export function useKeyboardUp(enabled: boolean): boolean {
   const [up, setUp] = useState(false);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!enabled || !viewport) return;
-    // A pinch zoom shrinks the visual viewport too; only an unzoomed one
-    // that shrank is the keyboard.
-    const update = () =>
-      setUp(viewport.scale <= 1.01 && window.innerHeight - viewport.height > 150);
+    const root = document.documentElement;
+    const update = () => {
+      // A pinch zoom shrinks the visual viewport too; only an unzoomed one
+      // that shrank is the keyboard.
+      const covered = root.clientHeight - viewport.height;
+      const keyboard = viewport.scale <= 1.01 && covered > 150;
+      setUp(keyboard);
+      if (keyboard) {
+        root.style.setProperty("--keyboard-height", `${covered}px`);
+        if (window.scrollY !== 0) window.scrollTo(0, 0);
+      } else {
+        root.style.removeProperty("--keyboard-height");
+      }
+    };
     update();
     viewport.addEventListener("resize", update);
-    return () => viewport.removeEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+      root.style.removeProperty("--keyboard-height");
+    };
   }, [enabled]);
   return enabled && up;
 }
