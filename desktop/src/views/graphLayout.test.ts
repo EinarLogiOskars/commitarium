@@ -303,7 +303,7 @@ describe("the tree", () => {
       { from: "b", to: "d" },
       { from: "c", to: "d", waits: true },
     ]);
-    const started = nodes.map((n) => (n.id === "d" ? { ...n, status: "running" as const } : n));
+    const started = nodes.map((n) => (n.id === "d" ? { ...n, start: 5 } : n));
     expect(graphEdges(graphRows(started)).some((e) => e.waits)).toBe(false);
     const merged = nodes.map((n) => (n.id === "c" ? { ...n, status: "done" as const } : n));
     expect(graphEdges(graphRows(merged)).some((e) => e.waits)).toBe(false);
@@ -323,6 +323,22 @@ describe("the tree", () => {
       sorted
         .slice(1)
         .forEach((x, i) => expect(x - sorted[i]).toBeGreaterThanOrEqual(layout.cardWidth));
+    }
+  });
+
+  it("breaks a loop the same way for rows, lines and places", () => {
+    const loop = [
+      node("a", { buildsOn: ["c"] }),
+      node("b", { buildsOn: ["c"] }),
+      node("c", { buildsOn: ["a"] }),
+    ];
+    const rows = graphRows(loop);
+    const layout = graphLayout(rows, 100);
+    const rowOf = new Map(rows.flatMap((r, i) => r.nodes.map((n) => [n.id, i] as const)));
+    const spots = layout.nodes.map((p) => `${p.x},${p.y}`);
+    expect(new Set(spots).size).toBe(spots.length);
+    for (const edge of graphEdges(rows).filter((e) => !e.waits)) {
+      expect(rowOf.get(edge.to)).toBe(rowOf.get(edge.from)! + 1);
     }
   });
 

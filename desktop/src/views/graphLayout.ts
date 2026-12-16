@@ -133,7 +133,9 @@ export function graphParents(nodes: GraphInput[]): Map<string, string> {
     }
     return false;
   };
-  for (const node of nodes) {
+  // One fixed order, whatever order the nodes come in, so a loop breaks the
+  // same way for the rows, the lines and the places.
+  for (const node of [...nodes].sort(byPlan)) {
     const parent = buildsOn(node, ids).find((id) => !reaches(id, node.id));
     if (parent) parents.set(node.id, parent);
   }
@@ -172,7 +174,7 @@ function byPlan(a: GraphInput, b: GraphInput): number {
 }
 
 /** Not started yet: what it waits for still matters. */
-const waiting = (node: GraphInput) => node.status !== "done" && node.status !== "running";
+const waiting = (node: GraphInput) => node.start === undefined && node.status !== "done";
 
 /** A full line from each work order to what is drawn on it; a dotted one to
  * a work order from anything else it waits for, while it waits and that work
