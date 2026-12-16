@@ -57,6 +57,18 @@ export function AppSettings({
 }) {
   const { settings, loaded, error, save, enableNotifications } = desktop;
   const on = settings.notifications_enabled;
+  // Whether the system said no when the switch was turned on.
+  const [refused, setRefused] = useState(false);
+  // Turning notifications on asks the system again: a refusal earlier, or
+  // permission taken away in the system settings, would leave the switch on
+  // with nothing arriving.
+  const switchNotifications = async (want: boolean) => {
+    if (!want) {
+      setRefused(false);
+      return save({ notifications_enabled: false });
+    }
+    setRefused(!(await enableNotifications()));
+  };
   const [runtime, setRuntime] = useState<Runtime | null>(null);
   // A backup stops and restarts the services; closing the sheet mid-flight
   // would hide the only place its outcome is reported.
@@ -184,7 +196,11 @@ export function AppSettings({
         </p>
 
         {!settings.notifications_configured ? (
-          <button className="primary" disabled={!loaded} onClick={() => void enableNotifications()}>
+          <button
+            className="primary"
+            disabled={!loaded}
+            onClick={() => void switchNotifications(true)}
+          >
             Enable notifications
           </button>
         ) : (
@@ -193,9 +209,9 @@ export function AppSettings({
               <input
                 type="checkbox"
                 checked={on}
-                onChange={(e) => void save({ notifications_enabled: e.target.checked })}
+                onChange={(e) => void switchNotifications(e.target.checked)}
               />
-              <span>Show desktop notifications</span>
+              <span>{onPhone() ? "Show notifications" : "Show desktop notifications"}</span>
             </label>
             <label className="set__row">
               <input
@@ -227,9 +243,17 @@ export function AppSettings({
           </>
         )}
 
+        {refused && (
+          <p className="set__warn">
+            {onPhone()
+              ? "Notifications are off for Commitarium on this phone. Turn them on in the phone's Settings, under Commitarium, then try again."
+              : "Notifications are off for Commitarium in the system settings. Allow them there, then try again."}
+          </p>
+        )}
         <p className="muted set__note">
-          Notifications arrive while Commitarium is open, including when its window is in the
-          background. Quitting the app stops them even when the Commitarium services keep running.
+          {onPhone()
+            ? "Notifications arrive while Commitarium is open on this phone. With the app closed it stays quiet for now."
+            : "Notifications arrive while Commitarium is open, including when its window is in the background. Quitting the app stops them even when the Commitarium services keep running."}
         </p>
       </section>
     ),
@@ -351,14 +375,9 @@ const TABS: { id: Tab; label: string; sub?: boolean }[] = [
   { id: "about", label: "About" },
 ];
 
-/** The tabs that apply now: Homelab only while a server is shown, and
- * Notifications not yet on a phone (MOBILE_APP_PLAN.md, M6). */
+/** The tabs that apply now: Homelab only while a server is shown. */
 function shownTabs() {
-  return TABS.filter(
-    (t) =>
-      (t.id !== "homelab" || connectedServer() !== null) &&
-      (t.id !== "notifications" || !onPhone()),
-  );
+  return TABS.filter((t) => t.id !== "homelab" || connectedServer() !== null);
 }
 
 const TAB_KEY = "commitarium.settings.tab";

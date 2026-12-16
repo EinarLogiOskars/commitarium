@@ -183,6 +183,17 @@ function App() {
     />
   );
   const desktop = useDesktopSettings();
+  // A phone asks for notifications the first time it shows a server's work,
+  // the way phone apps do; a computer waits for the user to turn them on in
+  // Settings (MOBILE_APP_PLAN.md, M6).
+  const asked = useRef(false);
+  const { loaded: settingsLoaded, enableNotifications } = desktop;
+  const configured = desktop.settings.notifications_configured;
+  useEffect(() => {
+    if (!onPhone() || asked.current || !settingsLoaded || configured || !attention.loaded) return;
+    asked.current = true;
+    void enableNotifications().catch(() => undefined);
+  }, [settingsLoaded, configured, attention.loaded, enableNotifications]);
   useNotifier({
     items: attention.items,
     loaded: attention.loaded,
