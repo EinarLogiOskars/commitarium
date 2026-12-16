@@ -1,1 +1,4 @@
-- **The way back no longer covers your app.** On the Apps page, an open app now sits below a slim strip with "← Apps" and "Open on its own", instead of a floating button over the app. A phone app's bottom tabs stay fully visible.
+- **Deploys build first.** A deploy now builds the production version while the running app keeps serving, and swaps only once it is built. If the build fails, the app you had keeps running. Apps keep their production setup in compose.yaml and the preview's development setup in compose.override.yaml.
+- **Work as a real tree.** The Work graph draws each work order on the one it grows out of, so the tree widens where work branches and ends where a branch does. Anything else a work order waits for shows as a dotted line while it waits. Mayka can link past work so older projects draw as a tree too.
+- **Drafts stay.** A message you started, with its screenshots and files, is still there when you come back from another chat or page.
+- **Long chats keep working.** Mayka's turns no longer fail when a chat and its project grow very long.
