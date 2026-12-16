@@ -234,7 +234,6 @@ impl Bridge {
         }
     }
 
-    #[allow(clippy::type_complexity)]
     fn listeners(&self) -> std::sync::MutexGuard<'_, Listeners> {
         self.shared
             .listeners
