@@ -160,8 +160,7 @@ pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
-    main.navigate(way_back(app, true)?)
-        .map_err(|e| e.to_string())
+    main.navigate(way_back(app)?).map_err(|e| e.to_string())
 }
 
 /// Opens one of the server's pages inside the phone app: Forgejo, reached
@@ -218,13 +217,10 @@ fn is_commitarium(url: &Url) -> bool {
 
 /// Where the main window comes back to from another page.
 #[cfg(mobile)]
-fn way_back(app: &AppHandle, take: bool) -> Result<Url, String> {
-    let held = app.try_state::<BackFromApp>().and_then(|back| {
-        back.0
-            .lock()
-            .ok()
-            .and_then(|mut held| if take { held.take() } else { held.clone() })
-    });
+fn way_back(app: &AppHandle) -> Result<Url, String> {
+    let held = app
+        .try_state::<BackFromApp>()
+        .and_then(|back| back.0.lock().ok().and_then(|mut held| held.take()));
     match held {
         Some(url) => Ok(url),
         None => Url::parse(if cfg!(target_os = "android") {
