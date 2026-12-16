@@ -41,6 +41,7 @@ import "./App.css";
 import { BrandMark } from "./views/BrandMark";
 import { useKeyboardUp, usePhone } from "./usePhone";
 import { PhoneTabs, type PhoneTab } from "./views/PhoneTabs";
+import { PHONE_TITLE } from "./views/phoneTitle";
 import { useEdgeSwipe, useSwipeToClose } from "./swipe";
 
 const AREA_KEY = "commitarium.area";
@@ -556,7 +557,8 @@ function App() {
           <path d="M4 7h16M4 12h16M4 17h16" />
         </svg>
       </button>
-      <span className="topbar__spacer" />
+      {/* The open chat writes its title here (ChatView). */}
+      <span className="phonebar__title" id={PHONE_TITLE} />
       {attention.supported && (
         <button
           className={`ghost phonebar__button ${showInbox ? "phonebar__button--on" : ""}`}

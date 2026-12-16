@@ -8057,6 +8057,75 @@ button.shell-agent:hover {
   display: none;
 }
 
+/* The open chat's title, in the phone's top bar between the menu and the bell. */
+.phonebar__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  text-align: center;
+}
+/* The chat's header keeps only its actions (Make it a project). */
+.chat-view__head--phone:empty {
+  display: none;
+}
+.shell--phone .composer__status {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.shell--phone .composer__status .ghost {
+  min-height: 0;
+  padding: 2px 8px;
+  font-size: var(--text-sm);
+}
+
+/* A work order on a phone: the title on its own line, the actions and steps
+   below; the side card a bar across the top; the agent switch above the
+   composer so the message gets the full width. */
+.shell--phone .order-head__top {
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.shell--phone .order-head__top h2 {
+  flex: 1 1 100%;
+}
+.shell--phone .order-head__actions {
+  order: 1;
+  margin-left: 0;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.shell--phone .order-head__actions .ghost {
+  padding: 4px 8px;
+}
+.shell--phone .order__split--overlay {
+  flex-direction: column;
+}
+.shell--phone .order__split--overlay > .order-side__strip {
+  order: -1;
+  align-self: stretch;
+  width: auto;
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 8px 12px;
+}
+.shell--phone .order-side__strip .order-side__dots {
+  flex-direction: row;
+}
+.shell--phone .order__split > .order-side.order-side--overlay {
+  width: 100%;
+}
+.shell--phone .order__body > .panel {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.intervene__who {
+  margin-top: 10px;
+}
+
 /* Phone look: bigger type, a pill composer, and lists as plain rows. */
 .shell--phone {
   --text-base: 16px;
