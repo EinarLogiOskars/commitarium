@@ -212,6 +212,9 @@ pub fn connection_mode(app: AppHandle) -> Result<ConnectionMode, String> {
 /// Shows this computer. The window reloads after.
 #[tauri::command]
 pub fn use_this_computer(app: AppHandle) -> Result<(), String> {
+    if cfg!(mobile) {
+        return Err("a phone has no local server; pick a paired server".into());
+    }
     let mut saved = load(&app)?.unwrap_or_default();
     saved.mode = Mode::Local;
     save(&app, &saved)?;
