@@ -249,6 +249,14 @@ export function DevShell({
   const [error, setError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [page, setPage] = useState<ShellPage | null>(null);
+  // On a phone a page opened from the project's rail (the graph, all work,
+  // the vision) covers the screen, so the rail steps aside for it.
+  const railPage = useRef(page);
+  useEffect(() => {
+    if (railPage.current === page) return;
+    railPage.current = page;
+    if (phone && page && !cardsHidden) toggleCards();
+  }, [page, phone, cardsHidden, toggleCards]);
   // A project the assistant just created, until the project list has it.
   const created = useRef<string | null>(null);
   // The right-click menu, and the chat being renamed or deleted from it.

@@ -9,7 +9,7 @@ import {
   type DockerProbe,
   type ServiceStatus,
 } from "../ipc";
-import { connectedServer } from "../connection";
+import { connectedServer, onPhone } from "../connection";
 
 export type BootPhase =
   "probing" | "launching-docker" | "starting" | "finishing" | "docker-down" | "failed" | "ready";
@@ -90,8 +90,10 @@ export function useBoot() {
   useEffect(() => {
     let cancelled = false;
     const startedAt = Date.now();
-    const minVisible = switched ? 0 : MIN_VISIBLE_MS;
-    const finishHold = switched ? 0 : FINISH_HOLD_MS;
+    // A phone opens straight in, like its other apps: no held splash.
+    const quick = switched || onPhone();
+    const minVisible = quick ? 0 : MIN_VISIBLE_MS;
+    const finishHold = quick ? 0 : FINISH_HOLD_MS;
     let progressCap = 8;
     setProgress(0);
 

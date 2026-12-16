@@ -5,6 +5,7 @@
 const COMMANDS: &[&str] = &[
     "open_app_window",
     "leave_app_page",
+    "open_in_app",
     "real_app",
     "open_real_app_in_browser",
     "real_app_status",

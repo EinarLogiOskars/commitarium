@@ -2394,6 +2394,8 @@ button.danger:not(.ghost) {
 }
 .repo__msg {
   font-size: var(--text-base);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .repo__meta {
   font-size: var(--text-sm);
@@ -3938,6 +3940,7 @@ button.danger:not(.ghost) {
   gap: 2px;
 }
 .rail__tab {
+  white-space: nowrap;
   background: transparent;
   border: none;
   padding: 2px 6px;
@@ -6049,6 +6052,7 @@ select:focus {
   }
   .settings__tab--sub {
     margin-left: 0;
+    font-size: inherit;
   }
 }
 
@@ -8106,4 +8110,50 @@ button.shell-agent:hover {
   bottom: auto;
   width: 40px;
   height: 40px;
+}
+
+/* The Work graph on a phone (M4b): the bar wraps, and two fingers zoom the
+   graph, never the page. */
+.shell--phone .work-graph__bar {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding: 0 16px 8px;
+}
+.shell--phone .work-graph__hint {
+  order: 1;
+  flex-basis: 100%;
+}
+.shell--phone .work-graph__legend {
+  order: 2;
+}
+.shell--phone .work-graph__scroll {
+  touch-action: pan-x pan-y;
+}
+
+/* A card head's tabs and actions wrap on a phone rather than squeeze. */
+.shell--phone .panel__head {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.shell--phone .panel__head .ghost {
+  white-space: nowrap;
+}
+/* A work order's phases fit a phone's width: only the phase on view keeps
+   its name, the rest show their marker. */
+.shell--phone .stepper__step:not(.stepper__step--viewed) .stepper__label {
+  display: none;
+}
+/* Wide tables scroll sideways inside their card. */
+.shell--phone .usage-table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* Rows of settings buttons wrap whole buttons on a phone, never their words. */
+.shell--phone .set__row:not(:has(> :not(button))) {
+  flex-wrap: wrap;
+}
+.shell--phone .set__row > button,
+.shell--phone .set__actions > button {
+  white-space: nowrap;
 }

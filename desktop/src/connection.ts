@@ -28,3 +28,5 @@ export const setPhone = (value: boolean) => {
   phone = value;
 };
 export const onPhone = () => phone;
+/** What the user holds, for copy that speaks of "this computer". */
+export const thisDevice = () => (phone ? "this phone" : "this computer");

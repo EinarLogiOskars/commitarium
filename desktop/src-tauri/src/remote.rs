@@ -254,15 +254,52 @@ pub async fn connect_to_server(
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(device_name);
+    let (line, server_name) = split_server_name(&line);
     let host = pair(&line, &name, &device_identity()?).await?;
     let mut saved = load(&app)?.unwrap_or_default();
     saved.remember(host.clone());
+    // The computer that showed the code passes on its name for the server,
+    // so the phone says "Homelab", not an address. A name given here
+    // already stays.
+    if let Some(server_name) = server_name {
+        saved
+            .names
+            .entry(host.fingerprint.clone())
+            .or_insert(server_name);
+    }
     save(&app, &saved)?;
     // Paired again, perhaps at another address: an open bridge goes to the
     // old one.
     crate::host::drop_bridge(&app, &host.fingerprint);
     crate::host::show_server(&app, &host).await;
     Ok(())
+}
+
+/// Takes the server's name out of a pairing link
+/// (`commitarium://host:port?name=Homelab#code`), leaving the line the
+/// pairing reads.
+fn split_server_name(line: &str) -> (String, Option<String>) {
+    let line = line.trim();
+    let Some((before, rest)) = line.split_once('?') else {
+        return (line.to_string(), None);
+    };
+    let (query, fragment) = match rest.split_once('#') {
+        Some((query, fragment)) => (query, Some(fragment)),
+        None => (rest, None),
+    };
+    let name = tauri::Url::parse(&format!("commitarium://x/?{query}"))
+        .ok()
+        .and_then(|url| {
+            url.query_pairs()
+                .find(|(key, _)| key == "name")
+                .map(|(_, value)| value.trim().chars().take(60).collect::<String>())
+        })
+        .filter(|name| !name.is_empty());
+    let line = match fragment {
+        Some(fragment) => format!("{before}#{fragment}"),
+        None => before.to_string(),
+    };
+    (line, name)
 }
 
 #[derive(Serialize)]
@@ -403,6 +440,25 @@ pub fn forget_server(app: AppHandle, fingerprint: String) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairing_link_may_carry_the_servers_name() {
+        assert_eq!(
+            split_server_name("commitarium://1.2.3.4:7444?name=My%20Homelab#abc"),
+            (
+                "commitarium://1.2.3.4:7444#abc".into(),
+                Some("My Homelab".into())
+            )
+        );
+        assert_eq!(
+            split_server_name(" commitarium://1.2.3.4:7444#abc "),
+            ("commitarium://1.2.3.4:7444#abc".into(), None)
+        );
+        assert_eq!(
+            split_server_name("commitarium://1.2.3.4:7444?name=%20#abc"),
+            ("commitarium://1.2.3.4:7444#abc".into(), None)
+        );
+    }
 
     fn host(address: &str, fingerprint: &str) -> PairedHost {
         PairedHost {

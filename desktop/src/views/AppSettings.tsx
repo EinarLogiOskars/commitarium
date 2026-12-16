@@ -1,5 +1,5 @@
 import { HomelabSettings, ServerSection } from "./ServerSection";
-import { connectedServer } from "../connection";
+import { connectedServer, onPhone } from "../connection";
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import {
@@ -157,20 +157,22 @@ export function AppSettings({
           </p>
         </section>
 
-        <section className="set__section">
-          <h3 className="set__heading">Restart</h3>
-          <p className="muted set__note">
-            Closes Commitarium and opens it again, then checks your services and agents. Work in
-            progress keeps running.
-          </p>
-          {restartError && <div className="banner banner--error">{restartError}</div>}
-          <button
-            className="ghost"
-            onClick={() => restartApp().catch((e) => setRestartError(String(e)))}
-          >
-            Restart Commitarium
-          </button>
-        </section>
+        {!onPhone() && (
+          <section className="set__section">
+            <h3 className="set__heading">Restart</h3>
+            <p className="muted set__note">
+              Closes Commitarium and opens it again, then checks your services and agents. Work in
+              progress keeps running.
+            </p>
+            {restartError && <div className="banner banner--error">{restartError}</div>}
+            <button
+              className="ghost"
+              onClick={() => restartApp().catch((e) => setRestartError(String(e)))}
+            >
+              Restart Commitarium
+            </button>
+          </section>
+        )}
       </>
     ),
     notifications: (
@@ -252,7 +254,8 @@ export function AppSettings({
           <>
             <div className="set__update">
               <Fact label="Commitarium" value={runtime.version} />
-              <UpdateLine update={update} onOpenUpdate={onOpenUpdate} />
+              {/* The store or a reinstall updates the phone app. */}
+              {!onPhone() && <UpdateLine update={update} onOpenUpdate={onOpenUpdate} />}
             </div>
             <Fact label="Docker" value={runtime.docker.docker_version ?? "not detected"} />
             <Fact label="Compose" value={runtime.docker.compose_version ?? "not detected"} />
@@ -348,9 +351,14 @@ const TABS: { id: Tab; label: string; sub?: boolean }[] = [
   { id: "about", label: "About" },
 ];
 
-/** The tabs that apply now: Homelab only while a server is shown. */
+/** The tabs that apply now: Homelab only while a server is shown, and
+ * Notifications not yet on a phone (MOBILE_APP_PLAN.md, M6). */
 function shownTabs() {
-  return TABS.filter((t) => t.id !== "homelab" || connectedServer() !== null);
+  return TABS.filter(
+    (t) =>
+      (t.id !== "homelab" || connectedServer() !== null) &&
+      (t.id !== "notifications" || !onPhone()),
+  );
 }
 
 const TAB_KEY = "commitarium.settings.tab";
@@ -461,7 +469,9 @@ function Appearance() {
           </button>
         ))}
       </div>
-      <p className="muted set__note">System follows your computer's light or dark appearance.</p>
+      <p className="muted set__note">
+        System follows your {onPhone() ? "phone" : "computer"}'s light or dark appearance.
+      </p>
     </section>
   );
 }

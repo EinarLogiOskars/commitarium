@@ -74,6 +74,21 @@ pub fn run() {
             outputs::serve_print_page(context.app_handle(), request.uri().path())
         })
         .plugin(tauri_plugin_notification::init())
+        // A phone's main window shows other pages too (apps, Forgejo); those
+        // get a way back (apps.rs).
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("way-back")
+                .on_navigation(apps::navigating)
+                .build(),
+        )
+        .on_page_load(|webview, payload| {
+            #[cfg(mobile)]
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                apps::page_loaded(webview, payload.url());
+            }
+            #[cfg(desktop)]
+            let _ = (webview, payload);
+        })
         .setup(|app| {
             #[cfg(desktop)]
             app.on_menu_event(|app, event| {
@@ -101,6 +116,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             apps::open_app_window,
             apps::leave_app_page,
+            apps::open_in_app,
             apps::real_app,
             apps::open_real_app_in_browser,
             apps::real_app_status,

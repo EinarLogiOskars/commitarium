@@ -138,14 +138,7 @@ fn open_in_main(app: &AppHandle, project_id: &str, preview: bool) -> Result<(), 
         .append_pair("preview", if preview { "1" } else { "0" });
     // Where "← Apps" returns: Commitarium's own page, kept the first time,
     // since the app page opening another app must not overwrite it.
-    let current = main.url().map_err(|e| e.to_string())?;
-    if let Some(back) = app.try_state::<BackFromApp>() {
-        if let Ok(mut held) = back.0.lock() {
-            if !is_app_page(app, &current) {
-                *held = Some(current);
-            }
-        }
-    }
+    hold_way_back(app, &main);
     main.navigate(page).map_err(|e| e.to_string())
 }
 
@@ -167,20 +160,133 @@ pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
-    let back = app
-        .try_state::<BackFromApp>()
-        .and_then(|back| back.0.lock().ok().and_then(|mut held| held.take()));
-    let back = match back {
-        Some(url) => url,
+    main.navigate(way_back(app, true)?)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens one of the server's pages inside the phone app: Forgejo, reached
+/// through the bridge, which stops while another app is in front, so the
+/// browser cannot have it (MOBILE_APP_PLAN.md, M4b). Only the bridge's own
+/// Forgejo address is opened; the page gets a way back (`page_loaded`).
+#[tauri::command]
+pub async fn open_in_app(app: AppHandle, url: String) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let url = Url::parse(&url).map_err(|e| e.to_string())?;
+        let forgejo = crate::host::forgejo_address(app.clone())
+            .await?
+            .ok_or("this page opens only from a server")?;
+        let forgejo = Url::parse(&forgejo).map_err(|e| e.to_string())?;
+        if url.origin() != forgejo.origin() {
+            return Err("only the server's own pages open here".into());
+        }
+        let main = app
+            .get_webview_window("main")
+            .ok_or("the main window is gone")?;
+        hold_way_back(&app, &main);
+        main.navigate(url).map_err(|e| e.to_string())
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, url);
+        Err("a computer opens these in the browser".into())
+    }
+}
+
+/// Keeps where the main window is, to come back to, unless it is already
+/// away from Commitarium's own page.
+#[cfg(mobile)]
+fn hold_way_back(app: &AppHandle, main: &tauri::WebviewWindow) {
+    let Ok(current) = main.url() else {
+        return;
+    };
+    if !is_commitarium(&current) {
+        return;
+    }
+    if let Some(back) = app.try_state::<BackFromApp>() {
+        if let Ok(mut held) = back.0.lock() {
+            *held = Some(current);
+        }
+    }
+}
+
+/// Commitarium's own page in the main window.
+#[cfg(mobile)]
+fn is_commitarium(url: &Url) -> bool {
+    matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost")
+}
+
+/// Where the main window comes back to from another page.
+#[cfg(mobile)]
+fn way_back(app: &AppHandle, take: bool) -> Result<Url, String> {
+    let held = app.try_state::<BackFromApp>().and_then(|back| {
+        back.0
+            .lock()
+            .ok()
+            .and_then(|mut held| if take { held.take() } else { held.clone() })
+    });
+    match held {
+        Some(url) => Ok(url),
         None => Url::parse(if cfg!(target_os = "android") {
             "http://tauri.localhost/"
         } else {
             "tauri://localhost/"
         })
-        .map_err(|e| e.to_string())?,
-    };
-    main.navigate(back).map_err(|e| e.to_string())
+        .map_err(|e| e.to_string()),
+    }
 }
+
+/// A page other than Commitarium's own, and other than an app's (which has
+/// its own bar), loaded in the phone's main window: it gets a button back,
+/// since a phone app has no address bar or back button of its own. The
+/// button only navigates; the page gets nothing else.
+#[cfg(mobile)]
+pub(crate) fn page_loaded(webview: &tauri::Webview, url: &Url) {
+    let app = webview.app_handle();
+    if webview.label() != "main" || is_commitarium(url) || is_app_page(app, url) {
+        return;
+    }
+    let Ok(back) = serde_json::to_string(WAY_BACK) else {
+        return;
+    };
+    let _ = webview.eval(format!("({BACK_BUTTON})({back});"));
+}
+
+/// Where the button goes: a web page may not open Commitarium's own
+/// address, so it asks for this one, which never loads (`navigating`).
+#[cfg(mobile)]
+const WAY_BACK: &str = "https://way-back.commitarium.invalid/";
+
+/// Whether the main window may go where it is going: a phone's way back is
+/// taken here instead.
+pub(crate) fn navigating(webview: &tauri::Webview, url: &Url) -> bool {
+    #[cfg(mobile)]
+    if webview.label() == "main" && url.as_str() == WAY_BACK {
+        let app = webview.app_handle().clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = return_from_app(&app);
+        });
+        return false;
+    }
+    let _ = (webview, url);
+    true
+}
+
+/// The button back to Commitarium, laid over another page.
+#[cfg(mobile)]
+const BACK_BUTTON: &str = r#"function (back) {
+  if (document.getElementById("commitarium-back")) return;
+  var button = document.createElement("button");
+  button.id = "commitarium-back";
+  button.textContent = "\u2190 Commitarium";
+  button.style.cssText =
+    "position:fixed;z-index:2147483647;left:12px;bottom:calc(16px + env(safe-area-inset-bottom));" +
+    "padding:10px 16px;border-radius:999px;border:1px solid rgba(0,0,0,.15);" +
+    "background:#fff;color:#111;font:600 15px -apple-system,system-ui,sans-serif;" +
+    "box-shadow:0 2px 12px rgba(0,0,0,.25)";
+  button.addEventListener("click", function () { window.location.href = back; });
+  document.body.appendChild(button);
+}"#;
 
 /// Leaves an app's page: on a phone the main window goes back to
 /// Commitarium, which reloads with the user's drafts kept; on a computer the
