@@ -180,6 +180,7 @@ export function ChatView({
   screenshot = false,
   chips,
   actions,
+  onScreen = true,
   work,
   reveal,
   onRevealed,
@@ -228,6 +229,8 @@ export function ChatView({
   /** Offers "Take a screenshot and describe what to change": over an app's
    * own window, a capture of the app as the user sees it. */
   screenshot?: boolean;
+  /** Whether the chat is on screen; a phone's top bar shows only its title. */
+  onScreen?: boolean;
   /** A page's header: what goes before the mode, and the buttons at its end. */
   chips?: ReactNode;
   actions?: ReactNode;
@@ -401,8 +404,8 @@ export function ChatView({
   const phone = usePhone();
   const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    setTitleSlot(phone ? document.getElementById(PHONE_TITLE) : null);
-  }, [phone]);
+    setTitleSlot(phone && onScreen ? document.getElementById(PHONE_TITLE) : null);
+  }, [phone, onScreen]);
   const chatRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   // Set when the drawer is opened with a started message ("I'd like a new
@@ -1135,7 +1138,15 @@ export function ChatView({
     page && phone ? (
       <>
         {titleSlot && createPortal(conversation?.title || title, titleSlot)}
-        <header className="chat-view__head chat-view__head--phone">{actions}</header>
+        <header className="chat-view__head chat-view__head--phone">
+          {actions}
+          {/* The line under the composer holds Notes; open, the composer is gone. */}
+          {notesOpen && (
+            <button className="ghost" onClick={() => setNotesOpen(false)}>
+              ← Back to chat
+            </button>
+          )}
+        </header>
       </>
     ) : page ? (
       <header className="chat-view__head">

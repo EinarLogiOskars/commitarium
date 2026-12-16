@@ -1410,6 +1410,7 @@ export function DevShell({
             message, and coming back finds the chat as it was. */}
         <div className="dev-shell__chat" hidden={showProjects || pageOpen}>
           <ChatView
+            onScreen={!(showProjects || pageOpen)}
             scope={selection.scope}
             chat={selection.chat}
             title={chatTitle || "New chat"}

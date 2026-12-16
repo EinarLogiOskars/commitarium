@@ -8117,7 +8117,7 @@ button.shell-agent:hover {
 .shell--phone .order__split > .order-side.order-side--overlay {
   width: 100%;
 }
-.shell--phone .order__body > .panel {
+.shell--phone .order__body > .panel--phase {
   padding: 0;
   border: 0;
   background: none;

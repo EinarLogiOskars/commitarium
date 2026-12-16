@@ -298,7 +298,7 @@ export function InterveneBar({
         onRemove={attachments.remove}
         disabled={busy != null}
       />
-      {phone && <div className="intervene__who">{who}</div>}
+      {phone && run.steps?.reviewer !== false && <div className="intervene__who">{who}</div>}
       <div
         className={`intervene__composer${attachments.dragging ? " composer--drop" : ""}`}
         {...attachments.dropProps}
