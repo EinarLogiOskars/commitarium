@@ -50,6 +50,9 @@ pub fn run() {
     // Desktop updates come from GitHub releases; a phone updates from its store.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    // A phone pairs from the commitarium:// line, scanned with its camera.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
     builder
         .manage(desktop_services::ExitCoordinator::default())
         .manage(desktop_services::NotificationCoordinator::default())

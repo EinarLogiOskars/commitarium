@@ -491,8 +491,9 @@ export interface ConnectionMode {
 export const connectionMode = (): Promise<ConnectionMode> => invoke("connection_mode");
 export const chooseThisComputer = (): Promise<void> => invoke("use_this_computer");
 /** Pairs with the server in a line from `commitarium-host pair`. */
-export const connectToServer = (line: string): Promise<void> =>
-  invoke("connect_to_server", { line });
+/** `name` is what the server lists this device as; a phone asks for it. */
+export const connectToServer = (line: string, name?: string): Promise<void> =>
+  invoke("connect_to_server", { line, name: name ?? null });
 /** Shows a paired server; the window reloads after. */
 export const showServer = (fingerprint: string): Promise<void> =>
   invoke("use_server", { fingerprint });

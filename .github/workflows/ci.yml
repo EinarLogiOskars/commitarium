@@ -152,3 +152,49 @@ jobs:
       - name: Check the host on Windows
         working-directory: desktop/src-tauri
         run: cargo check --package commitarium-host --locked
+
+  ios:
+    # The phone app builds the same crate for iOS, without the desktop-only
+    # parts; a desktop change that breaks that only shows on this target.
+    name: iOS check
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.23.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-apple-ios-sim
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ios
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        working-directory: desktop
+        run: pnpm build
+
+      - name: Lint the iOS build
+        working-directory: desktop/src-tauri
+        run: cargo clippy --locked --target aarch64-apple-ios-sim -- -D warnings

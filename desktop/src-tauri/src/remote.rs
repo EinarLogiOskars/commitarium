@@ -143,6 +143,10 @@ fn keychain_identity() -> Result<Identity, String> {
                 .map_err(|e| format!("save the device key: {e}"))?;
             Ok(identity)
         }
+        Err(error) if cfg!(mobile) => Err(format!(
+            "This phone did not let Commitarium read its key for your server from the \
+             keychain. Unlock the phone and try again. ({error})"
+        )),
         Err(error) => Err(format!(
             "macOS did not let Commitarium read this computer's key for your server from the \
              keychain. If a keychain prompt appears, enter your Mac password and choose Always \
@@ -239,8 +243,18 @@ pub async fn use_server(app: AppHandle, fingerprint: String) -> Result<(), Strin
 
 /// Pairs with a server and shows it. The window reloads after.
 #[tauri::command]
-pub async fn connect_to_server(app: AppHandle, line: String) -> Result<(), String> {
-    let host = pair(&line, &device_name(), &device_identity()?).await?;
+pub async fn connect_to_server(
+    app: AppHandle,
+    line: String,
+    name: Option<String>,
+) -> Result<(), String> {
+    // A phone cannot ask its own name (iOS only says "iPhone"), so the
+    // pairing screen asks the user.
+    let name = name
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(device_name);
+    let host = pair(&line, &name, &device_identity()?).await?;
     let mut saved = load(&app)?.unwrap_or_default();
     saved.remember(host.clone());
     save(&app, &saved)?;
