@@ -7819,16 +7819,110 @@ button.shell-agent:hover {
   min-width: 0;
   max-width: 60vw;
 }
-.phonebar__settings {
+.phonebar__button {
+  position: relative;
   width: 44px;
   height: 44px;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border: 0;
   border-radius: 50%;
+  background: none;
+  color: var(--text);
+}
+.phonebar__button--on {
   background: var(--panel);
-  border: 1px solid var(--border);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.phonebar__button .phonetabs__badge {
+  top: 6px;
+  right: 4px;
+}
+/* The phone's sidebar slides in from the left over everything. */
+.phonedrawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 80;
+  width: min(320px, 86vw);
+  display: flex;
+  flex-direction: column;
+  padding: calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 8px);
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition:
+    transform 200ms ease,
+    visibility 0s 200ms;
+}
+.phonedrawer--open {
+  transform: none;
+  visibility: visible;
+  transition: transform 200ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .phonedrawer,
+  .phonedrawer--open {
+    transition: none;
+  }
+}
+/* A chat's menu, opened from the sidebar, shows above it. */
+.shell--phone .context-menu {
+  z-index: 90;
+}
+.phonedrawer__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.35);
+}
+.phonedrawer__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px 12px;
+}
+.phonedrawer__head .place-switch {
+  min-width: 0;
+  flex: 1;
+}
+.phonedrawer__lists {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.phonedrawer__lists:empty {
+  flex: 1;
+}
+.chat-side--drawer {
+  flex: 1;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.phonedrawer__foot {
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.phonedrawer__item {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
 }
 .phonetabs {
   position: fixed;
@@ -8037,36 +8131,13 @@ button.shell-agent:hover {
   background: var(--panel);
   color: var(--text);
 }
-.phonebar .place-switch__select {
+.phonedrawer .place-switch__select {
   font-size: 15px;
 }
-.dev-shell--phone .chat-side {
+.dev-shell--phone .chat-side,
+.chat-side--drawer {
   --text-sm: 15px;
   --text-base: 16px;
-}
-.phonebar__more {
-  position: relative;
-}
-.phonebar__menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 70;
-  display: flex;
-  flex-direction: column;
-  min-width: 200px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--panel);
-  box-shadow: var(--side-shadow);
-}
-.phonebar__item {
-  justify-content: flex-start;
-  color: var(--text);
-  padding: 12px 14px;
-  border-radius: 10px;
-  text-align: left;
 }
 .shell--phone .startup-notice {
   bottom: calc(var(--phonetabs) + 12px);

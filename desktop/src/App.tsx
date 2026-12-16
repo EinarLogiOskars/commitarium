@@ -41,6 +41,7 @@ import "./App.css";
 import { BrandMark } from "./views/BrandMark";
 import { useKeyboardUp, usePhone } from "./usePhone";
 import { PhoneTabs, type PhoneTab } from "./views/PhoneTabs";
+import { useEdgeSwipe, useSwipeToClose } from "./swipe";
 
 const AREA_KEY = "commitarium.area";
 
@@ -86,7 +87,10 @@ function App() {
   const [showInbox, setShowInbox] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showUpdate, setShowUpdate] = useState(false);
-  const [phoneMenu, setPhoneMenu] = useState(false);
+  // The phone's sidebar: the server, Developer mode's lists, and the rest of
+  // the app's own controls (MOBILE_APP_PLAN.md, M4).
+  const [drawer, setDrawer] = useState(false);
+  const [drawerSlot, setDrawerSlot] = useState<HTMLElement | null>(null);
   // Set while the native layer holds a quit, waiting for this answer.
   const [exitPrompt, setExitPrompt] = useState<ExitConfirmationRequested | null>(null);
   // A work order to open once the workspace for `projectId` is mounted, or in
@@ -197,6 +201,9 @@ function App() {
     asked.current = true;
     void enableNotifications().catch(() => undefined);
   }, [settingsLoaded, settingsError, configured, attention.loaded, enableNotifications]);
+  // A swipe in from the left edge opens the phone's sidebar.
+  useEdgeSwipe("left", phone && !drawer, () => setDrawer(true));
+  const drawerSwipe = useSwipeToClose(() => setDrawer(false));
   useNotifier({
     items: attention.items,
     loaded: attention.loaded,
@@ -381,7 +388,7 @@ function App() {
     setShowAgents(false);
     setShowViewer(false);
     setShowUpdate(false);
-    setPhoneMenu(false);
+    setDrawer(false);
   };
   const openSheet = (open: () => void) => () => {
     if (phone) closeSheets();
@@ -530,61 +537,97 @@ function App() {
   ];
   const phoneBar = phone && (
     <header className="phonebar">
-      <BrandMark />
-      <PlaceSwitch />
-      <span className="topbar__spacer" />
-      <span className="phonebar__more">
-        <button
-          className="ghost phonebar__settings"
-          onClick={() => setPhoneMenu(!phoneMenu)}
-          aria-label="More"
-          aria-expanded={phoneMenu}
-        >
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden>
-            <circle cx="6" cy="12" r="1.6" />
-            <circle cx="12" cy="12" r="1.6" />
-            <circle cx="18" cy="12" r="1.6" />
-          </svg>
-        </button>
-        {phoneMenu && (
-          <span className="phonebar__menu" role="menu">
-            {phoneMenuItems.map((item) => (
-              <button
-                key={item.label}
-                role="menuitem"
-                className="ghost phonebar__item"
-                onClick={() => {
-                  setPhoneMenu(false);
-                  item.act();
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </span>
-        )}
-      </span>
       <button
-        className="ghost phonebar__settings"
-        onClick={openSheet(() => setShowSettings(true))}
-        aria-label="Settings"
+        className="ghost phonebar__button"
+        onClick={() => setDrawer(true)}
+        aria-label="Menu"
+        aria-expanded={drawer}
       >
         <svg
           viewBox="0 0 24 24"
-          width="20"
-          height="20"
+          width="22"
+          height="22"
           fill="none"
           stroke="currentColor"
           strokeWidth="1.6"
           strokeLinecap="round"
-          strokeLinejoin="round"
           aria-hidden
         >
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+          <path d="M4 7h16M4 12h16M4 17h16" />
         </svg>
       </button>
+      <span className="topbar__spacer" />
+      {attention.supported && (
+        <button
+          className={`ghost phonebar__button ${showInbox ? "phonebar__button--on" : ""}`}
+          onClick={() => (showInbox ? setShowInbox(false) : chooseTab("inbox"))}
+          aria-label="Inbox"
+          aria-pressed={showInbox}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="22"
+            height="22"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z" />
+            <path d="M10 20a2 2 0 004 0" />
+          </svg>
+          {attention.actionable.length > 0 && (
+            <span className="phonetabs__badge">{attention.actionable.length}</span>
+          )}
+        </button>
+      )}
     </header>
+  );
+  const phoneDrawer = phone && (
+    <>
+      {drawer && (
+        <button
+          className="phonedrawer__scrim"
+          aria-label="Close the menu"
+          onClick={() => setDrawer(false)}
+        />
+      )}
+      <nav
+        className={`phonedrawer ${drawer ? "phonedrawer--open" : ""}`}
+        aria-label="Menu"
+        aria-hidden={!drawer}
+        ref={drawerSwipe}
+      >
+        <div className="phonedrawer__head">
+          <BrandMark size={20} />
+          <PlaceSwitch />
+        </div>
+        {/* Developer mode's workspaces, projects and chats come here. */}
+        <div className="phonedrawer__lists" ref={setDrawerSlot} />
+        <div className="phonedrawer__foot">
+          {phoneMenuItems.map((item) => (
+            <button
+              key={item.label}
+              className="ghost phonedrawer__item"
+              onClick={() => {
+                setDrawer(false);
+                item.act();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+          <button
+            className="ghost phonedrawer__item"
+            onClick={openSheet(() => setShowSettings(true))}
+          >
+            Settings
+          </button>
+        </div>
+      </nav>
+    </>
   );
 
   return (
@@ -593,6 +636,7 @@ function App() {
       style={{ "--assistant-width": `${layout.assistantWidth}px` } as React.CSSProperties}
     >
       {phoneBar}
+      {phoneDrawer}
       {!phone && !projectId && !chatShell && (
         <header className="topbar">
           <span className="topbar__brand">
@@ -706,6 +750,9 @@ function App() {
               </button>
             ))}
             systemNav={systemNav}
+            drawerSlot={phone ? drawerSlot : null}
+            drawerOpen={phone && drawer}
+            onCloseDrawer={() => setDrawer(false)}
           />
         ) : projectId ? (
           <ProjectWorkspace
@@ -755,15 +802,7 @@ function App() {
           </main>
         )}
       </div>
-      {phone && (
-        <PhoneTabs
-          tab={tab}
-          projects={devMode}
-          inbox={attention.supported}
-          inboxCount={attention.actionable.length}
-          onChoose={chooseTab}
-        />
-      )}
+      {phone && <PhoneTabs tab={tab} projects={devMode} onChoose={chooseTab} />}
     </div>
   );
 }
