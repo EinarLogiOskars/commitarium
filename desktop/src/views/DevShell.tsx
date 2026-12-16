@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { connectedServer } from "../connection";
+import { usePhone } from "../usePhone";
 import {
   createChat,
   deleteChat,
@@ -222,6 +223,25 @@ export function DevShell({
     if (cardRail.hidden) cardRail.toggle();
   }, [panelOpen, cardsHidden, cardRail]);
   const cards = { hidden: cardsHidden, toggle: toggleCards };
+  // On a phone the rails slide over the chat, one at a time, and close when
+  // the user taps beside them or picks a chat (MOBILE_APP_PLAN.md, M4).
+  const phone = usePhone();
+  const railOpen = phone && (!sidebar.hidden || !cards.hidden);
+  const closeRails = () => {
+    if (!sidebar.hidden) sidebar.toggle();
+    if (!cards.hidden) cards.toggle();
+  };
+  const shownSelection = useRef(selection);
+  useEffect(() => {
+    if (shownSelection.current === selection) return;
+    shownSelection.current = selection;
+    if (phone && !sidebar.hidden) sidebar.toggle();
+  }, [selection, phone, sidebar]);
+  const openOnly = (rail: "sidebar" | "cards") => () => {
+    if (phone && rail === "sidebar" && !cards.hidden) cards.toggle();
+    if (phone && rail === "cards" && !sidebar.hidden) sidebar.toggle();
+    (rail === "sidebar" ? sidebar : cards).toggle();
+  };
   // What the search found in the chats' messages; null until it answers.
   const [found, setFound] = useState<ChatMatch[] | null>(null);
   const [reveal, setReveal] = useState<string | undefined>();
@@ -1114,7 +1134,14 @@ export function DevShell({
   };
 
   return (
-    <div className="dev-shell">
+    <div className={`dev-shell ${phone ? "dev-shell--phone" : ""}`}>
+      {railOpen && (
+        <button
+          className="dev-shell__scrim"
+          aria-label="Close the side panel"
+          onClick={closeRails}
+        />
+      )}
       <nav className={`chat-side ${sidebar.hidden ? "chat-side--folded" : ""}`} aria-label="Chats">
         <div className="chat-side__brand">
           <BrandMark size={16} />
@@ -1255,12 +1282,17 @@ export function DevShell({
       </nav>
 
       <main className="dev-shell__main">
-        <RailHandle side="left" name="sidebar" hidden={sidebar.hidden} onToggle={sidebar.toggle} />
+        <RailHandle
+          side="left"
+          name="sidebar"
+          hidden={sidebar.hidden}
+          onToggle={openOnly("sidebar")}
+        />
         <RailHandle
           side="right"
           name="project cards"
           hidden={cards.hidden}
-          onToggle={cards.toggle}
+          onToggle={openOnly("cards")}
         />
         {showProjects && (
           <div className="dev-shell__page">

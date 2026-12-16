@@ -47,6 +47,24 @@ const SCREENS: { id: string; width?: number; height?: number; steps?: string[]; 
     id: "sign-in-mayka",
     view: () => <AppScreen server dev area="projects" project={PLANTS} chat="chat_signin" />,
   },
+  // The phone app (MOBILE_APP_PLAN.md, M4): an iPhone's portrait screen.
+  { id: "phone-mayka", width: 390, height: 844, steps: ["Mayka"], view: () => <AppScreen server /> },
+  { id: "phone-inbox", width: 390, height: 844, steps: ["Inbox"], view: () => <AppScreen server dev /> },
+  { id: "phone-projects", width: 390, height: 844, view: () => <AppScreen server dev area="projects" /> },
+  {
+    id: "phone-project",
+    width: 390,
+    height: 844,
+    view: () => <AppScreen server dev area="projects" project={PLANTS} />,
+  },
+  {
+    id: "phone-chats",
+    width: 390,
+    height: 844,
+    steps: ["Show the sidebar"],
+    view: () => <AppScreen server dev area="projects" project={PLANTS} />,
+  },
+  { id: "phone-apps", width: 390, height: 844, view: () => <AppScreen server area="apps" /> },
 ];
 
 // Each screen's component is made once: one made during render would be a

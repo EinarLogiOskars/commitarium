@@ -7793,3 +7793,165 @@ button.shell-agent:hover {
 .output-viewer__details dd {
   margin: 0;
 }
+
+/* The phone layout (MOBILE_APP_PLAN.md, M4): a bar on top, tabs at the
+   bottom, and Mayka, the inbox and dialogs full screen between them. */
+.shell--phone {
+  --phonebar: calc(52px + env(safe-area-inset-top));
+  --phonetabs: calc(58px + env(safe-area-inset-bottom));
+  height: 100dvh;
+  padding-bottom: var(--phonetabs);
+}
+.phonebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: var(--phonebar);
+  padding: env(safe-area-inset-top) 12px 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.phonebar .place-switch {
+  min-width: 0;
+  max-width: 60vw;
+}
+.phonebar__settings {
+  padding: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.phonetabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  display: flex;
+  height: var(--phonetabs);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.phonetabs__tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.phonetabs__tab--on {
+  color: var(--text);
+}
+.phonetabs__icon {
+  position: relative;
+  display: inline-flex;
+}
+.phonetabs__badge {
+  position: absolute;
+  top: -4px;
+  right: -9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+.shell--phone .assistant-fab {
+  display: none;
+}
+.shell--phone .assistant-drawer {
+  top: var(--phonebar);
+  bottom: var(--phonetabs);
+  width: 100%;
+  min-width: 0;
+  border-left: 0;
+  box-shadow: none;
+  animation: none;
+}
+.shell--phone .modal {
+  top: var(--phonebar);
+  bottom: var(--phonetabs);
+  padding: 0;
+  background: var(--bg);
+  align-items: stretch;
+}
+.shell--phone .modal__card {
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  padding: 16px;
+}
+.shell--phone .main {
+  padding: 16px 12px;
+}
+/* Developer mode's rails slide over the chat instead of beside it. */
+.dev-shell--phone {
+  position: relative;
+}
+.dev-shell--phone .chat-side,
+.dev-shell--phone .dev-shell__cards {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(320px, calc(100% - 48px));
+  background: var(--bg);
+}
+.dev-shell--phone .chat-side {
+  left: 0;
+}
+.dev-shell--phone .dev-shell__cards {
+  right: 0;
+}
+.dev-shell--phone .chat-side--folded {
+  margin-left: 0;
+  transform: translateX(-100%);
+}
+.dev-shell--phone .dev-shell__cards--folded {
+  margin-right: 0;
+  transform: translateX(100%);
+}
+.dev-shell__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.3);
+}
+.dev-shell--phone .rail-handle {
+  width: 18px;
+  height: 56px;
+}
+/* The phone's bar and tabs already hold these. */
+.dev-shell--phone .chat-side__brand,
+.dev-shell--phone .chat-side__place,
+.dev-shell--phone .chat-side__areas {
+  display: none;
+}
+/* Inbox and dialogs are full screen; the tab bar or Close leaves them. */
+.shell--phone .inbox .panel__head .ghost {
+  display: none;
+}
+.shell--keyboard {
+  --phonetabs: 0px;
+}
+.shell--keyboard .phonetabs {
+  display: none;
+}
