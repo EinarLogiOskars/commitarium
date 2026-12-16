@@ -4,6 +4,7 @@ import { listFeatures, setUpPreview } from "../api/features";
 import {
   getPreviewStatus,
   getRealAppStatus,
+  leaveAppPage,
   onPreviewStatusChanged,
   startPreview,
   startRealApp,
@@ -44,12 +45,17 @@ const MERGE_POLL_MS = 15_000;
 // Developer-mode project that is not an app opens its preview here too: it
 // has no launch, so the window never says it is being built, and merged
 // work is not rebuilt on its own; the project's Restart does that.
+//
+// On a phone the page fills the main window instead (MOBILE_APP_PLAN.md, M5),
+// with a bar to go back to the apps.
 export function AppWindow({
   projectId,
   preview = false,
+  onPhone = false,
 }: {
   projectId: string;
   preview?: boolean;
+  onPhone?: boolean;
 }) {
   const [project, setProject] = useState<Project | null>(null);
   const [status, setStatus] = useState<PreviewStatus | null>(null);
@@ -284,11 +290,19 @@ export function AppWindow({
     );
 
   return (
-    <div className="app-window">
-      {preview && (
+    <div className={`app-window ${onPhone ? "app-window--phone" : ""}`}>
+      {(preview || onPhone) && (
         <div className="preview-bar" role="note">
-          <span className="preview-bar__label">Preview</span>
-          <span className="preview-bar__text">A test copy with test data</span>
+          {onPhone && (
+            <button
+              className="preview-bar__back ghost"
+              onClick={() => void leaveAppPage().catch((e) => setError(String(e)))}
+            >
+              ← Apps
+            </button>
+          )}
+          {preview && <span className="preview-bar__label">Preview</span>}
+          {preview && <span className="preview-bar__text">A test copy with test data</span>}
           {project && (
             <RealAppButtons
               projectId={projectId}

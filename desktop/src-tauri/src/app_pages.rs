@@ -25,6 +25,28 @@ pub(crate) struct AppPages {
     base: Url,
 }
 
+/// Brings the page server back on its own port when iOS has taken its
+/// socket while the app was in the background (MOBILE_APP_PLAN.md, M3): the
+/// port is in every capability and bridge allowance, so it cannot change.
+#[cfg(mobile)]
+pub(crate) fn rearm(app: &AppHandle) {
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    if tauri::is_dev() {
+        return;
+    }
+    let Some(port) = app.try_state::<AppPages>().and_then(|p| p.base.port()) else {
+        return;
+    };
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok() {
+        return;
+    }
+    if let Err(error) = serve(app.clone(), port) {
+        eprintln!("[app-pages] could not serve app pages again on port {port}: {error}");
+    }
+}
+
 impl AppPages {
     /// The page an app window loads.
     pub(crate) fn page(&self) -> Url {
@@ -39,7 +61,7 @@ pub(crate) fn start(app: &AppHandle) {
     let base = if tauri::is_dev() {
         dev_base(app)
     } else {
-        serve(app.clone())
+        serve(app.clone(), 0)
     };
     let base = match base {
         Ok(base) => base,
@@ -79,13 +101,19 @@ pub(crate) fn admit_server(app: &AppHandle, bridge: &Bridge) {
 }
 
 /// The capability of an app window's page: its exact origin, port included,
-/// so the app on another port matches none of it.
+/// so the app on another port matches none of it. On a phone the main window
+/// shows the page itself (M5), at that origin only.
 fn capability(id: &str, base: &Url, scope: &str) -> CapabilityBuilder {
     let scopes = vec![serde_json::json!({ "url": scope })];
+    let windows: &[&str] = if cfg!(mobile) {
+        &["app-*", "main"]
+    } else {
+        &["app-*"]
+    };
     CapabilityBuilder::new(id)
         .remote(origin_pattern(base))
         .local(false)
-        .window("app-*")
+        .windows(windows.iter().copied())
         .permission("core:default")
         .permission("opener:default")
         .permission_scoped("http:default", scopes, Vec::<serde_json::Value>::new())
@@ -111,9 +139,10 @@ fn dev_base(app: &AppHandle) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Serves the bundled frontend on a random 127.0.0.1 port.
-fn serve(app: AppHandle) -> Result<Url, String> {
-    let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
+/// Serves the bundled frontend on a 127.0.0.1 port: a random one at first
+/// (`0`), the same one again after the phone's background took it.
+fn serve(app: AppHandle, port: u16) -> Result<Url, String> {
+    let server = tiny_http::Server::http(format!("127.0.0.1:{port}")).map_err(|e| e.to_string())?;
     let port = server
         .server_addr()
         .to_ip()

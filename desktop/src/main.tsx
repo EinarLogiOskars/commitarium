@@ -12,9 +12,14 @@ applyTheme(readTheme());
 
 // An app's own window (APPS_PLAN.md) is told which app it shows, and whether
 // it shows the app's preview rather than the real app (HELPERS_PLAN.md H5).
+// On a phone the main window itself shows the app page (MOBILE_APP_PLAN.md,
+// M5), told which app by its query, and has a way back.
 const told = window as { __COMMITARIUM_APP__?: string; __COMMITARIUM_PREVIEW__?: boolean };
-const appProject = told.__COMMITARIUM_APP__;
-const appPreview = told.__COMMITARIUM_PREVIEW__ === true;
+const query = new URLSearchParams(window.location.search);
+const fromQuery = window.location.hostname === "127.0.0.1" ? query.get("app") : null;
+const appProject = told.__COMMITARIUM_APP__ ?? fromQuery ?? undefined;
+const appPreview = fromQuery ? query.get("preview") === "1" : told.__COMMITARIUM_PREVIEW__ === true;
+const appOnPhone = !told.__COMMITARIUM_APP__ && !!fromQuery;
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 const show = (page: React.ReactNode) => root.render(<React.StrictMode>{page}</React.StrictMode>);
@@ -27,7 +32,8 @@ async function start() {
     const connection = await coordinatorConnection().catch(() => null);
     if (connection) connectBridge(connection.coordinator_url, connection.token);
     else askCoordinatorToken(localToken);
-    show(<AppWindow projectId={appProject} preview={appPreview} />);
+    if (appOnPhone) setPhone(true);
+    show(<AppWindow projectId={appProject} preview={appPreview} onPhone={appOnPhone} />);
     return;
   }
   const { mode, server, phone } = await connectionMode().catch(() => ({

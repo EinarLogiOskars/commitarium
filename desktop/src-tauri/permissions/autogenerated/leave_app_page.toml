@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-leave-app-page"
+description = "Enables the leave_app_page command without any pre-configured scope."
+commands.allow = ["leave_app_page"]
+
+[[permission]]
+identifier = "deny-leave-app-page"
+description = "Denies the leave_app_page command without any pre-configured scope."
+commands.deny = ["leave_app_page"]
