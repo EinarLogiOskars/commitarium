@@ -21,6 +21,9 @@ export function ConnectForm({ phone = false }: { phone?: boolean } = {}) {
     setError(null);
     try {
       await connectToServer(line, phone ? name : undefined);
+      // The app keeps the link that opened it until it quits; once used, a
+      // later pairing screen must not fill it in again.
+      sessionStorage.setItem(USED_LINE, line.trim());
       window.location.reload();
     } catch (e) {
       setError(String(e));
@@ -33,10 +36,12 @@ export function ConnectForm({ phone = false }: { phone?: boolean } = {}) {
     // The Camera opens the app with the line; it may have opened it cold.
     let stop: (() => void) | undefined;
     let gone = false;
-    void getCurrent().then((urls) => {
-      const found = urls?.find(isPairingLine);
-      if (found && !gone) setLine(found);
-    });
+    void getCurrent()
+      .then((urls) => {
+        const found = urls?.find(isPairingLine);
+        if (found && !gone && found !== sessionStorage.getItem(USED_LINE)) setLine(found);
+      })
+      .catch(() => {});
     void onOpenUrl((urls) => {
       const found = urls.find(isPairingLine);
       if (found) setLine(found);
@@ -135,3 +140,4 @@ export function PhonePairing() {
 }
 
 const isPairingLine = (url: string) => url.startsWith("commitarium://");
+const USED_LINE = "commitarium.usedPairingLine";
