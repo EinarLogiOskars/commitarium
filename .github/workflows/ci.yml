@@ -157,7 +157,10 @@ jobs:
     # The phone app builds the same crate for iOS, without the desktop-only
     # parts; a desktop change that breaks that only shows on this target.
     name: iOS check
-    runs-on: macos-15
+    # A Mac of our own (self-hosted, label "ios") for pushes and for pull
+    # requests from this repository. Pull requests from forks never run on it:
+    # the repository is public, so they use a GitHub-hosted Mac instead.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ios"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v7
 
