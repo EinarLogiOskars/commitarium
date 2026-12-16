@@ -54,17 +54,20 @@ const LABELS: Record<PhoneTab, string> = {
 export function PhoneTabs({
   tab,
   projects,
+  inbox,
   inboxCount,
   onChoose,
 }: {
   tab: PhoneTab;
   projects: boolean;
+  /** The server keeps an inbox; an older one does not. */
+  inbox: boolean;
   inboxCount: number;
   onChoose: (tab: PhoneTab) => void;
 }) {
-  const tabs: PhoneTab[] = projects
-    ? ["mayka", "projects", "apps", "inbox"]
-    : ["mayka", "apps", "inbox"];
+  const tabs = (["mayka", "projects", "apps", "inbox"] as const).filter(
+    (value) => (value !== "projects" || projects) && (value !== "inbox" || inbox),
+  );
   return (
     <nav className="phonetabs" role="tablist" aria-label="Sections">
       {tabs.map((value) => (

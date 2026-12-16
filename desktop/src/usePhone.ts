@@ -3,7 +3,8 @@ import { onPhone } from "./connection";
 
 // The phone layout (MOBILE_APP_PLAN.md, M4, D3): the phone app always, and a
 // narrow or touch-first window too, so one set of screens serves both.
-const QUERY = "(max-width: 640px), (pointer: coarse)";
+// A large touch screen (a tablet, a 2-in-1) keeps the desktop layout.
+const QUERY = "(max-width: 640px), (pointer: coarse) and (max-width: 900px)";
 
 const matches = () => onPhone() || window.matchMedia(QUERY).matches;
 
@@ -25,7 +26,11 @@ export function useKeyboardUp(enabled: boolean): boolean {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!enabled || !viewport) return;
-    const update = () => setUp(window.innerHeight - viewport.height > 150);
+    // A pinch zoom shrinks the visual viewport too; only an unzoomed one
+    // that shrank is the keyboard.
+    const update = () =>
+      setUp(viewport.scale <= 1.01 && window.innerHeight - viewport.height > 150);
+    update();
     viewport.addEventListener("resize", update);
     return () => viewport.removeEventListener("resize", update);
   }, [enabled]);

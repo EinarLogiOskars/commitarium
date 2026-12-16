@@ -86,6 +86,7 @@ function App() {
   const [showInbox, setShowInbox] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showUpdate, setShowUpdate] = useState(false);
+  const [phoneMenu, setPhoneMenu] = useState(false);
   // Set while the native layer holds a quit, waiting for this answer.
   const [exitPrompt, setExitPrompt] = useState<ExitConfirmationRequested | null>(null);
   // A work order to open once the workspace for `projectId` is mounted, or in
@@ -355,10 +356,25 @@ function App() {
     ? "inbox"
     : layout.assistantOpen && !chatShell
       ? "mayka"
-      : area === "projects"
+      : area === "projects" || (devMode && projectId !== null)
         ? "projects"
         : "apps";
+  // A tab or a sheet opened on a phone replaces whatever sheet was up: they
+  // all fill the same space.
+  const closeSheets = () => {
+    setShowInbox(false);
+    setShowSettings(false);
+    setShowAgents(false);
+    setShowViewer(false);
+    setShowUpdate(false);
+    setPhoneMenu(false);
+  };
+  const openSheet = (open: () => void) => () => {
+    if (phone) closeSheets();
+    open();
+  };
   const chooseTab = (next: PhoneTab) => {
+    closeSheets();
     setShowInbox(next === "inbox");
     layout.setAssistantOpen(next === "mayka");
     if (next === "apps" || next === "projects") {
@@ -473,14 +489,70 @@ function App() {
     </div>
   );
 
+  // What the desktop's top bar holds beyond the tabs and Settings.
+  const phoneMenuItems = [
+    {
+      label: AREA_LABELS.marketplace,
+      act: () => {
+        closeSheets();
+        layout.setAssistantOpen(false);
+        setProjectId(null);
+        setArea("marketplace");
+      },
+    },
+    { label: "Agents", act: openSheet(() => setShowAgents(true)) },
+    ...(devMode ? [{ label: "Audit viewer", act: openSheet(() => setShowViewer(true)) }] : []),
+    ...(devMode || !reachable
+      ? [
+          {
+            label: "System status",
+            act: () => {
+              closeSheets();
+              setEntered(false);
+            },
+          },
+        ]
+      : []),
+  ];
   const phoneBar = phone && (
     <header className="phonebar">
       <BrandMark />
       <PlaceSwitch />
       <span className="topbar__spacer" />
+      <span className="phonebar__more">
+        <button
+          className="ghost phonebar__settings"
+          onClick={() => setPhoneMenu(!phoneMenu)}
+          aria-label="More"
+          aria-expanded={phoneMenu}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden>
+            <circle cx="6" cy="12" r="1.6" />
+            <circle cx="12" cy="12" r="1.6" />
+            <circle cx="18" cy="12" r="1.6" />
+          </svg>
+        </button>
+        {phoneMenu && (
+          <span className="phonebar__menu" role="menu">
+            {phoneMenuItems.map((item) => (
+              <button
+                key={item.label}
+                role="menuitem"
+                className="ghost phonebar__item"
+                onClick={() => {
+                  setPhoneMenu(false);
+                  item.act();
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </span>
+        )}
+      </span>
       <button
         className="ghost phonebar__settings"
-        onClick={() => setShowSettings(true)}
+        onClick={openSheet(() => setShowSettings(true))}
         aria-label="Settings"
       >
         <svg
@@ -673,7 +745,8 @@ function App() {
         <PhoneTabs
           tab={tab}
           projects={devMode}
-          inboxCount={attention.supported ? attention.actionable.length : 0}
+          inbox={attention.supported}
+          inboxCount={attention.actionable.length}
           onChoose={chooseTab}
         />
       )}

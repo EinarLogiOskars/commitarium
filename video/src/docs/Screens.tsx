@@ -64,6 +64,7 @@ const SCREENS: { id: string; width?: number; height?: number; steps?: string[]; 
     steps: ["Show the sidebar"],
     view: () => <AppScreen server dev area="projects" project={PLANTS} />,
   },
+  { id: "phone-more", width: 390, height: 844, steps: ["More"], view: () => <AppScreen server dev /> },
   { id: "phone-apps", width: 390, height: 844, view: () => <AppScreen server area="apps" /> },
 ];
 
