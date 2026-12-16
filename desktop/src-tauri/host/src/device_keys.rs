@@ -140,8 +140,11 @@ pub struct PairedHost {
 
 /// What `commitarium-host pair` prints, taken apart.
 pub fn parse_pairing_line(line: &str) -> Result<(String, String), String> {
-    line.trim()
-        .strip_prefix("commitarium://")
+    // A phone keyboard may capitalise the first letter.
+    let line = line.trim();
+    line.get(..14)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("commitarium://"))
+        .map(|_| &line[14..])
         .and_then(|rest| rest.split_once('#'))
         .filter(|(address, code)| !address.is_empty() && !code.is_empty())
         .map(|(address, code)| (address.to_string(), code.to_string()))
@@ -345,6 +348,10 @@ mod tests {
         );
         assert!(parse_pairing_line("https://10.0.0.1").is_err());
         assert!(parse_pairing_line("commitarium://10.0.0.1").is_err());
+        assert_eq!(
+            parse_pairing_line("Commitarium://10.0.0.1:7443#ABCD2345").unwrap(),
+            ("10.0.0.1:7443".into(), "ABCD2345".into())
+        );
     }
 
     #[test]

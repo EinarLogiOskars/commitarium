@@ -10,9 +10,15 @@ export const INSTALL_COMMAND =
 /** Pairs with a server from the line its install or `pair` command printed. */
 /** `phone` asks for the device's name and fills the line from a scanned
  * commitarium:// link (MOBILE_APP_PLAN.md, M2). */
+const SCHEME = "commitarium://";
+const SCHEME_PREFIX = /^commitarium:\/\//i;
+
+// A first name for the phone, which the user can change before pairing.
+const PHONE_NAME = /Android/i.test(navigator.userAgent) ? "Android phone" : "iPhone";
+
 export function ConnectForm({ phone = false }: { phone?: boolean } = {}) {
   const [line, setLine] = useState("");
-  const [name, setName] = useState("iPhone");
+  const [name, setName] = useState(PHONE_NAME);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,16 +68,27 @@ export function ConnectForm({ phone = false }: { phone?: boolean } = {}) {
           ? "Scan the code your server shows with the Camera, or paste its line."
           : "Paste the line your server printed."}
       </p>
-      <input
-        aria-label="Pairing line"
-        placeholder="commitarium://…"
-        value={line}
-        onChange={(e) => setLine(e.target.value)}
-      />
+      {/* The scheme is always the same, so it is shown, not typed; a pasted
+          whole line loses its own, in any case a keyboard gave it. */}
+      <label className="pairline">
+        <span className="pairline__scheme">{SCHEME}</span>
+        <input
+          aria-label="Pairing line"
+          placeholder="address#code"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          value={line.trim().replace(SCHEME_PREFIX, "")}
+          onChange={(e) => {
+            const rest = e.target.value.trim().replace(SCHEME_PREFIX, "");
+            setLine(rest ? SCHEME + rest : "");
+          }}
+        />
+      </label>
       {phone && (
         <input
           aria-label="This phone's name"
-          placeholder="iPhone"
+          placeholder={PHONE_NAME}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />

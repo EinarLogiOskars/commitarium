@@ -67,20 +67,30 @@ interface RequestOptions {
   idempotencyKey?: string;
 }
 
+const READ_RETRIES_MS = [250, 600, 1200];
+
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = await coordinatorAuth();
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
 
+  const method = options.method ?? "GET";
   let response: Response;
-  try {
-    response = await fetch(`${COORDINATOR_BASE}${path}`, {
-      method: options.method ?? "GET",
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
-  } catch (e) {
-    throw new NetworkError(`cannot reach coordinator: ${String(e)}`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await fetch(`${COORDINATOR_BASE}${path}`, {
+        method,
+        headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+      break;
+    } catch (e) {
+      // Back from the background, a phone listens on the bridge's port again
+      // a moment after the page wakes: a read tries again before it fails.
+      const wait = method === "GET" ? READ_RETRIES_MS[attempt] : undefined;
+      if (wait === undefined) throw new NetworkError(`cannot reach coordinator: ${String(e)}`);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   const text = await response.text();

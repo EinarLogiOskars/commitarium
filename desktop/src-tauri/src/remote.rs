@@ -14,7 +14,9 @@ use tauri::AppHandle;
 const FILE: &str = "connection.json";
 /// Written by any install that has already run, so an update asks nothing.
 const EARLIER_USE: &str = "ui-state.json";
+#[cfg(not(target_os = "android"))]
 const KEYCHAIN_SERVICE: &str = "Commitarium";
+#[cfg(not(target_os = "android"))]
 const KEYCHAIN_ENTRY: &str = "device-key";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -128,6 +130,22 @@ fn device_identity() -> Result<Identity, String> {
     Ok(identity)
 }
 
+#[cfg(target_os = "android")]
+fn keychain_identity() -> Result<Identity, String> {
+    match crate::device_key_android::load()? {
+        Some(stored) => {
+            serde_json::from_str(&stored).map_err(|_| "the device key is damaged".to_string())
+        }
+        None => {
+            let identity = Identity::generate()?;
+            let stored = serde_json::to_string(&identity).map_err(|e| e.to_string())?;
+            crate::device_key_android::save(&stored)?;
+            Ok(identity)
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn keychain_identity() -> Result<Identity, String> {
     let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ENTRY)
         .map_err(|e| format!("open the keychain: {e}"))?;
