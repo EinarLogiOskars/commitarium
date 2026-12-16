@@ -41,7 +41,7 @@ import "./App.css";
 import { BrandMark } from "./views/BrandMark";
 import { useKeyboardUp, usePhone } from "./usePhone";
 import { PhoneTabs, type PhoneTab } from "./views/PhoneTabs";
-import { swipeToClose, useEdgeSwipe } from "./swipe";
+import { useEdgeSwipe, useSwipeToClose } from "./swipe";
 
 const AREA_KEY = "commitarium.area";
 
@@ -203,6 +203,7 @@ function App() {
   }, [settingsLoaded, settingsError, configured, attention.loaded, enableNotifications]);
   // A swipe in from the left edge opens the phone's sidebar.
   useEdgeSwipe("left", phone && !drawer, () => setDrawer(true));
+  const drawerSwipe = useSwipeToClose(() => setDrawer(false));
   useNotifier({
     items: attention.items,
     loaded: attention.loaded,
@@ -597,7 +598,7 @@ function App() {
         className={`phonedrawer ${drawer ? "phonedrawer--open" : ""}`}
         aria-label="Menu"
         aria-hidden={!drawer}
-        {...swipeToClose(() => setDrawer(false))}
+        ref={drawerSwipe}
       >
         <div className="phonedrawer__head">
           <BrandMark size={20} />
@@ -750,6 +751,7 @@ function App() {
             ))}
             systemNav={systemNav}
             drawerSlot={phone ? drawerSlot : null}
+            drawerOpen={phone && drawer}
             onCloseDrawer={() => setDrawer(false)}
           />
         ) : projectId ? (

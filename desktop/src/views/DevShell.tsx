@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { connectedServer } from "../connection";
 import { createPortal } from "react-dom";
 import { usePhone } from "../usePhone";
-import { swipeToClose, useEdgeSwipe } from "../swipe";
+import { useEdgeSwipe, useSwipeToClose } from "../swipe";
 import {
   createChat,
   deleteChat,
@@ -145,6 +145,7 @@ export function DevShell({
   areaNav,
   systemNav,
   drawerSlot = null,
+  drawerOpen = false,
   onCloseDrawer,
 }: {
   reachable: boolean;
@@ -166,6 +167,8 @@ export function DevShell({
   systemNav: ReactNode;
   /** On a phone, the app's sidebar, where the chats and projects go. */
   drawerSlot?: HTMLElement | null;
+  /** The phone's sidebar is open, so the cards stay put behind it. */
+  drawerOpen?: boolean;
   /** Closes the phone's sidebar once something in it was chosen. */
   onCloseDrawer?: () => void;
 }) {
@@ -247,7 +250,12 @@ export function DevShell({
     if (phone) onCloseDrawer?.();
   }, [selection, phone, onCloseDrawer]);
   // A swipe in from the right edge brings the cards, back toward it hides them.
-  useEdgeSwipe("right", phone && cards.hidden, cards.toggle);
+  useEdgeSwipe("right", phone && cards.hidden && !drawerOpen, cards.toggle);
+  const cardsSwipe = useSwipeToClose(cards.toggle, "right", phone);
+  // The sidebar and the cards never stack: opening the sidebar folds them.
+  useEffect(() => {
+    if (drawerOpen && !cardsHidden) toggleCards();
+  }, [drawerOpen, cardsHidden, toggleCards]);
   // What the search found in the chats' messages; null until it answers.
   const [found, setFound] = useState<ChatMatch[] | null>(null);
   const [reveal, setReveal] = useState<string | undefined>();
@@ -273,16 +281,19 @@ export function DevShell({
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
   // All projects or a workspace's name, opened from the phone's sidebar,
   // take the screen, so the sidebar steps aside for them.
-  const namingOpen = naming !== null;
-  const opened = useRef({ showProjects, naming: namingOpen });
+  const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
+  const dialogOpen =
+    showProjects ||
+    naming !== null ||
+    renaming !== null ||
+    deleting !== null ||
+    deletingGroup !== null;
+  const opened = useRef(dialogOpen);
   useEffect(() => {
     const was = opened.current;
-    opened.current = { showProjects, naming: namingOpen };
-    if (phone && ((showProjects && !was.showProjects) || (namingOpen && !was.naming))) {
-      onCloseDrawer?.();
-    }
-  }, [phone, showProjects, namingOpen, onCloseDrawer]);
-  const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
+    opened.current = dialogOpen;
+    if (phone && dialogOpen && !was) onCloseDrawer?.();
+  }, [phone, dialogOpen, onCloseDrawer]);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -805,7 +816,10 @@ export function DevShell({
         className={`chat-side__item ${sub ? "chat-side__item--sub" : ""} ${
           selection.scope === chat.scope && currentChat === chat.id ? "chat-side__item--on" : ""
         }`}
-        onClick={() => select({ scope: chat.scope, chat: chat.id })}
+        onClick={() => {
+          select({ scope: chat.scope, chat: chat.id });
+          if (phone) onCloseDrawer?.();
+        }}
         onContextMenu={(e) => openMenu(e, chatMenu(chat))}
         title={chat.title || "New chat"}
       >
@@ -918,7 +932,10 @@ export function DevShell({
             <button
               key={feature.id}
               className={`chat-side__item chat-side__item--order ${on(feature.id) ? "chat-side__item--on" : ""}`}
-              onClick={() => setScopePage({ mode: "order", orderId: feature.id })}
+              onClick={() => {
+                setScopePage({ mode: "order", orderId: feature.id });
+                if (phone) onCloseDrawer?.();
+              }}
               onContextMenu={(e) =>
                 openMenu(e, [
                   {
@@ -1454,7 +1471,7 @@ export function DevShell({
       </main>
 
       <aside
-        {...(phone ? swipeToClose(cards.toggle, "right") : {})}
+        ref={cardsSwipe}
         className={`dev-shell__cards ${cards.hidden ? "dev-shell__cards--folded" : ""}`}
         aria-label={loose ? "No project yet" : inGroup ? "Workspace" : "Project"}
       >

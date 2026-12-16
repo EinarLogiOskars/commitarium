@@ -7870,6 +7870,10 @@ button.shell-agent:hover {
     transition: none;
   }
 }
+/* A chat's menu, opened from the sidebar, shows above it. */
+.shell--phone .context-menu {
+  z-index: 90;
+}
 .phonedrawer__scrim {
   position: fixed;
   inset: 0;

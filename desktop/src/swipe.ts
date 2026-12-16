@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** How near the screen's edge a swipe must start to open a side panel. */
 const EDGE = 24;
@@ -61,16 +61,39 @@ export function useEdgeSwipe(side: "left" | "right", enabled: boolean, onSwipe: 
   }, [side, enabled]);
 }
 
-/** Touch handlers that close a side panel swiped back toward its edge. */
-export function swipeToClose(onClose: () => void, direction: "left" | "right" = "left") {
-  let start: Point | null = null;
-  return {
-    onTouchStart: (e: React.TouchEvent) => {
+/**
+ * Closes a side panel swiped back toward its edge; returns the ref for the
+ * panel. Native listeners, since React hands touches on portaled content
+ * (the phone sidebar's lists) to the portal's owner, not to the panel.
+ * Decided while the finger moves: once a list under it starts to scroll,
+ * iOS cancels the touch and no touchend arrives.
+ */
+export function useSwipeToClose(
+  onClose: () => void,
+  direction: "left" | "right" = "left",
+  enabled = true,
+): (el: HTMLElement | null) => void {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const act = useRef(onClose);
+  act.current = onClose;
+  useEffect(() => {
+    if (!el || !enabled) return;
+    let start: Point | null = null;
+    const down = (e: TouchEvent) => {
       start = e.touches.length === 1 ? point(e.touches[0]) : null;
-    },
-    onTouchEnd: (e: React.TouchEvent) => {
-      if (start && sideSwipe(start, point(e.changedTouches[0]), direction)) onClose();
-      start = null;
-    },
-  };
+    };
+    const move = (e: TouchEvent) => {
+      if (start && sideSwipe(start, point(e.touches[0]), direction)) {
+        start = null;
+        act.current();
+      }
+    };
+    el.addEventListener("touchstart", down, { passive: true });
+    el.addEventListener("touchmove", move, { passive: true });
+    return () => {
+      el.removeEventListener("touchstart", down);
+      el.removeEventListener("touchmove", move);
+    };
+  }, [el, enabled, direction]);
+  return setEl;
 }
