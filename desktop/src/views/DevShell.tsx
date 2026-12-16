@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { connectedServer } from "../connection";
+import { createPortal } from "react-dom";
 import { usePhone } from "../usePhone";
+import { swipeToClose, useEdgeSwipe } from "../swipe";
 import {
   createChat,
   deleteChat,
@@ -142,6 +144,8 @@ export function DevShell({
   onForeground,
   areaNav,
   systemNav,
+  drawerSlot = null,
+  onCloseDrawer,
 }: {
   reachable: boolean;
   /** The attention snapshot the Inbox shows. */
@@ -160,6 +164,10 @@ export function DevShell({
   areaNav: ReactNode;
   /** The app's own controls: Inbox, Settings, the coordinator's status. */
   systemNav: ReactNode;
+  /** On a phone, the app's sidebar, where the chats and projects go. */
+  drawerSlot?: HTMLElement | null;
+  /** Closes the phone's sidebar once something in it was chosen. */
+  onCloseDrawer?: () => void;
 }) {
   const [selection, setSelection] = useState<Selection>(() =>
     focusProject ? { scope: focusProject } : readSelection(),
@@ -226,22 +234,20 @@ export function DevShell({
   // On a phone the rails slide over the chat, one at a time, and close when
   // the user taps beside them or picks a chat (MOBILE_APP_PLAN.md, M4).
   const phone = usePhone();
-  const railOpen = phone && (!sidebar.hidden || !cards.hidden);
+  // The chats and projects live in the app's sidebar on a phone, so only the
+  // cards slide over the chat here.
+  const railOpen = phone && !cards.hidden;
   const closeRails = () => {
-    if (!sidebar.hidden) sidebar.toggle();
     if (!cards.hidden) cards.toggle();
   };
   const shownSelection = useRef(selection);
   useEffect(() => {
     if (shownSelection.current === selection) return;
     shownSelection.current = selection;
-    if (phone && !sidebar.hidden) sidebar.toggle();
-  }, [selection, phone, sidebar]);
-  const openOnly = (rail: "sidebar" | "cards") => () => {
-    if (phone && rail === "sidebar" && !cards.hidden) cards.toggle();
-    if (phone && rail === "cards" && !sidebar.hidden) sidebar.toggle();
-    (rail === "sidebar" ? sidebar : cards).toggle();
-  };
+    if (phone) onCloseDrawer?.();
+  }, [selection, phone, onCloseDrawer]);
+  // A swipe in from the right edge brings the cards, back toward it hides them.
+  useEdgeSwipe("right", phone && cards.hidden, cards.toggle);
   // What the search found in the chats' messages; null until it answers.
   const [found, setFound] = useState<ChatMatch[] | null>(null);
   const [reveal, setReveal] = useState<string | undefined>();
@@ -265,6 +271,17 @@ export function DevShell({
   const [deleting, setDeleting] = useState<ChatSummary | null>(null);
   // A workspace being named (a new one without an id) or deleted.
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
+  // All projects or a workspace's name, opened from the phone's sidebar,
+  // take the screen, so the sidebar steps aside for them.
+  const namingOpen = naming !== null;
+  const opened = useRef({ showProjects, naming: namingOpen });
+  useEffect(() => {
+    const was = opened.current;
+    opened.current = { showProjects, naming: namingOpen };
+    if (phone && ((showProjects && !was.showProjects) || (namingOpen && !was.naming))) {
+      onCloseDrawer?.();
+    }
+  }, [phone, showProjects, namingOpen, onCloseDrawer]);
   const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -1141,6 +1158,122 @@ export function DevShell({
     );
   };
 
+  // New chat, Search, and the workspaces, projects and chats: the sidebar's
+  // lists, which on a phone sit in the app's own sidebar.
+  const sideLists = (
+    <>
+      <button className="chat-side__item" onClick={() => void newChat(TOP)}>
+        <PlusIcon />
+        New chat
+      </button>
+      {searching ? (
+        <input
+          className="chat-side__search"
+          autoFocus
+          placeholder="Search chats"
+          aria-label="Search chats"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setQuery("");
+              setSearching(false);
+            }
+          }}
+          onBlur={() => !query && setSearching(false)}
+        />
+      ) : (
+        <button className="chat-side__item" onClick={() => setSearching(true)}>
+          <SearchIcon />
+          Search
+        </button>
+      )}
+
+      {/* Projects and chats scroll; New chat above and the app's own
+            controls below stay put. */}
+      <div className="chat-side__scroll">
+        {words.length >= MIN_SEARCH && (
+          <>
+            <div className="chat-side__label">In messages</div>
+            {found === null && <p className="muted chat-side__note">Searching…</p>}
+            {found?.length === 0 && <p className="muted chat-side__note">Nothing found.</p>}
+            {found?.map((match) => (
+              <button
+                key={`${match.scope}/${match.chat}`}
+                className="chat-side__item chat-side__match"
+                onClick={() => openMatch(match)}
+                title={match.title || "New chat"}
+              >
+                <span className="chat-side__match-title">
+                  {match.title || "New chat"}
+                  {nameOf(match.scope) && <span className="muted"> · {nameOf(match.scope)}</span>}
+                </span>
+                {match.snippet && (
+                  <span className="muted chat-side__match-text">{match.snippet}</span>
+                )}
+              </button>
+            ))}
+          </>
+        )}
+        <div className="chat-side__label">
+          Workspaces
+          <button
+            className="ghost chat-side__all"
+            onClick={() => {
+              setDialogError(null);
+              setNaming({ name: "" });
+            }}
+            title="New workspace"
+            aria-label="New workspace"
+          >
+            <PlusIcon />
+          </button>
+        </div>
+        {(groups ?? []).map(groupRow)}
+
+        <div className="chat-side__label">
+          Projects
+          <button
+            className="ghost chat-side__all"
+            onClick={() => {
+              setPage(null);
+              setShowProjects(true);
+            }}
+            title="All projects, with New project and Import"
+          >
+            All
+          </button>
+        </div>
+        {projects === null && <p className="muted chat-side__note">Loading…</p>}
+        {projects?.length === 0 && (groups ?? []).length === 0 && (
+          <p className="muted chat-side__note">None yet. Start a chat and make it a project.</p>
+        )}
+        {visibleProjects.map(projectRow)}
+        {folded > 0 && !query.trim() && (
+          <button
+            className="chat-side__item chat-side__item--quiet"
+            onClick={() => showAll(!allProjects)}
+          >
+            {allProjects ? "Show fewer" : `Show all (${folded} more)`}
+          </button>
+        )}
+
+        <div className="chat-side__label">
+          Chats
+          <button
+            className="ghost chat-side__all"
+            onClick={() => void newChat(TOP)}
+            title="New chat"
+            aria-label="New chat"
+          >
+            <PlusIcon />
+          </button>
+        </div>
+        {(chats[TOP] ?? []).map((chat) => chatButton(chat, false))}
+      </div>
+    </>
+  );
+
   return (
     <div className={`dev-shell ${phone ? "dev-shell--phone" : ""}`}>
       {railOpen && (
@@ -1150,157 +1283,58 @@ export function DevShell({
           onClick={closeRails}
         />
       )}
-      <nav className={`chat-side ${sidebar.hidden ? "chat-side--folded" : ""}`} aria-label="Chats">
-        <div className="chat-side__brand">
-          <BrandMark size={16} />
-          <span>Commitarium</span>
-          <span className="pill chat-side__mode">Developer</span>
-        </div>
-        <div className="chat-side__place">
-          <PlaceSwitch />
-        </div>
-        <div className="chat-side__areas">{areaNav}</div>
-        <button className="chat-side__item" onClick={() => void newChat(TOP)}>
-          <PlusIcon />
-          New chat
-        </button>
-        {searching ? (
-          <input
-            className="chat-side__search"
-            autoFocus
-            placeholder="Search chats"
-            aria-label="Search chats"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setQuery("");
-                setSearching(false);
-              }
-            }}
-            onBlur={() => !query && setSearching(false)}
-          />
-        ) : (
-          <button className="chat-side__item" onClick={() => setSearching(true)}>
-            <SearchIcon />
-            Search
-          </button>
-        )}
-
-        {/* Projects and chats scroll; New chat above and the app's own
-            controls below stay put. */}
-        <div className="chat-side__scroll">
-          {words.length >= MIN_SEARCH && (
-            <>
-              <div className="chat-side__label">In messages</div>
-              {found === null && <p className="muted chat-side__note">Searching…</p>}
-              {found?.length === 0 && <p className="muted chat-side__note">Nothing found.</p>}
-              {found?.map((match) => (
-                <button
-                  key={`${match.scope}/${match.chat}`}
-                  className="chat-side__item chat-side__match"
-                  onClick={() => openMatch(match)}
-                  title={match.title || "New chat"}
-                >
-                  <span className="chat-side__match-title">
-                    {match.title || "New chat"}
-                    {nameOf(match.scope) && <span className="muted"> · {nameOf(match.scope)}</span>}
-                  </span>
-                  {match.snippet && (
-                    <span className="muted chat-side__match-text">{match.snippet}</span>
-                  )}
-                </button>
-              ))}
-            </>
-          )}
-          <div className="chat-side__label">
-            Workspaces
+      {phone ? (
+        drawerSlot &&
+        createPortal(<div className="chat-side chat-side--drawer">{sideLists}</div>, drawerSlot)
+      ) : (
+        <nav
+          className={`chat-side ${sidebar.hidden ? "chat-side--folded" : ""}`}
+          aria-label="Chats"
+        >
+          <div className="chat-side__brand">
+            <BrandMark size={16} />
+            <span>Commitarium</span>
+            <span className="pill chat-side__mode">Developer</span>
+          </div>
+          <div className="chat-side__place">
+            <PlaceSwitch />
+          </div>
+          <div className="chat-side__areas">{areaNav}</div>
+          {sideLists}
+          <div className="chat-side__foot">
             <button
-              className="ghost chat-side__all"
+              className="chat-side__item chat-side__item--quiet chat-side__foot-toggle"
               onClick={() => {
-                setDialogError(null);
-                setNaming({ name: "" });
+                setSystemOpen(!systemOpen);
+                remember(SYSTEM_OPEN_KEY, !systemOpen);
               }}
-              title="New workspace"
-              aria-label="New workspace"
+              aria-expanded={systemOpen}
             >
-              <PlusIcon />
+              <span className="chat-side__name">Inbox and settings</span>
+              {!systemOpen && waitingForUser > 0 && (
+                <span className="topbar__badge">{waitingForUser}</span>
+              )}
+              <Chevron open={systemOpen} />
             </button>
+            {systemOpen && systemNav}
           </div>
-          {(groups ?? []).map(groupRow)}
-
-          <div className="chat-side__label">
-            Projects
-            <button
-              className="ghost chat-side__all"
-              onClick={() => {
-                setPage(null);
-                setShowProjects(true);
-              }}
-              title="All projects, with New project and Import"
-            >
-              All
-            </button>
-          </div>
-          {projects === null && <p className="muted chat-side__note">Loading…</p>}
-          {projects?.length === 0 && (groups ?? []).length === 0 && (
-            <p className="muted chat-side__note">None yet. Start a chat and make it a project.</p>
-          )}
-          {visibleProjects.map(projectRow)}
-          {folded > 0 && !query.trim() && (
-            <button
-              className="chat-side__item chat-side__item--quiet"
-              onClick={() => showAll(!allProjects)}
-            >
-              {allProjects ? "Show fewer" : `Show all (${folded} more)`}
-            </button>
-          )}
-
-          <div className="chat-side__label">
-            Chats
-            <button
-              className="ghost chat-side__all"
-              onClick={() => void newChat(TOP)}
-              title="New chat"
-              aria-label="New chat"
-            >
-              <PlusIcon />
-            </button>
-          </div>
-          {(chats[TOP] ?? []).map((chat) => chatButton(chat, false))}
-        </div>
-
-        <div className="chat-side__foot">
-          <button
-            className="chat-side__item chat-side__item--quiet chat-side__foot-toggle"
-            onClick={() => {
-              setSystemOpen(!systemOpen);
-              remember(SYSTEM_OPEN_KEY, !systemOpen);
-            }}
-            aria-expanded={systemOpen}
-          >
-            <span className="chat-side__name">Inbox and settings</span>
-            {!systemOpen && waitingForUser > 0 && (
-              <span className="topbar__badge">{waitingForUser}</span>
-            )}
-            <Chevron open={systemOpen} />
-          </button>
-          {systemOpen && systemNav}
-        </div>
-      </nav>
+        </nav>
+      )}
 
       <main className="dev-shell__main">
-        <RailHandle
-          side="left"
-          name="sidebar"
-          hidden={sidebar.hidden}
-          onToggle={openOnly("sidebar")}
-        />
+        {!phone && (
+          <RailHandle
+            side="left"
+            name="sidebar"
+            hidden={sidebar.hidden}
+            onToggle={sidebar.toggle}
+          />
+        )}
         <RailHandle
           side="right"
           name="project cards"
           hidden={cards.hidden}
-          onToggle={openOnly("cards")}
+          onToggle={cards.toggle}
         />
         {showProjects && (
           <div className="dev-shell__page">
@@ -1420,6 +1454,7 @@ export function DevShell({
       </main>
 
       <aside
+        {...(phone ? swipeToClose(cards.toggle, "right") : {})}
         className={`dev-shell__cards ${cards.hidden ? "dev-shell__cards--folded" : ""}`}
         aria-label={loose ? "No project yet" : inGroup ? "Workspace" : "Project"}
       >
