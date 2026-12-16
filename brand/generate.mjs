@@ -20,3 +20,8 @@ const sc=1024*0.62/400;
 const icon=t=>{const bg=t==='dark'?'#0a0a0a':'#ffffff',ed=t==='dark'?'#262626':'#e5e5e5';
  return svg(css(t),`<rect x="100" y="100" width="824" height="824" rx="185" fill="${bg}" stroke="${ed}" stroke-width="2"/><g transform="translate(512 512) scale(${sc.toFixed(4)})">${shapes}</g>`,'0 0 1024 1024')};
 fs.writeFileSync('app-icon.svg',icon('dark'));
+// iOS rounds the corners itself and wants no transparency: the mark on a
+// full black square.
+const sci=1024*0.52/400;
+const mid=(-200+(cx+r)*100)/2; // the mark's own centre, left of the C's
+fs.writeFileSync('app-icon-ios.svg',svg(css('dark'),`<rect width="1024" height="1024" fill="#0a0a0a"/><g transform="translate(${(512-mid*sci).toFixed(1)} 512) scale(${sci.toFixed(4)})">${shapes}</g>`,'0 0 1024 1024'));
