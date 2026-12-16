@@ -10,6 +10,7 @@ import { UsageLimitBanner } from "./UsageLimitBanner";
 import { RetryingBanner } from "./RetryingBanner";
 import { agentName, useAgents } from "./useAgents";
 import { useModelName } from "./useModelName";
+import { usePhone } from "../usePhone";
 import type { Intervention, InterventionTargetRole, Run } from "../api/types";
 
 // The single, always-present intervention surface. It reflects the true run
@@ -43,6 +44,8 @@ export function InterveneBar({
   // actually an environment/package request handled by its own panel.
   suppressRecover?: boolean;
 }) {
+  // A phone has no room for the switch inside the composer: it sits above.
+  const phone = usePhone();
   const [agent, setAgent] = useState<InterventionTargetRole>("lead");
   const [text, setText] = useState("");
   const owner = useContext(AttachmentOwner);
@@ -181,6 +184,31 @@ export function InterveneBar({
     );
   }
 
+  // Which agent a message goes to. A work order without a reviewer has only
+  // the lead to message.
+  const who = (
+    <>
+      {run.steps?.reviewer !== false && (
+        <div className="seg">
+          <button
+            className={`seg__opt ${agent === "lead" ? "seg__opt--on" : ""}`}
+            onClick={() => setAgent("lead")}
+            disabled={busy != null}
+          >
+            Lead
+          </button>
+          <button
+            className={`seg__opt ${agent === "reviewer" ? "seg__opt--on" : ""}`}
+            onClick={() => setAgent("reviewer")}
+            disabled={busy != null || !reviewerAvailable}
+            title={reviewerAvailable ? undefined : "The reviewer has not joined this run yet"}
+          >
+            Reviewer
+          </button>
+        </div>
+      )}
+    </>
+  );
   return (
     <div className="intervene">
       <div className="intervene__row">
@@ -270,13 +298,14 @@ export function InterveneBar({
         onRemove={attachments.remove}
         disabled={busy != null}
       />
+      {phone && run.steps?.reviewer !== false && <div className="intervene__who">{who}</div>}
       <div
         className={`intervene__composer${attachments.dragging ? " composer--drop" : ""}`}
         {...attachments.dropProps}
       >
         <ComposerBox
           placeholder={
-            run.agent_models?.[agent]
+            run.agent_models?.[agent] && !phone
               ? `Message the ${agent} (${modelName(run.agent_models[agent])})…`
               : `Message the ${agent}…`
           }
@@ -292,32 +321,7 @@ export function InterveneBar({
           disabled={busy != null || delivering}
           onFiles={attachments.add}
           filesDisabled={busy != null || delivering || !owner}
-          leading={
-            <>
-              {/* A work order without a reviewer has only the lead to message. */}
-              {run.steps?.reviewer !== false && (
-                <div className="seg">
-                  <button
-                    className={`seg__opt ${agent === "lead" ? "seg__opt--on" : ""}`}
-                    onClick={() => setAgent("lead")}
-                    disabled={busy != null}
-                  >
-                    Lead
-                  </button>
-                  <button
-                    className={`seg__opt ${agent === "reviewer" ? "seg__opt--on" : ""}`}
-                    onClick={() => setAgent("reviewer")}
-                    disabled={busy != null || !reviewerAvailable}
-                    title={
-                      reviewerAvailable ? undefined : "The reviewer has not joined this run yet"
-                    }
-                  >
-                    Reviewer
-                  </button>
-                </div>
-              )}
-            </>
-          }
+          leading={phone ? undefined : who}
           onSubmit={submit}
           submitDisabled={busy != null || delivering || (!hasMessage && !running)}
           submitLabel={

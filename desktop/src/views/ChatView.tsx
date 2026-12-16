@@ -1,4 +1,7 @@
 import { SCREENSHOT_PROMPT, captureScreenshot, nextPaint } from "./screenshot";
+import { createPortal } from "react-dom";
+import { usePhone } from "../usePhone";
+import { PHONE_TITLE } from "./phoneTitle";
 import { WorkingList } from "./WorkingList";
 import { workingOn } from "./workingOn";
 import { BuildEverythingCard, FIRST_LOOK_NOTE } from "./BuildEverythingCard";
@@ -177,6 +180,7 @@ export function ChatView({
   screenshot = false,
   chips,
   actions,
+  onScreen = true,
   work,
   reveal,
   onRevealed,
@@ -225,6 +229,8 @@ export function ChatView({
   /** Offers "Take a screenshot and describe what to change": over an app's
    * own window, a capture of the app as the user sees it. */
   screenshot?: boolean;
+  /** Whether the chat is on screen; a phone's top bar shows only its title. */
+  onScreen?: boolean;
   /** A page's header: what goes before the mode, and the buttons at its end. */
   chips?: ReactNode;
   actions?: ReactNode;
@@ -393,6 +399,13 @@ export function ChatView({
     }
   };
   const [notesOpen, setNotesOpen] = useState(false);
+  // On a phone the chat's title sits in the app's top bar (PHONE_TITLE), and
+  // its project, level and Notes move to the line under the composer.
+  const phone = usePhone();
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setTitleSlot(phone && onScreen ? document.getElementById(PHONE_TITLE) : null);
+  }, [phone, onScreen]);
   const chatRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   // Set when the drawer is opened with a started message ("I'd like a new
@@ -1121,29 +1134,45 @@ export function ChatView({
     </button>
   );
 
-  const header = page ? (
-    <header className="chat-view__head">
-      <h1 className="chat-view__title" title={conversation?.title || title}>
-        {conversation?.title || title}
-      </h1>
-      {chips}
-      {meta}
-      <span className="chat-view__spacer" />
-      {notesButton}
-      {actions}
-    </header>
-  ) : (
-    <header className="assistant-drawer__head">
-      {/* The project is the title: the drawer itself is the assistant. */}
-      <div className="assistant-drawer__top">
-        <strong className="assistant-drawer__title" title={title}>
-          {title}
-        </strong>
+  const header =
+    page && phone ? (
+      <>
+        {titleSlot && createPortal(conversation?.title || title, titleSlot)}
+        <header className="chat-view__head chat-view__head--phone">
+          {actions}
+          {/* The line under the composer holds Notes; open, the composer is gone. */}
+          {notesOpen && (
+            <button className="ghost" onClick={() => setNotesOpen(false)}>
+              ← Back to chat
+            </button>
+          )}
+        </header>
+      </>
+    ) : page ? (
+      <header className="chat-view__head">
+        <h1 className="chat-view__title" title={conversation?.title || title}>
+          {conversation?.title || title}
+        </h1>
+        {chips}
+        {meta}
+        <span className="chat-view__spacer" />
         {notesButton}
-      </div>
-      {(level || planning.kind !== "none") && <div className="assistant-drawer__meta">{meta}</div>}
-    </header>
-  );
+        {actions}
+      </header>
+    ) : (
+      <header className="assistant-drawer__head">
+        {/* The project is the title: the drawer itself is the assistant. */}
+        <div className="assistant-drawer__top">
+          <strong className="assistant-drawer__title" title={title}>
+            {title}
+          </strong>
+          {notesButton}
+        </div>
+        {(level || planning.kind !== "none") && (
+          <div className="assistant-drawer__meta">{meta}</div>
+        )}
+      </header>
+    );
 
   const body = !conversation ? (
     error ? (
@@ -1340,6 +1369,8 @@ export function ChatView({
               Mayka
             </button>
             {conversation.model && <span>{modelName(conversation.model)}</span>}
+            {phone && meta}
+            {phone && notesButton}
             {goal?.status === "active" && (
               <span className="pill composer__autopilot">
                 Autopilot · {goal.title} · {goal.items.filter((item) => item.done).length}/
