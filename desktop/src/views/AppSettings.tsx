@@ -67,7 +67,7 @@ export function AppSettings({
       setRefused(false);
       return save({ notifications_enabled: false });
     }
-    setRefused(!(await enableNotifications()));
+    setRefused(!(await enableNotifications().catch(() => false)));
   };
   const [runtime, setRuntime] = useState<Runtime | null>(null);
   // A backup stops and restarts the services; closing the sheet mid-flight

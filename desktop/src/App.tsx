@@ -187,13 +187,16 @@ function App() {
   // the way phone apps do; a computer waits for the user to turn them on in
   // Settings (MOBILE_APP_PLAN.md, M6).
   const asked = useRef(false);
-  const { loaded: settingsLoaded, enableNotifications } = desktop;
+  const { loaded: settingsLoaded, error: settingsError, enableNotifications } = desktop;
   const configured = desktop.settings.notifications_configured;
   useEffect(() => {
-    if (!onPhone() || asked.current || !settingsLoaded || configured || !attention.loaded) return;
+    // Settings that failed to load read as defaults; asking would save those
+    // over the user's own.
+    if (!onPhone() || asked.current || !settingsLoaded || settingsError) return;
+    if (configured || !attention.loaded) return;
     asked.current = true;
     void enableNotifications().catch(() => undefined);
-  }, [settingsLoaded, configured, attention.loaded, enableNotifications]);
+  }, [settingsLoaded, settingsError, configured, attention.loaded, enableNotifications]);
   useNotifier({
     items: attention.items,
     loaded: attention.loaded,
