@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { chooseThisComputer, places as readPlaces, showServer, type Places } from "../ipc";
 import { markSwitched } from "../boot/useBoot";
+import { onPhone } from "../connection";
 import { ConnectForm } from "./StartChoice";
 import { PLACES_CHANGED } from "../confirm";
 
@@ -128,7 +129,7 @@ export function PlaceSwitch() {
           disabled={busy}
           onChange={(e) => choose(e.target.value)}
         >
-          <option value={THIS_COMPUTER}>This computer</option>
+          {!onPhone() && <option value={THIS_COMPUTER}>This computer</option>}
           {known.servers.map((server) => (
             <option key={server.fingerprint} value={server.fingerprint}>
               {server.name}

@@ -116,6 +116,10 @@ fn update_check_response(current_version: String, update: Option<Update>) -> Des
 #[tauri::command]
 pub async fn check_desktop_update(app: AppHandle) -> Result<DesktopUpdateCheck, String> {
     let current_version = app.package_info().version.to_string();
+    // The updater plugin is desktop only; a phone updates through its store.
+    if cfg!(mobile) {
+        return Ok(DesktopUpdateCheck::UpToDate { current_version });
+    }
     let updater = app
         .updater()
         .map_err(|error| format!("desktop updater is unavailable: {error}"))?;
@@ -182,6 +186,9 @@ pub async fn install_desktop_update(
     coordinator: State<'_, UpdateCoordinator>,
     expected_version: String,
 ) -> Result<InstallDesktopUpdateResult, String> {
+    if cfg!(mobile) {
+        return Err("a phone updates through its app store".into());
+    }
     let expected_version = expected_version.trim();
     if expected_version.is_empty() {
         return Err("the expected update version is required".into());

@@ -105,6 +105,7 @@ pub async fn open_app_window(
         remember_opened(&app, &project_id, Opened::Window);
     }
     if let Some(window) = app.get_webview_window(&label) {
+        #[cfg(desktop)]
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
     }

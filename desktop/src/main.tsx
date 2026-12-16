@@ -2,9 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppWindow } from "./views/AppWindow";
-import { StartChoice } from "./views/StartChoice";
+import { PhonePairing, StartChoice } from "./views/StartChoice";
 import { askCoordinatorToken, connectBridge } from "./api/client";
-import { setServer } from "./connection";
+import { setPhone, setServer } from "./connection";
 import { bridgeConnection, connectionMode, coordinatorConnection } from "./ipc";
 import { applyTheme, readTheme } from "./settings/theme";
 
@@ -30,7 +30,16 @@ async function start() {
     show(<AppWindow projectId={appProject} preview={appPreview} />);
     return;
   }
-  const { mode, server } = await connectionMode().catch(() => ({ mode: "local", server: null }));
+  const { mode, server, phone } = await connectionMode().catch(() => ({
+    mode: "local" as const,
+    server: null,
+    phone: false,
+  }));
+  setPhone(phone === true);
+  if (phone && (mode !== "remote" || !server)) {
+    show(<PhonePairing />);
+    return;
+  }
   if (mode === null) {
     askCoordinatorToken(localToken);
     show(<StartChoice onLocal={() => show(<App />)} />);

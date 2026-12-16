@@ -24,7 +24,7 @@ import { MarketplaceView } from "./views/MarketplaceView";
 import { CoordinatorBanner } from "./views/CoordinatorBanner";
 import { ServerBanner, ServerQuestion } from "./views/ServerSection";
 import { ServerCompatBanner, useServerCompat } from "./views/ServerCompat";
-import { connectedServer } from "./connection";
+import { connectedServer, onPhone } from "./connection";
 import type { AutopilotGoal, LaunchStage } from "./api/assistant";
 import { Launcher } from "./views/Launcher";
 import { Projects } from "./views/Projects";
@@ -148,8 +148,9 @@ function App() {
   // Signed desktop updates: check once the stack is usable, or at once when
   // the server needs a newer app; the install flow uses the live `running`
   // count to know when a restart is safe.
+  // A phone updates through its app store, never through this.
   const update = useDesktopUpdate(
-    (entered && reachable) || compat.problem?.update === "app",
+    !onPhone() && ((entered && reachable) || compat.problem?.update === "app"),
     attention.running.length,
   );
   // An install in progress or a held once-safe retry must stay visible.

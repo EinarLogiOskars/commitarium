@@ -484,6 +484,8 @@ export interface ConnectionMode {
   /** Null on a first launch, which asks. */
   mode: "local" | "remote" | null;
   server: string | null;
+  /** The phone app: it pairs with a server and has no "this computer". */
+  phone?: boolean;
 }
 
 export const connectionMode = (): Promise<ConnectionMode> => invoke("connection_mode");

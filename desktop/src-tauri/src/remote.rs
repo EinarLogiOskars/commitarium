@@ -60,7 +60,10 @@ impl Saved {
         self.previous.remove(fingerprint);
         if self.active.as_deref() == Some(fingerprint) {
             self.active = None;
-            self.mode = Mode::Local;
+            // A phone has no "this computer" to fall back to.
+            if cfg!(desktop) {
+                self.mode = Mode::Local;
+            }
         }
     }
 
@@ -181,6 +184,9 @@ pub struct ConnectionMode {
     /// `None` on a first launch, which asks.
     mode: Option<Mode>,
     server: Option<String>,
+    /// A phone only ever shows a server: it pairs, and has no "this
+    /// computer" (MOBILE_APP_PLAN.md, M1).
+    phone: bool,
 }
 
 #[tauri::command]
@@ -199,12 +205,16 @@ pub fn connection_mode(app: AppHandle) -> Result<ConnectionMode, String> {
             .filter(|saved| saved.mode == Mode::Remote)
             .and_then(Saved::active_host)
             .map(|host| host.address.clone()),
+        phone: cfg!(mobile),
     })
 }
 
 /// Shows this computer. The window reloads after.
 #[tauri::command]
 pub fn use_this_computer(app: AppHandle) -> Result<(), String> {
+    if cfg!(mobile) {
+        return Err("a phone has no local server; pick a paired server".into());
+    }
     let mut saved = load(&app)?.unwrap_or_default();
     saved.mode = Mode::Local;
     save(&app, &saved)?;

@@ -109,6 +109,10 @@ impl Host {
     }
 
     fn local_connection(&self, app: &AppHandle) -> Result<HostConnection, String> {
+        // A phone has no host of its own: it only ever shows a server.
+        if cfg!(mobile) {
+            return Err("no server is paired with this phone".to_string());
+        }
         if self.closing.load(Ordering::Acquire) {
             return Err("the app is closing".to_string());
         }

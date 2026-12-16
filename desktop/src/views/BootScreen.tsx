@@ -1,7 +1,7 @@
 import type { BootPhase } from "../boot/useBoot";
 import type { DockerProbe } from "../ipc";
 import { openExternal, chooseThisComputer } from "../ipc";
-import { connectedServer, TAILSCALE_HINT, throughTailscale } from "../connection";
+import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "../connection";
 import "./BootScreen.css";
 import { BrandMark } from "./BrandMark";
 
@@ -67,7 +67,7 @@ export function BootScreen({
                 </p>
               )}
               <div className="boot__actions">
-                {server && (
+                {server && !onPhone() && (
                   <button
                     onClick={() => void chooseThisComputer().then(() => window.location.reload())}
                   >

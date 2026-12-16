@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 use crate::host;
 
 /// Install the release Compose definitions into the app's data directory.
+#[cfg_attr(mobile, allow(dead_code))]
 pub(crate) fn prepare_runtime(app: &AppHandle) -> Result<(), String> {
     let data_dir = app
         .path()
