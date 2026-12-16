@@ -1312,7 +1312,7 @@ fn launch_preview(
         generation,
         "[preview] Building and starting the Compose stack.".into(),
     );
-    match compose_stream_up(&runtime, &manager, &project_id, generation) {
+    match compose_stream_up(&runtime, &manager, &project_id, generation, build) {
         // A rebuild leaves the preview's previous images untagged.
         Ok(()) => crate::cleanup::spawn(),
         Err(error) => {
@@ -1565,13 +1565,21 @@ fn compose_stream_up(
     manager: &PreviewManager,
     project_id: &str,
     generation: u64,
+    build: preview_compose::Build,
 ) -> Result<(), String> {
+    // A deployment built its images before the serving version went down;
+    // building again here would only lengthen the swap.
+    let args: &[&str] = if build == preview_compose::Build::Production {
+        &["--progress", "plain", "up", "-d"]
+    } else {
+        &["--progress", "plain", "up", "-d", "--build"]
+    };
     compose_stream(
         runtime,
         manager,
         project_id,
         generation,
-        &["--progress", "plain", "up", "-d", "--build"],
+        args,
         "start preview stack failed; see preview logs for details",
     )
 }
