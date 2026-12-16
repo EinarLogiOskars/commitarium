@@ -18,8 +18,10 @@ use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::copy_bidirectional;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::task::JoinHandle;
 
 use crate::device_keys::{TUNNEL_PREFIX, TUNNEL_PROTOCOL};
 
@@ -37,6 +39,23 @@ struct Shared {
     tunnels: Mutex<HashMap<u16, u16>>,
     /// The local port that stands for the server's Forgejo, once asked for.
     forgejo: tokio::sync::Mutex<Option<u16>>,
+    /// Every loopback port this bridge listens on, with what it carries and
+    /// its accept loop, so `rearm` can listen on it again. `None` is a port
+    /// the last rearm could not listen on; the next one tries again.
+    listeners: Mutex<Listeners>,
+    /// One rearm at a time, or one could abort the other's new listener.
+    rearming: tokio::sync::Mutex<()>,
+}
+
+/// Each port, what it carries and its accept loop.
+type Listeners = HashMap<u16, (Role, Option<JoinHandle<()>>)>;
+
+/// What a bridge port carries.
+#[derive(Clone, Copy)]
+enum Role {
+    Api,
+    Tunnel(u16),
+    Forgejo,
 }
 
 #[derive(Clone)]
@@ -71,8 +90,10 @@ impl Bridge {
             origins: Mutex::new(origins),
             tunnels: Mutex::default(),
             forgejo: tokio::sync::Mutex::default(),
+            listeners: Mutex::default(),
+            rearming: tokio::sync::Mutex::default(),
         });
-        tokio::spawn(accept(listener, shared.clone()));
+        serve(&shared, listener, port, Role::Api);
         Ok(Self { shared, port })
     }
 
@@ -114,7 +135,7 @@ impl Bridge {
             .map_err(|e| format!("listen: {e}"))?
             .port();
         *forgejo = Some(port);
-        tokio::spawn(carry_forgejo(listener, self.shared.clone(), port));
+        serve(&self.shared, listener, port, Role::Forgejo);
         Ok(format!("{LOCAL_PREVIEW}{port}"))
     }
 
@@ -148,13 +169,126 @@ impl Bridge {
             .map_err(|e| format!("listen: {e}"))?
             .port();
         self.tunnels().insert(remote, local);
-        tokio::spawn(carry_tunnel(listener, self.shared.clone(), remote));
+        serve(&self.shared, listener, local, Role::Tunnel(remote));
         Ok(local)
+    }
+
+    /// Listens again wherever a port stopped answering. iOS can take a
+    /// suspended app's listening sockets back; the webview keeps the same
+    /// addresses and tokens, so each comes back on its own port
+    /// (MOBILE_APP_PLAN.md, M3). Returns the ports that could not.
+    pub async fn rearm(&self) -> Vec<u16> {
+        let _one_at_a_time = self.shared.rearming.lock().await;
+        let known: Vec<(u16, Role, bool)> = self
+            .listeners()
+            .iter()
+            .map(|(port, (role, task))| {
+                let stopped = task.as_ref().is_none_or(JoinHandle::is_finished);
+                (*port, *role, stopped)
+            })
+            .collect();
+        let mut lost = Vec::new();
+        for (port, role, stopped) in known {
+            // A probe of a preview's port opens one tunnel that closes at
+            // once; that is the price of knowing.
+            if !stopped && answers(port).await {
+                continue;
+            }
+            let old = self
+                .listeners()
+                .get_mut(&port)
+                .and_then(|(_, task)| task.take());
+            if let Some(old) = old {
+                // The old listener closes only once its task is gone.
+                old.abort();
+                let _ = old.await;
+            }
+            match listen_again(port).await {
+                Ok(listener) => serve(&self.shared, listener, port, role),
+                Err(_) => {
+                    lost.push(port);
+                    self.forget(port, role).await;
+                }
+            }
+        }
+        lost
+    }
+
+    /// After a port could not be listened on again. The API keeps its port,
+    /// which the webview knows, and waits for the next rearm; a preview or
+    /// Forgejo gets a fresh port the next time it is asked for.
+    async fn forget(&self, port: u16, role: Role) {
+        match role {
+            Role::Api => {}
+            Role::Tunnel(remote) => {
+                self.listeners().remove(&port);
+                self.tunnels().remove(&remote);
+            }
+            Role::Forgejo => {
+                self.listeners().remove(&port);
+                let mut forgejo = self.shared.forgejo.lock().await;
+                if *forgejo == Some(port) {
+                    *forgejo = None;
+                }
+            }
+        }
+    }
+
+    fn listeners(&self) -> std::sync::MutexGuard<'_, Listeners> {
+        self.shared
+            .listeners
+            .lock()
+            .expect("the listeners stay usable")
     }
 
     fn tunnels(&self) -> std::sync::MutexGuard<'_, HashMap<u16, u16>> {
         self.shared.tunnels.lock().expect("the tunnels stay usable")
     }
+}
+
+/// Runs a port's accept loop and keeps hold of it.
+fn serve(shared: &Arc<Shared>, listener: TcpListener, port: u16, role: Role) {
+    let task = match role {
+        Role::Api => tokio::spawn(accept(listener, shared.clone())),
+        Role::Tunnel(remote) => tokio::spawn(carry_tunnel(listener, shared.clone(), remote)),
+        Role::Forgejo => tokio::spawn(carry_forgejo(listener, shared.clone(), port)),
+    };
+    shared
+        .listeners
+        .lock()
+        .expect("the listeners stay usable")
+        .insert(port, (role, Some(task)));
+}
+
+/// Whether something still accepts on a loopback port.
+async fn answers(port: u16) -> bool {
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(500),
+            TcpStream::connect(("127.0.0.1", port))
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+/// Listens on a given loopback port again, giving a just-closed socket a
+/// moment to let go of it.
+async fn listen_again(port: u16) -> std::io::Result<TcpListener> {
+    for _ in 0..10 {
+        if let Ok(listener) = listen_on(port) {
+            return Ok(listener);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    listen_on(port)
+}
+
+fn listen_on(port: u16) -> std::io::Result<TcpListener> {
+    let socket = TcpSocket::new_v4()?;
+    socket.set_reuseaddr(true)?;
+    socket.bind(([127, 0, 0, 1], port).into())?;
+    socket.listen(1024)
 }
 
 async fn carry_tunnel(listener: TcpListener, shared: Arc<Shared>, remote: u16) {
@@ -346,4 +480,64 @@ async fn answer(shared: &Shared, request: Request<Incoming>) -> Reply {
     *reply.status_mut() = status;
     *reply.headers_mut() = headers;
     reply
+}
+
+#[cfg(test)]
+mod rearm_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_port_that_stopped_listens_again_on_the_same_port() {
+        let bridge = Bridge::start(
+            reqwest::Client::new(),
+            "127.0.0.1:9",
+            "token".into(),
+            "coordinator".into(),
+            Vec::new(),
+        )
+        .await
+        .expect("the bridge starts");
+        assert!(answers(bridge.port).await);
+
+        // What iOS does to a suspended app: the listening socket goes away.
+        let task = bridge
+            .listeners()
+            .get(&bridge.port)
+            .and_then(|(_, task)| task.as_ref().map(JoinHandle::abort_handle))
+            .expect("known");
+        task.abort();
+        while answers(bridge.port).await {
+            tokio::task::yield_now().await;
+        }
+
+        assert!(bridge.rearm().await.is_empty());
+        assert!(answers(bridge.port).await);
+        assert_eq!(
+            bridge.base_url(),
+            format!("http://127.0.0.1:{}", bridge.port)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_live_port_is_left_alone() {
+        let bridge = Bridge::start(
+            reqwest::Client::new(),
+            "127.0.0.1:9",
+            "token".into(),
+            "coordinator".into(),
+            Vec::new(),
+        )
+        .await
+        .expect("the bridge starts");
+        let before = bridge
+            .listeners()
+            .get(&bridge.port)
+            .and_then(|(_, t)| t.as_ref().map(JoinHandle::id));
+        assert!(bridge.rearm().await.is_empty());
+        let after = bridge
+            .listeners()
+            .get(&bridge.port)
+            .and_then(|(_, t)| t.as_ref().map(JoinHandle::id));
+        assert_eq!(before, after);
+    }
 }
