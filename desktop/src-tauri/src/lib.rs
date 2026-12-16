@@ -210,11 +210,14 @@ pub fn run() {
             }
             // Back from the background: iOS may have taken the bridges'
             // listening sockets, so each listens again on its own port.
-            // (RunEvent::Resumed is the event loop's, not the app's.)
+            // (RunEvent::Resumed is the event loop's, not the app's.) Under
+            // the scene life cycle iOS 27 needs, tao sends no Resumed, only
+            // Focused(true) as the scene becomes active; rearm leaves a port
+            // that still answers alone, so running it on every focus is cheap.
             #[cfg(mobile)]
             tauri::RunEvent::WindowEvent {
                 label,
-                event: tauri::WindowEvent::Resumed,
+                event: tauri::WindowEvent::Resumed | tauri::WindowEvent::Focused(true),
                 ..
             } if label == "main" => {
                 let bridges = host::open_bridges(app);
