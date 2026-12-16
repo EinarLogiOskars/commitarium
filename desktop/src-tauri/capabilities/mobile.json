@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "What only the phone app uses: the commitarium:// pairing link",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": ["deep-link:default"]
+}

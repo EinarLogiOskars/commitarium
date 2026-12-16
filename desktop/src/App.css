@@ -3566,6 +3566,21 @@ button.danger:not(.ghost) {
   letter-spacing: 0.04em;
   color: var(--muted);
 }
+/* The pairing QR: dark modules on white in any theme, or cameras miss it. */
+.set__qr {
+  width: 176px;
+  padding: 8px;
+  border-radius: var(--radius-m);
+  background: #fff;
+  color: #000;
+}
+
+.set__qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 .set__note {
   margin: 0;
   font-size: var(--text-sm);

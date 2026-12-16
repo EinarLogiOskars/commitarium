@@ -7,5 +7,17 @@
   "bundle": {
     "createUpdaterArtifacts": false,
     "externalBin": []
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "commitarium"
+          ],
+          "appLink": false
+        }
+      ]
+    }
   }
 }

@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { connectedServer, TAILSCALE_HINT, throughTailscale } from "../connection";
+import QRCode from "qrcode";
+import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "../connection";
 import {
   authentikPassword,
   connectSignIn,
@@ -1184,7 +1185,7 @@ export function HomelabSettings({ onLeave }: { onLeave?: () => void }) {
             Commitarium, under Connect a server.
           </p>
           <div className="set__row">
-            <button onClick={() => void showPlace(null)}>Show this computer</button>
+            {!onPhone() && <button onClick={() => void showPlace(null)}>Show this computer</button>}
           </div>
         </div>
       </section>
@@ -1869,6 +1870,7 @@ function ConnectedServer({
               Paste this into Commitarium on the other device. It works once, for 5 minutes.
             </p>
             <code className="boot__command">{line}</code>
+            <PairingCode line={line} />
           </>
         )}
       </section>
@@ -1902,5 +1904,35 @@ export function ServerBanner({ onOpen }: { onOpen: () => void }) {
         View
       </button>
     </div>
+  );
+}
+
+// The pairing line as a QR code: an iPhone's Camera opens the phone app with
+// the line filled in, through its commitarium:// link.
+function PairingCode({ line }: { line: string }) {
+  const [svg, setSvg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let gone = false;
+    void QRCode.toString(line, { type: "svg", margin: 2, errorCorrectionLevel: "M" })
+      .then((made) => !gone && setSvg(made))
+      .catch(() => !gone && setSvg(null));
+    return () => {
+      gone = true;
+    };
+  }, [line]);
+
+  if (!svg) return null;
+  return (
+    <>
+      <p className="muted set__note">Or scan it with the phone's Camera.</p>
+      <div
+        className="set__qr"
+        role="img"
+        aria-label="Pairing code"
+        // qrcode builds this SVG from the line alone; nothing else goes in.
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+    </>
   );
 }
