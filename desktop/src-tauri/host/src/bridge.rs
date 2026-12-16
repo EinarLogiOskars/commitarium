@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 
 use crate::device_keys::{TUNNEL_PREFIX, TUNNEL_PROTOCOL};
 
@@ -40,9 +40,15 @@ struct Shared {
     /// The local port that stands for the server's Forgejo, once asked for.
     forgejo: tokio::sync::Mutex<Option<u16>>,
     /// Every loopback port this bridge listens on, with what it carries and
-    /// its accept loop, so `rearm` can listen on it again.
-    listeners: Mutex<HashMap<u16, (Role, AbortHandle)>>,
+    /// its accept loop, so `rearm` can listen on it again. `None` is a port
+    /// the last rearm could not listen on; the next one tries again.
+    listeners: Mutex<Listeners>,
+    /// One rearm at a time, or one could abort the other's new listener.
+    rearming: tokio::sync::Mutex<()>,
 }
+
+/// Each port, what it carries and its accept loop.
+type Listeners = HashMap<u16, (Role, Option<JoinHandle<()>>)>;
 
 /// What a bridge port carries.
 #[derive(Clone, Copy)]
@@ -85,6 +91,7 @@ impl Bridge {
             tunnels: Mutex::default(),
             forgejo: tokio::sync::Mutex::default(),
             listeners: Mutex::default(),
+            rearming: tokio::sync::Mutex::default(),
         });
         serve(&shared, listener, port, Role::Api);
         Ok(Self { shared, port })
@@ -171,10 +178,14 @@ impl Bridge {
     /// addresses and tokens, so each comes back on its own port
     /// (MOBILE_APP_PLAN.md, M3). Returns the ports that could not.
     pub async fn rearm(&self) -> Vec<u16> {
+        let _one_at_a_time = self.shared.rearming.lock().await;
         let known: Vec<(u16, Role, bool)> = self
             .listeners()
             .iter()
-            .map(|(port, (role, task))| (*port, *role, task.is_finished()))
+            .map(|(port, (role, task))| {
+                let stopped = task.as_ref().is_none_or(JoinHandle::is_finished);
+                (*port, *role, stopped)
+            })
             .collect();
         let mut lost = Vec::new();
         for (port, role, stopped) in known {
@@ -183,18 +194,48 @@ impl Bridge {
             if !stopped && answers(port).await {
                 continue;
             }
-            if let Some((_, old)) = self.listeners().remove(&port) {
+            let old = self
+                .listeners()
+                .get_mut(&port)
+                .and_then(|(_, task)| task.take());
+            if let Some(old) = old {
+                // The old listener closes only once its task is gone.
                 old.abort();
+                let _ = old.await;
             }
-            match listen_on(port) {
+            match listen_again(port).await {
                 Ok(listener) => serve(&self.shared, listener, port, role),
-                Err(_) => lost.push(port),
+                Err(_) => {
+                    lost.push(port);
+                    self.forget(port, role).await;
+                }
             }
         }
         lost
     }
 
-    fn listeners(&self) -> std::sync::MutexGuard<'_, HashMap<u16, (Role, AbortHandle)>> {
+    /// After a port could not be listened on again. The API keeps its port,
+    /// which the webview knows, and waits for the next rearm; a preview or
+    /// Forgejo gets a fresh port the next time it is asked for.
+    async fn forget(&self, port: u16, role: Role) {
+        match role {
+            Role::Api => {}
+            Role::Tunnel(remote) => {
+                self.listeners().remove(&port);
+                self.tunnels().remove(&remote);
+            }
+            Role::Forgejo => {
+                self.listeners().remove(&port);
+                let mut forgejo = self.shared.forgejo.lock().await;
+                if *forgejo == Some(port) {
+                    *forgejo = None;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn listeners(&self) -> std::sync::MutexGuard<'_, Listeners> {
         self.shared
             .listeners
             .lock()
@@ -217,7 +258,7 @@ fn serve(shared: &Arc<Shared>, listener: TcpListener, port: u16, role: Role) {
         .listeners
         .lock()
         .expect("the listeners stay usable")
-        .insert(port, (role, task.abort_handle()));
+        .insert(port, (role, Some(task)));
 }
 
 /// Whether something still accepts on a loopback port.
@@ -232,8 +273,18 @@ async fn answers(port: u16) -> bool {
     )
 }
 
-/// Listens on a given loopback port again. A socket iOS took back can leave
-/// the address in TIME_WAIT, which reuse allows.
+/// Listens on a given loopback port again, giving a just-closed socket a
+/// moment to let go of it.
+async fn listen_again(port: u16) -> std::io::Result<TcpListener> {
+    for _ in 0..10 {
+        if let Ok(listener) = listen_on(port) {
+            return Ok(listener);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    listen_on(port)
+}
+
 fn listen_on(port: u16) -> std::io::Result<TcpListener> {
     let socket = TcpSocket::new_v4()?;
     socket.set_reuseaddr(true)?;
@@ -450,10 +501,10 @@ mod rearm_tests {
         assert!(answers(bridge.port).await);
 
         // What iOS does to a suspended app: the listening socket goes away.
-        let (_, task) = bridge
+        let task = bridge
             .listeners()
             .get(&bridge.port)
-            .cloned()
+            .and_then(|(_, task)| task.as_ref().map(JoinHandle::abort_handle))
             .expect("known");
         task.abort();
         while answers(bridge.port).await {
@@ -479,9 +530,15 @@ mod rearm_tests {
         )
         .await
         .expect("the bridge starts");
-        let before = bridge.listeners().get(&bridge.port).map(|(_, t)| t.id());
+        let before = bridge
+            .listeners()
+            .get(&bridge.port)
+            .and_then(|(_, t)| t.as_ref().map(JoinHandle::id));
         assert!(bridge.rearm().await.is_empty());
-        let after = bridge.listeners().get(&bridge.port).map(|(_, t)| t.id());
+        let after = bridge
+            .listeners()
+            .get(&bridge.port)
+            .and_then(|(_, t)| t.as_ref().map(JoinHandle::id));
         assert_eq!(before, after);
     }
 }

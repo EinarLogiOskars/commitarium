@@ -210,8 +210,13 @@ pub fn run() {
             }
             // Back from the background: iOS may have taken the bridges'
             // listening sockets, so each listens again on its own port.
+            // (RunEvent::Resumed is the event loop's, not the app's.)
             #[cfg(mobile)]
-            tauri::RunEvent::Resumed => {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Resumed,
+                ..
+            } if label == "main" => {
                 let bridges = host::open_bridges(app);
                 tauri::async_runtime::spawn(async move {
                     for bridge in bridges {
