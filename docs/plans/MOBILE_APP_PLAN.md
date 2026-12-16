@@ -1,6 +1,7 @@
 # The Phone App: Implementation Plan
 
-**Status:** written 2026-12-16 after 0.21.0. The user asked for the full
+**Status:** written 2026-12-16 after 0.21.0, revised after review the same
+day. The user asked for the full
 experience on the phone as a native app (Tauri mobile, iOS and Android from
 the same React code), skipping a browser-served stop on the way. Decisions
 marked **[D#]** were made without the user and wait for their check; see
@@ -51,51 +52,87 @@ Each step is its own PR, reviewed and merged on green.
 
 ### M1: A mobile build that starts
 
-- `#[cfg(desktop)]` around local-mode start-up (Docker, host launch, local
-  host relay restarts, app pages, updater, exit flow, snapshot, backups to
-  local paths, local git handoff, import from folder, provider CLIs). The
-  mobile build registers only the commands it can serve; `connection_mode`
-  always answers "server" or "not paired".
-- `tauri.ios.conf.json` / `tauri.android.conf.json` overrides: no
-  `externalBin`, no `build:host`, phone-sized window, mobile capability file.
-- `tauri ios init`; the generated `gen/apple` project is committed.
+- `#[cfg(desktop)]` around local-mode start-up (Docker, local host launch,
+  local host restarts, updater, exit flow, snapshot, backups to local paths,
+  local git handoff, import from folder, provider CLIs). The app pages server
+  (`app_pages.rs`) stays: M5 needs it. `generate_handler!` takes a `#[cfg]`
+  per command; the `build.rs` command list and its sync test follow.
+- The split is wider than one block: `app_data_dir` and `notify_attention`
+  move out of `desktop_services`; `host.rs` splits into a remote part
+  (bridge, relay, `coordinator_connection`) and a local part; `launch` does
+  nothing on a phone with no server paired; `forget` never falls back to
+  "this computer" on a phone. `tauri-plugin-updater` is gated by
+  `target_os` in Cargo.toml as well as in `lib.rs`.
+- Frontend: `connection_mode` says whether this is a phone. A phone with no
+  server goes straight to a pairing-only screen (no "this computer"), and
+  never mounts the updater, stack, Docker or exit UI.
+- `tauri.ios.conf.json` / `tauri.android.conf.json` overrides:
+  `"externalBin": []`, `beforeDevCommand: "pnpm dev"`,
+  `beforeBuildCommand: "pnpm build"`, and a capability with
+  `"platforms": ["iOS", "android"]`. Vite listens on `TAURI_DEV_HOST` for a
+  physical device.
+- `tauri ios init`; the generated `gen/apple` project is committed, with
+  Info.plist keys: `NSLocalNetworkUsageDescription` (pairing to a LAN
+  address triggers iOS's Local Network prompt; a denial shows as "Can't
+  reach"), `NSCameraUsageDescription` and `NSPhotoLibraryUsageDescription`
+  (attachments; without them picking the camera crashes), and ATS
+  `NSAllowsLocalNetworking` for M5.
 - Done when the app starts in the iOS Simulator and shows the pairing screen.
-- CI: a `cargo check --target aarch64-apple-ios-sim` job (and the Android
+- CI: a `cargo check --target aarch64-apple-ios-sim` job on a macOS runner,
+  with a built `dist` for `generate_context!` (and the Android
   target from M7) so desktop changes don't break the phone build.
 
 ### M2: Pairing a phone
 
 - The phone keeps its device key in the iOS keychain (`keyring`'s Apple
-  store works on iOS) and names itself from the device model instead of
-  `hostname`.
+  store works on iOS). It cannot run `hostname`, and iOS only reports
+  "iPhone" as the device name, so the pairing screen has a name field,
+  "iPhone" by default. The keychain error text names the platform.
 - Pair by pasting the `commitarium://…` line, or by scanning it: the Mac's
-  "Add device" dialog also shows the line as a QR code, and the phone scans
-  it with `tauri-plugin-barcode-scanner`. **[D2]**
+  "Add device" dialog also shows the line as a QR code, the app registers
+  the `commitarium://` scheme with `tauri-plugin-deep-link`, and the
+  iPhone's own Camera app opens Commitarium with the line filled in. No
+  scanner plugin or camera prompt. **[D2]**
 - The server lists the phone among its devices and can revoke it like any
   other.
 - Done when the Simulator pairs with the homelab and the bridge reaches the
-  coordinator.
+  coordinator, and then on the user's own iPhone with a free Xcode personal
+  team (7-day install, no paid account), which is the first real test of
+  iOS Tailscale, the Local Network prompt and suspension.
 
 ### M3: Staying attached
 
 - The bridge and the host event relay run on mobile.
-- iOS suspends sockets in the background: on resume the app re-opens the
-  bridge if needed, the SSE streams resume from `Last-Event-ID`, and the
-  relay catches up (it already does after a reconnect).
+- iOS can take back listening sockets while the app is suspended, and the
+  bridge, its tunnels, the Forgejo listener and the app pages server all
+  stop quietly when their accept fails, while `Host.servers` still holds
+  the bridge. On `RunEvent::Resumed` each listener is probed and, when
+  dead, rebound on the same port with the same tokens (`Bridge::rearm()`),
+  so nothing in the webview changes. The SSE streams then resume from
+  `Last-Event-ID` and the relay catches up, as they already do after a
+  reconnect.
 - A plain "Can't reach <server>" state with Retry, in the same words as the
   desktop's remote mode, when the phone is off the tailnet.
 
 ### M4: Phone layout
 
-- One layout switch for narrow screens (under 700 px wide), in CSS and a
-  `usePhone()` hook, rather than a second set of screens. **[D3]**
+M4a ships with M1–M3 and M5 as the first phone release; M4b follows.
+
+- One layout switch for phones (narrow, or `pointer: coarse`, so landscape
+  counts), in CSS and a `usePhone()` hook, rather than a second set of
+  screens. The app is portrait-only at first. **[D3]**
+- **M4a:** the chat, cards and approvals, Inbox, Apps, projects with their
+  work orders and status, server status.
+- **M4b:** the Work graph, review and merge, plan and vision, publishing,
+  devices, backups and the rest of Settings.
 - Bottom tabs: **Mayka** (the chat, full screen), **Projects**, **Apps**,
   **Inbox**. Settings sits behind the avatar at the top.
-- Every screen the desktop shows in server mode works on the phone, Developer
-  mode included **[D1]**: project workspace with its cards and pages, work
-  order, review and merge, plan and vision, the Work graph (pinch zoom and
-  drag in place of scroll hints), deploys, publishing, server settings,
-  devices, backups.
+- By the end of M4b every screen the desktop shows in server mode works on
+  the phone, Developer mode included **[D1]**; the Work graph gets pinch
+  zoom and drag in place of scroll hints.
+- Forgejo and history links: the desktop opens the bridge's Forgejo port in
+  the browser, which on iOS suspends the app and its listener. On the phone
+  they open in-app the way previews do (M5).
 - Left out on the phone, because they need a computer: import from a folder,
   local sync and folder handoff, local backups, stack start and stop, app
   updates (the store or a reinstall updates the phone app).
@@ -105,18 +142,26 @@ Each step is its own PR, reviewed and merged on green.
 
 ### M5: Opening apps
 
-- A preview opens full screen inside the app, in the same framing page the
-  desktop's app windows use, with a back bar ("← Apps") like the Apps page
-  strip from 0.20.1. Its traffic goes through the bridge tunnel as on the
-  desktop. **[D4]**
+- A phone has one window, and the framing page (`app_pages.rs`) refuses to
+  be framed, for good reason: inside `tauri://localhost` a preview's
+  sign-in cookies would be third-party and WebKit drops them (ADR-029). So
+  on a phone the main webview itself navigates to the framing page's
+  `http://127.0.0.1:<port>` address, with the project and preview in the
+  query string instead of `__COMMITARIUM_APP__`, and its "← Apps" bar
+  navigates back to the app through a Rust command. Coming back reloads the
+  app; drafts survive (#301). The app page capability gains a phone variant
+  for the main window, limited to that address. Preview traffic goes
+  through the bridge tunnel as on the desktop. **[D4]**
 - A deployed app opens in the phone's browser at its published address
   (Tailscale name or domain), as the desktop does.
 
 ### M6: Notifications while open
 
 - Attention items (cards waiting, work needing the user, failures) notify
-  through `tauri-plugin-notification` while the app is open or recently
-  backgrounded, by the same rules the desktop uses.
+  through `tauri-plugin-notification` while the app is open, by the same
+  rules the desktop uses; permission is asked on first use. iOS suspends a
+  backgrounded app within seconds, so closed-app notifications are push
+  (below).
 - Push notifications with the app closed need APNs/FCM and a relay on the
   server: left for later. **[D5]**
 
@@ -141,26 +186,30 @@ Each step is its own PR, reviewed and merged on green.
 
 ## Order
 
-M1 → M2 → M3 → M4 → M5 ship as the first phone release (iOS). M6 and M7
+M1 → M2 → M3 → M4a → M5 ship as the first phone release (iOS); M4b next. M6 and M7
 follow. M8's Android half rides with M7; the iOS half waits on [D7].
 
 ## Decisions to check
 
-- **[D1] Full app, Developer mode included.** The user asked for the full
-  experience, so the phone gets every server-mode screen, not a cut-down
-  companion. Only what needs a computer is left out.
-- **[D2] Pairing by QR as well as by pasting.** Typing a long line on a phone
-  is error-prone; the Mac shows a QR next to the line.
+- **[D1] Full app, Developer mode included,** in two stages: the first
+  release has the daily screens (M4a), the rest follows (M4b). Only what
+  needs a computer is left out.
+- **[D2] Pairing by QR as well as by pasting.** The Mac shows a QR next to
+  the line; the iPhone's Camera opens the app through the `commitarium://`
+  link.
 - **[D3] One responsive app, not separate phone screens.** Keeps one code
   path; screens that cannot work narrow get a phone-specific layout inside
   the same component.
 - **[D4] Previews open full screen inside the app; deployed apps in the
   browser.** Tauri mobile has one window, so "native windows" from the
-  THIN_CLIENT_PLAN T4 note become a full-screen view with a back bar.
+  THIN_CLIENT_PLAN T4 note become the main view navigating to the preview's
+  page and back.
 - **[D5] No push notifications yet.** They need an Apple account (APNs) and a
-  relay; notifications work while the app is open or recently backgrounded.
+  relay; notifications work while the app is open.
 - **[D6] iOS first, Android second.** iOS works with the existing keychain
   code; Android needs a keystore plugin first.
 - **[D7] Apple developer account.** Open: without it the iPhone install
-  expires every 7 days. Building and testing in the Simulator needs no
-  account.
+  expires every 7 days. The Simulator and a free personal team on the
+  user's own iPhone need no paid account.
+- **[D8] Portrait only at first.** Simpler layouts; landscape later if
+  wanted.
