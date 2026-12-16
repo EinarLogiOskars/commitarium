@@ -39,6 +39,8 @@ import { markOffered, offeredVersion, shouldOffer } from "./update/offer";
 import { DEV_MODE_KEY } from "./devMode";
 import "./App.css";
 import { BrandMark } from "./views/BrandMark";
+import { useKeyboardUp, usePhone } from "./usePhone";
+import { PhoneTabs, type PhoneTab } from "./views/PhoneTabs";
 
 const AREA_KEY = "commitarium.area";
 
@@ -84,6 +86,7 @@ function App() {
   const [showInbox, setShowInbox] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showUpdate, setShowUpdate] = useState(false);
+  const [phoneMenu, setPhoneMenu] = useState(false);
   // Set while the native layer holds a quit, waiting for this answer.
   const [exitPrompt, setExitPrompt] = useState<ExitConfirmationRequested | null>(null);
   // A work order to open once the workspace for `projectId` is mounted, or in
@@ -100,6 +103,8 @@ function App() {
   const [foreground, setForeground] = useState<string | null>(null);
   // How the rail and the open assistant share the window.
   const layout = useWorkLayout(projectId !== null);
+  const phone = usePhone();
+  const keyboardUp = useKeyboardUp(phone);
   // Outside a project: the Apps area (the default way in, APPS_PLAN.md) or
   // the project list; the last one chosen is remembered.
   const [chosenArea, setAreaState] = useState<Area>(readArea);
@@ -345,6 +350,42 @@ function App() {
   // In Developer mode, Projects and a project's chats are the chat shell
   // (ADR-038); a project's pages open in its centre.
   const chatShell = devMode && (area === "projects" || projectId !== null);
+  // On a phone the areas are bottom tabs, Mayka is a tab of her own, and the
+  // inbox is a full-screen sheet (MOBILE_APP_PLAN.md, M4).
+  const tab: PhoneTab = showInbox
+    ? "inbox"
+    : layout.assistantOpen && !chatShell
+      ? "mayka"
+      : area === "projects" || (devMode && projectId !== null)
+        ? "projects"
+        : "apps";
+  // A tab or a sheet opened on a phone replaces whatever sheet was up: they
+  // all fill the same space.
+  const closeSheets = () => {
+    setShowInbox(false);
+    setShowSettings(false);
+    setShowAgents(false);
+    setShowViewer(false);
+    setShowUpdate(false);
+    setPhoneMenu(false);
+  };
+  const openSheet = (open: () => void) => () => {
+    if (phone) closeSheets();
+    open();
+  };
+  const chooseTab = (next: PhoneTab) => {
+    closeSheets();
+    setShowInbox(next === "inbox");
+    layout.setAssistantOpen(next === "mayka");
+    if (next === "apps" || next === "projects") {
+      setProjectId(null);
+      setArea(next);
+    } else if (next === "mayka" && chatShell) {
+      // In Developer mode Mayka's chat is the projects' own screen.
+      setProjectId(null);
+      setArea("apps");
+    }
+  };
   const exitProject = () => {
     setOrderTarget(null);
     setProjectId(null);
@@ -448,12 +489,97 @@ function App() {
     </div>
   );
 
+  // What the desktop's top bar holds beyond the tabs and Settings.
+  const phoneMenuItems = [
+    {
+      label: AREA_LABELS.marketplace,
+      act: () => {
+        closeSheets();
+        layout.setAssistantOpen(false);
+        setProjectId(null);
+        setArea("marketplace");
+      },
+    },
+    { label: "Agents", act: openSheet(() => setShowAgents(true)) },
+    ...(devMode ? [{ label: "Audit viewer", act: openSheet(() => setShowViewer(true)) }] : []),
+    ...(devMode || !reachable
+      ? [
+          {
+            label: "System status",
+            act: () => {
+              closeSheets();
+              setEntered(false);
+            },
+          },
+        ]
+      : []),
+  ];
+  const phoneBar = phone && (
+    <header className="phonebar">
+      <BrandMark />
+      <PlaceSwitch />
+      <span className="topbar__spacer" />
+      <span className="phonebar__more">
+        <button
+          className="ghost phonebar__settings"
+          onClick={() => setPhoneMenu(!phoneMenu)}
+          aria-label="More"
+          aria-expanded={phoneMenu}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden>
+            <circle cx="6" cy="12" r="1.6" />
+            <circle cx="12" cy="12" r="1.6" />
+            <circle cx="18" cy="12" r="1.6" />
+          </svg>
+        </button>
+        {phoneMenu && (
+          <span className="phonebar__menu" role="menu">
+            {phoneMenuItems.map((item) => (
+              <button
+                key={item.label}
+                role="menuitem"
+                className="ghost phonebar__item"
+                onClick={() => {
+                  setPhoneMenu(false);
+                  item.act();
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </span>
+        )}
+      </span>
+      <button
+        className="ghost phonebar__settings"
+        onClick={openSheet(() => setShowSettings(true))}
+        aria-label="Settings"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+        </svg>
+      </button>
+    </header>
+  );
+
   return (
     <div
-      className={`shell ${layout.docked && !chatShell ? "shell--docked" : ""}`}
+      className={`shell ${phone ? "shell--phone" : ""} ${keyboardUp ? "shell--keyboard" : ""} ${layout.docked && !chatShell ? "shell--docked" : ""}`}
       style={{ "--assistant-width": `${layout.assistantWidth}px` } as React.CSSProperties}
     >
-      {!projectId && !chatShell && (
+      {phoneBar}
+      {!phone && !projectId && !chatShell && (
         <header className="topbar">
           <span className="topbar__brand">
             <BrandMark />
@@ -615,6 +741,15 @@ function App() {
           </main>
         )}
       </div>
+      {phone && (
+        <PhoneTabs
+          tab={tab}
+          projects={devMode}
+          inbox={attention.supported}
+          inboxCount={attention.actionable.length}
+          onChoose={chooseTab}
+        />
+      )}
     </div>
   );
 }

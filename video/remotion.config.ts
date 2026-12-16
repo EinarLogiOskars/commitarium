@@ -18,6 +18,10 @@ Config.overrideWebpackConfig((config) => ({
       "@tauri-apps/api/path": stand("misc.ts"),
       "@tauri-apps/plugin-notification": stand("misc.ts"),
       "@tauri-apps/api/app": stand("misc.ts"),
+      // One React: the app's views would otherwise load the desktop's copy,
+      // a different version from the one rendering them.
+      react: path.resolve(process.cwd(), "node_modules/react"),
+      "react-dom": path.resolve(process.cwd(), "node_modules/react-dom"),
     },
   },
 }));
