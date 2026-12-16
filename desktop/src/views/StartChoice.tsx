@@ -78,3 +78,20 @@ export function StartChoice({ onLocal }: { onLocal: () => void }) {
     </main>
   );
 }
+
+/** The phone app with no server yet: it can only pair (MOBILE_APP_PLAN.md). */
+export function PhonePairing() {
+  return (
+    <main className="boot">
+      <div className="boot__band">
+        <div className="boot__inner">
+          <BrandMark size={34} className="boot__mark" />
+          <h1 className="boot__title">Commitarium</h1>
+          <div className="boot__status">
+            <ConnectForm />
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

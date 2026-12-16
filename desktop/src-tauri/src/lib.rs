@@ -21,6 +21,7 @@ mod updater;
 
 use tauri::Manager;
 
+#[cfg(desktop)]
 const QUIT_MENU_ITEM: &str = "quit";
 
 /// The default menu, with a Quit of our own: the macOS one ends the app without
@@ -45,7 +46,11 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Desktop updates come from GitHub releases; a phone updates from its store.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .manage(desktop_services::ExitCoordinator::default())
         .manage(desktop_services::NotificationCoordinator::default())
         .manage(desktop_services::BackupCoordinator::default())
@@ -66,10 +71,17 @@ pub fn run() {
             outputs::serve_print_page(context.app_handle(), request.uri().path())
         })
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(desktop)]
+            app.on_menu_event(|app, event| {
+                if event.id() == QUIT_MENU_ITEM {
+                    app.exit(0);
+                }
+            });
             #[cfg(target_os = "macos")]
             app.set_menu(app_menu(app.handle())?)?;
+            // A phone has no Docker or host of its own (MOBILE_APP_PLAN.md).
+            #[cfg(desktop)]
             docker::prepare_runtime(app.handle()).map_err(std::io::Error::other)?;
             // After the runtime, because the host inherits its environment.
             host::launch(app.handle());
@@ -77,11 +89,6 @@ pub fn run() {
             // App windows' pages, served same-site with the apps (ADR-029).
             app_pages::start(app.handle());
             Ok(())
-        })
-        .on_menu_event(|app, event| {
-            if event.id() == QUIT_MENU_ITEM {
-                app.exit(0);
-            }
         })
         // The renderer can invoke ONLY the commands listed here. This explicit
         // set is the trust boundary: no arbitrary shell, Docker, or filesystem

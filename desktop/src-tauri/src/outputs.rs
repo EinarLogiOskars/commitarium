@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use tauri::http::{header, Response, StatusCode};
+#[cfg(desktop)]
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
@@ -101,12 +102,15 @@ pub async fn print_output(app: AppHandle, title: String, html: String) -> Result
     .title(title)
     .inner_size(860.0, 1000.0)
     .on_page_load(|window, payload| {
+        #[cfg(desktop)]
         if payload.event() == PageLoadEvent::Finished {
             match window.print() {
                 Ok(()) => close_after_printing(window),
                 Err(error) => eprintln!("[outputs] could not open the print dialog: {error}"),
             }
         }
+        #[cfg(mobile)]
+        let _ = (window, payload);
     })
     .on_navigation(|url| {
         url.scheme() == PRINT_SCHEME || url.host_str() == Some("commitarium-print.localhost")
@@ -173,6 +177,7 @@ fn close_after_printing(window: tauri::WebviewWindow) {
 }
 
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(mobile, allow(dead_code))]
 fn close_after_printing(_window: tauri::WebviewWindow) {}
 
 /// Kinds a helper's file may be opened as in the user's own app: documents,
