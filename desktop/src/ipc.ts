@@ -3,7 +3,7 @@
 // mirrors the commands registered in src-tauri/src/lib.rs and the routes in
 // src-tauri/host/src/server.rs.
 
-import { connectedServer, TAILSCALE_HINT, throughTailscale } from "./connection";
+import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "./connection";
 import { CLIENT_HEADER, clientHeader, type VersionAnswer } from "./compat";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -715,7 +715,13 @@ export const openExternal = async (url: string): Promise<void> => {
   if (connectedServer() && FORGEJO_HERE.test(url)) {
     // The server's Forgejo reaches the browser through the bridge (S4).
     const base = await invoke<string | null>("forgejo_address");
-    if (base) return openUrl(url.replace(FORGEJO_HERE, base));
+    if (base) {
+      const here = url.replace(FORGEJO_HERE, base);
+      // On a phone the browser cannot reach the bridge while it is in front,
+      // so the page opens inside the app (MOBILE_APP_PLAN.md, M4b).
+      if (onPhone()) return invoke("open_in_app", { url: here });
+      return openUrl(here);
+    }
   }
   return openUrl(url);
 };

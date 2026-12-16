@@ -1,6 +1,12 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "../connection";
+import {
+  connectedServer,
+  onPhone,
+  TAILSCALE_HINT,
+  thisDevice,
+  throughTailscale,
+} from "../connection";
 import {
   authentikPassword,
   connectSignIn,
@@ -38,7 +44,7 @@ import {
   type PairedDevice,
   type Places,
 } from "../ipc";
-import { showPlace } from "./PlaceSwitch";
+import { showPlace, usePlaceName } from "./PlaceSwitch";
 import { compatProblem, SERVER_UPDATED } from "../compat";
 import { confirmAction, PLACES_CHANGED } from "../confirm";
 import { ConnectForm } from "./StartChoice";
@@ -152,14 +158,18 @@ export function ServerSection({ running, onLeave }: { running: boolean; onLeave?
       <section className="set__section">
         <h3 className="set__heading">Connect a server</h3>
         <p className="muted set__note">
-          Commitarium can run on a server of yours too, and its work carries on when this computer
-          is off. This computer keeps working beside it.
+          {onPhone()
+            ? "On a phone Commitarium works on your servers. Add another with the line it printed, or scan its code from a computer that has it."
+            : "Commitarium can run on a server of yours too, and its work carries on when this computer is off. This computer keeps working beside it."}
         </p>
         <ConnectForm />
       </section>
     </>
   );
 }
+
+/** The phrase with its first letter in capitals, to start a sentence. */
+const cap = (phrase: string) => phrase.charAt(0).toUpperCase() + phrase.slice(1);
 
 /** A ? that explains on hover, focus or click. */
 function Hint({ label, children }: { label: string; children: React.ReactNode }) {
@@ -1197,9 +1207,9 @@ export function HomelabSettings({ onLeave }: { onLeave?: () => void }) {
       <h3 className="set__heading">Homelab</h3>
       <p className="muted set__note">
         For a computer at home: your apps go on a private network that only your own devices reach,
-        through Tailscale, with no domain and nothing open on your router. This computer connects to
-        the server through it too, so Commitarium works away from home. Off, your apps are served at
-        your own domain, for anyone on the internet.
+        through Tailscale, with no domain and nothing open on your router. {cap(thisDevice())}{" "}
+        connects to the server through it too, so Commitarium works away from home. Off, your apps
+        are served at your own domain, for anyone on the internet.
       </p>
       {on && (
         <TailscaleSteps
@@ -1333,13 +1343,14 @@ function TailscaleSteps({
           </p>
           {onTailscale ? (
             <p className="muted set__note">
-              This computer reaches the server through Tailscale, so it works away from home too.
+              {cap(thisDevice())} reaches the server through Tailscale, so it works away from home
+              too.
             </p>
           ) : (
             <>
               <p className="muted set__note">
-                This computer reaches the server at its home network address, which works only at
-                home. With Tailscale on this computer, it can reach it anywhere.
+                {cap(thisDevice())} reaches the server at its home network address, which works only
+                at home. With Tailscale on {thisDevice()}, it can reach it anywhere.
               </p>
               <button disabled={busy} onClick={onMove}>
                 {busy ? "Connecting…" : "Connect through Tailscale"}
@@ -1777,6 +1788,7 @@ function ConnectedServer({
   const [update, setUpdate] = useState<HostUpdate | null>(null);
   const [devices, setDevices] = useState<PairedDevice[]>([]);
   const [line, setLine] = useState<string | null>(null);
+  const placeName = usePlaceName();
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
 
@@ -1800,7 +1812,11 @@ function ConnectedServer({
     try {
       const opened = await openPairing();
       const address = server.replace(/:\d+$/, "");
-      setLine(`commitarium://${address}:${opened.port}#${opened.code}`);
+      // The name the user gave this server travels with the code, so the
+      // new device shows it too; an address is no name.
+      const named = placeName && placeName !== server && placeName !== "This computer";
+      const query = named ? `?name=${encodeURIComponent(placeName)}` : "";
+      setLine(`commitarium://${address}:${opened.port}${query}#${opened.code}`);
     } catch (e) {
       setError(String(e));
     }
@@ -1840,7 +1856,7 @@ function ConnectedServer({
         {update && !update.available && (
           <p className="muted set__note">Server is up to date ({update.current}).</p>
         )}
-        <button onClick={() => void showPlace(null)}>Show this computer</button>
+        {!onPhone() && <button onClick={() => void showPlace(null)}>Show this computer</button>}
       </section>
 
       <WhereSection onLeave={onLeave} />

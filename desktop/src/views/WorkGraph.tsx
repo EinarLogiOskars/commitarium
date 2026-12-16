@@ -12,6 +12,7 @@ import { listFeatureRuns, listFeatures } from "../api/features";
 import type { Feature, Run } from "../api/types";
 import { getVision } from "../api/vision";
 import { orderDot, workSignals, type WorkSignals } from "./chatActivity";
+import { usePhone } from "../usePhone";
 import {
   DRAW_MS,
   TEXT_MS,
@@ -38,6 +39,17 @@ const USER_SCROLL_MS = 400;
 const SEEN_KEY = "commitarium.graph.seen.";
 const ZOOM_KEY = "commitarium.graph.zoom.";
 const NOT_STARTED: Feature["state"][] = ["draft", "ready"];
+
+/** The zoom level nearest a pinch's scale. */
+export function pinchedZoom(from: Zoom, ratio: number): Zoom {
+  const wanted = from * ratio;
+  return ZOOMS.reduce((best, level) =>
+    Math.abs(level - wanted) < Math.abs(best - wanted) ? level : best,
+  );
+}
+
+const fingerGap = (touches: React.TouchList) =>
+  Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 const STATUS_TEXT: Record<GraphStatus, string> = {
   done: "Done",
   running: "Working",
@@ -207,6 +219,7 @@ export function WorkGraph({
   onOpen: (orderId: string) => void;
 }) {
   const nodes = useGraphNodes(projectId);
+  const phone = usePhone();
   const [zoom, setZoom] = useState<Zoom>(() => readZoom(projectId));
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -333,9 +346,20 @@ export function WorkGraph({
       const top = canvas.current?.offsetTop ?? 0;
       setAway(false);
       setNewWork(false);
+      // Sideways, the work's own card is centred, where it is drawn.
+      const card = focus
+        ? canvas.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(focus.node.id)}"]`)
+        : null;
+      const left = card
+        ? card.getBoundingClientRect().left -
+          element.getBoundingClientRect().left +
+          element.scrollLeft +
+          card.offsetWidth / 2 -
+          element.clientWidth / 2
+        : (element.scrollWidth - element.clientWidth) / 2;
       element.scrollTo({
         top: top + (focus?.y ?? 0) + layout.cardHeight / 2 - element.clientHeight / 2,
-        left: (element.scrollWidth - element.clientWidth) / 2,
+        left,
         behavior: smooth ? "smooth" : "auto",
       });
     },
@@ -396,6 +420,23 @@ export function WorkGraph({
     if (back) setNewWork(false);
   };
 
+  // On a phone two fingers zoom through the levels; one drags the view.
+  const pinch = useRef<{ gap: number; zoom: Zoom } | null>(null);
+  const pinchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 2) return;
+    pinch.current = { gap: fingerGap(e.touches), zoom };
+    userScrolled();
+  };
+  const pinchMove = (e: React.TouchEvent) => {
+    const start = pinch.current;
+    if (!start || e.touches.length !== 2 || start.gap === 0) return;
+    const next = pinchedZoom(start.zoom, fingerGap(e.touches) / start.gap);
+    if (next !== zoom) choose(next);
+  };
+  const pinchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length < 2) pinch.current = null;
+  };
+
   if (!nodes) return <p className="muted">Loading the work…</p>;
   if (nodes.length === 0) {
     return <p className="muted">No work orders yet. They show here as work starts.</p>;
@@ -406,7 +447,13 @@ export function WorkGraph({
       <div className="work-graph__bar">
         <h2>Work</h2>
         <span className="work-graph__hint">
-          <kbd>Scroll</kbd> up and down · <kbd>Shift</kbd> + <kbd>Scroll</kbd> sideways
+          {phone ? (
+            "Pinch to zoom · drag to move"
+          ) : (
+            <>
+              <kbd>Scroll</kbd> up and down · <kbd>Shift</kbd> + <kbd>Scroll</kbd> sideways
+            </>
+          )}
         </span>
         <span className="work-graph__legend" aria-label="Lines">
           <svg width="22" height="8" aria-hidden>
@@ -424,18 +471,20 @@ export function WorkGraph({
           </svg>
           Waits for
         </span>
-        <div className="work-graph__zoom" role="group" aria-label="Zoom">
-          {ZOOMS.map((level) => (
-            <button
-              key={level}
-              className={level === zoom ? "work-graph__level--on" : ""}
-              aria-pressed={level === zoom}
-              onClick={() => choose(level)}
-            >
-              {level}%
-            </button>
-          ))}
-        </div>
+        {!phone && (
+          <div className="work-graph__zoom" role="group" aria-label="Zoom">
+            {ZOOMS.map((level) => (
+              <button
+                key={level}
+                className={level === zoom ? "work-graph__level--on" : ""}
+                aria-pressed={level === zoom}
+                onClick={() => choose(level)}
+              >
+                {level}%
+              </button>
+            ))}
+          </div>
+        )}
         <button className="ghost" onClick={replay}>
           Animate
         </button>
@@ -457,6 +506,10 @@ export function WorkGraph({
           ref={scroller}
           onWheel={userScrolled}
           onPointerDown={userScrolled}
+          onTouchStart={pinchStart}
+          onTouchMove={pinchMove}
+          onTouchEnd={pinchEnd}
+          onTouchCancel={pinchEnd}
           onScroll={scrolled}
         >
           <div
@@ -524,6 +577,7 @@ export function WorkGraph({
               {layout.nodes.map(({ node, x, y }) => (
                 <button
                   key={node.id}
+                  data-node={node.id}
                   className={`work-graph__card work-graph__card--${node.status} ${
                     entering.has(node.id) ? "work-graph__card--enter" : ""
                   }`}
