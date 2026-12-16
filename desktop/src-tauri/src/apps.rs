@@ -131,7 +131,7 @@ fn open_in_main(app: &AppHandle, project_id: &str, preview: bool) -> Result<(), 
     let mut page = app
         .try_state::<AppPages>()
         .ok_or("apps are unavailable; restart Commitarium")?
-        .page();
+        .page()?;
     // The ID is validated by the caller, so it goes in the query as it is.
     page.query_pairs_mut()
         .append_pair("app", project_id)
@@ -157,7 +157,29 @@ pub(crate) struct BackFromApp(Mutex<Option<Url>>);
 #[cfg(mobile)]
 fn is_app_page(app: &AppHandle, url: &Url) -> bool {
     app.try_state::<AppPages>()
-        .is_some_and(|pages| url.origin() == pages.page().origin())
+        .is_some_and(|pages| pages.shows_page(url))
+}
+
+/// Brings the main window back from an app's page to Commitarium, where it
+/// was before the first app opened.
+#[cfg(mobile)]
+pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("the main window is gone")?;
+    let back = app
+        .try_state::<BackFromApp>()
+        .and_then(|back| back.0.lock().ok().and_then(|mut held| held.take()));
+    let back = match back {
+        Some(url) => url,
+        None => Url::parse(if cfg!(target_os = "android") {
+            "http://tauri.localhost/"
+        } else {
+            "tauri://localhost/"
+        })
+        .map_err(|e| e.to_string())?,
+    };
+    main.navigate(back).map_err(|e| e.to_string())
 }
 
 /// Leaves an app's page: on a phone the main window goes back to
@@ -167,19 +189,8 @@ fn is_app_page(app: &AppHandle, url: &Url) -> bool {
 pub fn leave_app_page(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(mobile)]
     {
-        let back = app
-            .try_state::<BackFromApp>()
-            .and_then(|back| back.0.lock().ok().and_then(|mut held| held.take()));
-        let back = match back {
-            Some(url) => url,
-            None => Url::parse(if cfg!(target_os = "android") {
-                "http://tauri.localhost/"
-            } else {
-                "tauri://localhost/"
-            })
-            .map_err(|e| e.to_string())?,
-        };
-        window.navigate(back).map_err(|e| e.to_string())
+        let _ = window;
+        return_from_app(&app)
     }
     #[cfg(desktop)]
     {
@@ -221,7 +232,7 @@ fn open_desktop_window(
     let page = app
         .try_state::<AppPages>()
         .ok_or("app windows are unavailable; see the desktop's log")?
-        .page();
+        .page()?;
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(page))
         .title(title)
         .inner_size(1100.0, 780.0)
