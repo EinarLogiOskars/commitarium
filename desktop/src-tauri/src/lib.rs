@@ -208,6 +208,19 @@ pub fn run() {
             tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => {
                 host::wind_down(app);
             }
+            // Back from the background: iOS may have taken the bridges'
+            // listening sockets, so each listens again on its own port.
+            #[cfg(mobile)]
+            tauri::RunEvent::Resumed => {
+                let bridges = host::open_bridges(app);
+                tauri::async_runtime::spawn(async move {
+                    for bridge in bridges {
+                        for port in bridge.rearm().await {
+                            eprintln!("could not listen on port {port} again after resuming");
+                        }
+                    }
+                });
+            }
             _ => {}
         });
 }
