@@ -31,6 +31,8 @@ export interface GraphColumn {
 export interface GraphEdge {
   from: string;
   to: string;
+  /** A dotted line: work it also waits for, drawn only while it waits. */
+  waits?: boolean;
 }
 
 /** Work that ran at the same time shares a column: a work order joins the
@@ -119,51 +121,79 @@ function planPlace(node: GraphInput): [number, number] {
   return [node.phase ?? Infinity, Infinity];
 }
 
-/** The tree's rows, bottom first: a work order's row is one above the
- * highest of what it builds on, and work that builds on nothing is on the
- * first. Within a row, the plan's order: P0 work on the left. */
-export function graphRows(nodes: GraphInput[]): GraphColumn[] {
+/** The one work order each is drawn on, by ID: the first it builds on
+ * (Mayka names the best fitting first), unless that would make a loop. */
+export function graphParents(nodes: GraphInput[]): Map<string, string> {
   const ids = new Set(nodes.map((n) => n.id));
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const parents = new Map<string, string>();
+  const reaches = (from: string, target: string) => {
+    for (let at: string | undefined = from, steps = 0; at && steps <= nodes.length; steps++) {
+      if (at === target) return true;
+      at = parents.get(at);
+    }
+    return false;
+  };
+  // One fixed order, whatever order the nodes come in, so a loop breaks the
+  // same way for the rows, the lines and the places.
+  for (const node of [...nodes].sort(byPlan)) {
+    const parent = buildsOn(node, ids).find((id) => !reaches(id, node.id));
+    if (parent) parents.set(node.id, parent);
+  }
+  return parents;
+}
+
+/** The tree's rows, bottom first: a work order sits a row above the one it
+ * is drawn on, and work that builds on nothing is on the first. Within a
+ * row, the plan's order: P0 work on the left. */
+export function graphRows(nodes: GraphInput[]): GraphColumn[] {
+  const parents = graphParents(nodes);
   const depth = new Map<string, number>();
-  const depthOf = (node: GraphInput, seen: Set<string>): number => {
-    const known = depth.get(node.id);
+  const depthOf = (id: string, steps = 0): number => {
+    const known = depth.get(id);
     if (known !== undefined) return known;
-    // Work that builds on itself in a loop stops at the loop.
-    if (seen.has(node.id)) return -1;
-    const next = new Set(seen).add(node.id);
-    const below = buildsOn(node, ids).map((id) => depthOf(byId.get(id)!, next));
-    const at = Math.max(-1, ...below) + 1;
-    depth.set(node.id, at);
+    const parent = parents.get(id);
+    const at = parent && steps <= nodes.length ? depthOf(parent, steps + 1) + 1 : 0;
+    depth.set(id, at);
     return at;
   };
   const rows: GraphInput[][] = [];
   for (const node of nodes) {
-    const at = depthOf(node, new Set());
+    const at = depthOf(node.id);
     while (rows.length <= at) rows.push([]);
     rows[at].push(node);
   }
-  return rows
-    .filter((row) => row.length > 0)
-    .map((row) => ({
-      nodes: [...row].sort((a, b) => {
-        const [pa, ia] = planPlace(a);
-        const [pb, ib] = planPlace(b);
-        return (
-          pa - pb ||
-          ia - ib ||
-          (a.start ?? Infinity) - (b.start ?? Infinity) ||
-          a.id.localeCompare(b.id)
-        );
-      }),
-    }));
+  return rows.filter((row) => row.length > 0).map((row) => ({ nodes: [...row].sort(byPlan) }));
 }
 
-/** A line runs from each work order to what builds on it, and only there. */
+function byPlan(a: GraphInput, b: GraphInput): number {
+  const [pa, ia] = planPlace(a);
+  const [pb, ib] = planPlace(b);
+  return (
+    pa - pb || ia - ib || (a.start ?? Infinity) - (b.start ?? Infinity) || a.id.localeCompare(b.id)
+  );
+}
+
+/** Not started yet: what it waits for still matters. */
+const waiting = (node: GraphInput) => node.start === undefined && node.status !== "done";
+
+/** A full line from each work order to what is drawn on it; a dotted one to
+ * a work order from anything else it waits for, while it waits and that work
+ * is not done. */
 export function graphEdges(columns: GraphColumn[]): GraphEdge[] {
   const nodes = columns.flatMap((c) => c.nodes);
   const ids = new Set(nodes.map((n) => n.id));
-  return nodes.flatMap((node) => buildsOn(node, ids).map((from) => ({ from, to: node.id })));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const parents = graphParents(nodes);
+  return nodes.flatMap((node) => {
+    const parent = parents.get(node.id);
+    const builds: GraphEdge[] = parent ? [{ from: parent, to: node.id }] : [];
+    const waits = waiting(node)
+      ? buildsOn(node, ids)
+          .filter((id) => id !== parent && byId.get(id)?.status !== "done")
+          .map((from) => ({ from, to: node.id, waits: true }))
+      : [];
+    return [...builds, ...waits];
+  });
 }
 
 export const ZOOMS = [25, 50, 75, 100] as const;
@@ -171,7 +201,7 @@ export type Zoom = (typeof ZOOMS)[number];
 
 const CARD_WIDTH = 340;
 const CARD_HEIGHT = 128;
-const GAP_X = 36;
+const GAP_X = 48;
 const GAP_Y = 72;
 /** The cards' corner radius, which the lines between them turn on too. */
 const RADIUS = 6;
@@ -198,26 +228,96 @@ export interface GraphLayout {
   height: number;
 }
 
-/** The newest work sits on top and the graph grows upwards, row by row, each
- * centred. A phase opens with a line under its first row. Sizes follow the
- * zoom, rather than scaling the page, so text stays sharp and a card can show
- * less as it shrinks. */
+/** Each card's place across, in card widths: every work order centred over
+ * the work drawn on it, and branches packed as close as they go without
+ * touching on any row (a tidy tree). */
+function treeSlots(columns: GraphColumn[]): Map<string, number> {
+  const nodes = columns.flatMap((c) => c.nodes);
+  const parents = graphParents(nodes);
+  const rowOf = new Map<string, number>();
+  columns.forEach((column, r) => column.nodes.forEach((n) => rowOf.set(n.id, r)));
+  const children = new Map<string, string[]>();
+  const roots: string[] = [];
+  for (const column of columns) {
+    for (const node of column.nodes) {
+      const parent = parents.get(node.id);
+      if (parent && rowOf.has(parent)) {
+        children.set(parent, [...(children.get(parent) ?? []), node.id]);
+      } else roots.push(node.id);
+    }
+  }
+  type Shape = { at: Map<string, number>; edge: Map<number, [number, number]> };
+  const pack = (shapes: Shape[]): Shape => {
+    const at = new Map<string, number>();
+    const edge = new Map<number, [number, number]>();
+    for (const shape of shapes) {
+      let shift = 0;
+      if (at.size > 0) {
+        shift = -Infinity;
+        for (const [row, [low]] of shape.edge) {
+          const placed = edge.get(row);
+          if (placed) shift = Math.max(shift, placed[1] + 1 - low);
+        }
+        if (shift === -Infinity)
+          shift = Math.max(...[...edge.values()].map(([, high]) => high)) + 1;
+      }
+      for (const [id, x] of shape.at) at.set(id, x + shift);
+      for (const [row, [low, high]] of shape.edge) {
+        const placed = edge.get(row);
+        edge.set(
+          row,
+          placed
+            ? [Math.min(placed[0], low + shift), Math.max(placed[1], high + shift)]
+            : [low + shift, high + shift],
+        );
+      }
+    }
+    return { at, edge };
+  };
+  const shapeOf = (id: string, steps = 0): Shape => {
+    const kids = steps > nodes.length ? [] : (children.get(id) ?? []);
+    const below = pack(kids.map((kid) => shapeOf(kid, steps + 1)));
+    const centre = kids.length
+      ? (below.at.get(kids[0])! + below.at.get(kids[kids.length - 1])!) / 2
+      : 0;
+    const at = new Map([...below.at].map(([k, x]) => [k, x - centre] as const));
+    at.set(id, 0);
+    const edge = new Map(
+      [...below.edge].map(
+        ([row, [low, high]]) => [row, [low - centre, high - centre] as [number, number]] as const,
+      ),
+    );
+    const row = rowOf.get(id)!;
+    const own = edge.get(row);
+    edge.set(row, own ? [Math.min(own[0], 0), Math.max(own[1], 0)] : [0, 0]);
+    return { at, edge };
+  };
+  const all = pack(roots.map((root) => shapeOf(root)));
+  const least = Math.min(0, ...all.at.values());
+  return new Map([...all.at].map(([id, x]) => [id, x - least] as const));
+}
+
+/** The newest work sits on top and the graph grows upwards as a tree: each
+ * work order over the work it is drawn on, widening where work branches
+ * and narrowing where a branch ends. A phase opens with a line under its
+ * first row. Sizes follow the zoom, rather than scaling the page, so text
+ * stays sharp and a card can show less as it shrinks. */
 export function graphLayout(columns: GraphColumn[], zoom: Zoom): GraphLayout {
   const scale = zoom / 100;
   const cardWidth = CARD_WIDTH * scale;
   const cardHeight = Math.max(CARD_HEIGHT * scale, 18);
   const gapX = GAP_X * scale;
   const gapY = GAP_Y * scale;
-  const widest = Math.max(1, ...columns.map((c) => c.nodes.length));
-  const width = widest * cardWidth + (widest - 1) * gapX;
+  const slots = treeSlots(columns);
+  const across = Math.max(0, ...slots.values());
+  const width = across * (cardWidth + gapX) + cardWidth;
   const nodes: PlacedNode[] = [];
   const phases: PlacedPhase[] = [];
   let y = 0;
   for (const row of [...columns].reverse()) {
-    const used = row.nodes.length * cardWidth + (row.nodes.length - 1) * gapX;
-    row.nodes.forEach((node, i) => {
-      nodes.push({ node, x: (width - used) / 2 + i * (cardWidth + gapX), y });
-    });
+    for (const node of row.nodes) {
+      nodes.push({ node, x: slots.get(node.id)! * (cardWidth + gapX), y });
+    }
     y += cardHeight + gapY;
     if (row.opens !== undefined) {
       phases.push({ phase: row.opens, y });
@@ -269,31 +369,34 @@ function roundedLine(points: [number, number][]): string {
   return path;
 }
 
-/** The line from a card's top up to a newer card's bottom. Across a phase line
- * the lines gather under it, cross it as one up the middle, and spread again
- * above it. */
-export function edgePath(from: PlacedNode, to: PlacedNode, layout: GraphLayout): string {
+/** The line from a card's top up to the bottom of a card drawn on it,
+ * turning halfway across the gap, so a card's branches leave it together. A
+ * dotted line, to work that also waits for it, turns nearer the waiting
+ * card and enters it off-centre, apart from the full lines. */
+export function edgePath(
+  from: PlacedNode,
+  to: PlacedNode,
+  layout: GraphLayout,
+  waits = false,
+): string {
   const startX = from.x + layout.cardWidth / 2;
-  const startY = from.y;
-  const endX = to.x + layout.cardWidth / 2;
-  const endY = to.y + layout.cardHeight;
-  const upper = endY + layout.gapY / 2;
-  if (startY - endY <= layout.gapY * 1.5) {
+  const endX = to.x + layout.cardWidth / 2 + (waits ? layout.cardWidth / 4 : 0);
+  if (from.y <= to.y) {
+    // What it waits for sits level with it or above: down into its top.
+    const turn = to.y - layout.gapY / 4;
     return roundedLine([
-      [startX, startY],
-      [startX, upper],
-      [endX, upper],
-      [endX, endY],
+      [startX, from.y + layout.cardHeight],
+      [startX, turn],
+      [endX, turn],
+      [endX, to.y],
     ]);
   }
-  const lower = startY - layout.gapY / 2;
-  const middle = layout.width / 2;
+  const endY = to.y + layout.cardHeight;
+  const turn = endY + layout.gapY * (waits ? 0.25 : 0.5);
   return roundedLine([
-    [startX, startY],
-    [startX, lower],
-    [middle, lower],
-    [middle, upper],
-    [endX, upper],
+    [startX, from.y],
+    [startX, turn],
+    [endX, turn],
     [endX, endY],
   ]);
 }
