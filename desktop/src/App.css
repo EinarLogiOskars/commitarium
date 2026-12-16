@@ -7809,7 +7809,6 @@ button.shell-agent:hover {
   flex: none;
   height: var(--phonebar);
   padding: env(safe-area-inset-top) 12px 0 14px;
-  border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
 .phonebar .place-switch {
@@ -7817,12 +7816,15 @@ button.shell-agent:hover {
   max-width: 60vw;
 }
 .phonebar__settings {
-  padding: 8px;
-  min-width: 44px;
-  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 1px solid var(--border);
 }
 .phonetabs {
   position: fixed;
@@ -7831,26 +7833,27 @@ button.shell-agent:hover {
   bottom: 0;
   z-index: 60;
   display: flex;
+  align-items: center;
+  gap: 6px;
   height: var(--phonetabs);
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 1px solid var(--border);
+  padding: 0 16px env(safe-area-inset-bottom);
   background: var(--bg);
 }
 .phonetabs__tab {
   flex: 1;
+  height: 44px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
   border: 0;
-  border-radius: 0;
+  border-radius: 22px;
   background: none;
   color: var(--muted);
-  font-size: 11px;
 }
 .phonetabs__tab--on {
   color: var(--text);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 .phonetabs__icon {
   position: relative;
@@ -7954,4 +7957,86 @@ button.shell-agent:hover {
 }
 .shell--keyboard .phonetabs {
   display: none;
+}
+
+/* Phone look: bigger type, a pill composer, and lists as plain rows. */
+.shell--phone {
+  --text-base: 16px;
+  font-size: 16px;
+}
+.shell--phone .composer-box {
+  align-items: center;
+  min-height: 52px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 26px;
+}
+.shell--phone .composer-box__plus,
+.shell--phone .composer-box__send {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.shell--phone .composer-box__text {
+  font-size: 16px;
+}
+.shell--phone .main .panel {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.shell--phone .main .panel__head h2 {
+  font-size: 28px;
+}
+.shell--phone .apps {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.shell--phone .apps__tile {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  column-gap: 14px;
+  row-gap: 2px;
+  align-items: center;
+  padding: 14px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+}
+.shell--phone .apps__icon {
+  grid-row: span 2;
+  border-radius: 12px;
+}
+.shell--phone .apps__name {
+  grid-column: 2;
+  font-weight: 500;
+}
+.shell--phone .apps__state,
+.shell--phone .apps__origin {
+  grid-column: 2;
+}
+.shell--phone .apps__open {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+.shell--phone .apps__actions {
+  grid-column: 2 / span 2;
+  font-size: 14px;
+}
+.phonebar .place-switch,
+.phonebar .place-switch--server {
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--text);
+}
+.phonebar .place-switch__select {
+  font-size: 15px;
+}
+.dev-shell--phone .chat-side {
+  --text-sm: 15px;
+  --text-base: 16px;
 }

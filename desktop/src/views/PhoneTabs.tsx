@@ -73,6 +73,7 @@ export function PhoneTabs({
           role="tab"
           aria-selected={tab === value}
           className={`phonetabs__tab ${tab === value ? "phonetabs__tab--on" : ""}`}
+          aria-label={LABELS[value]}
           onClick={() => onChoose(value)}
         >
           <span className="phonetabs__icon">
@@ -81,7 +82,6 @@ export function PhoneTabs({
               <span className="phonetabs__badge">{inboxCount}</span>
             )}
           </span>
-          {LABELS[value]}
         </button>
       ))}
     </nav>
