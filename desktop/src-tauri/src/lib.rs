@@ -91,6 +91,8 @@ pub fn run() {
             host::relay_events(app.handle().clone());
             // App windows' pages, served same-site with the apps (ADR-029).
             app_pages::start(app.handle());
+            #[cfg(mobile)]
+            app.manage(apps::BackFromApp::default());
             Ok(())
         })
         // The renderer can invoke ONLY the commands listed here. This explicit
@@ -98,6 +100,7 @@ pub fn run() {
         // access reaches the untrusted UI.
         .invoke_handler(tauri::generate_handler![
             apps::open_app_window,
+            apps::leave_app_page,
             apps::real_app,
             apps::open_real_app_in_browser,
             apps::real_app_status,
@@ -220,6 +223,8 @@ pub fn run() {
                 event: tauri::WindowEvent::Resumed | tauri::WindowEvent::Focused(true),
                 ..
             } if label == "main" => {
+                let pages = app.clone();
+                tauri::async_runtime::spawn_blocking(move || app_pages::rearm(&pages));
                 let bridges = host::open_bridges(app);
                 tauri::async_runtime::spawn(async move {
                     for bridge in bridges {

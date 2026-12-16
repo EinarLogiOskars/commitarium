@@ -8067,3 +8067,43 @@ button.shell-agent:hover {
 .shell--phone .startup-notice {
   bottom: calc(var(--phonetabs) + 12px);
 }
+
+/* An app on a phone (MOBILE_APP_PLAN.md, M5): the page fills the main window,
+   clear of the notch and the home indicator, with a way back to the apps. */
+.app-window--phone {
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+.app-window--phone .preview-bar {
+  min-height: 44px;
+}
+.preview-bar__back {
+  min-height: 36px;
+  padding: 0 10px;
+  color: var(--text);
+}
+.app-window--phone .preview-bar__text {
+  display: none;
+}
+/* Mayka's round button sits by the thumb, clear of the status bar, and her
+   drawer fills the screen. */
+.app-window--phone .assistant-fab {
+  top: auto;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  width: 48px;
+  height: 48px;
+}
+.app-window--phone .assistant-drawer {
+  top: env(safe-area-inset-top);
+  bottom: env(safe-area-inset-bottom);
+  width: 100%;
+  min-width: 0;
+  border-left: 0;
+  box-shadow: none;
+  animation: none;
+}
+.app-window--phone .assistant-fab--open {
+  top: calc(10px + env(safe-area-inset-top));
+  bottom: auto;
+  width: 40px;
+  height: 40px;
+}

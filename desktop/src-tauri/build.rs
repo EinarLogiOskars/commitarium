@@ -4,6 +4,7 @@
 // A test keeps this list, the handler, and the main window's set the same.
 const COMMANDS: &[&str] = &[
     "open_app_window",
+    "leave_app_page",
     "real_app",
     "open_real_app_in_browser",
     "real_app_status",

@@ -11,7 +11,9 @@
 //! grants (`app-page` in permissions/windows.toml), never Docker control,
 //! backups, imports, or publishing.
 
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 
 use commitarium_host::bridge::Bridge;
 use tauri::ipc::CapabilityBuilder;
@@ -23,26 +25,162 @@ const COORDINATOR: &str = "http://127.0.0.1:8080/*";
 /// Where the app windows' pages are served from.
 pub(crate) struct AppPages {
     base: Url,
+    /// A secret the server sends in every reply, so a phone that comes back
+    /// can tell its own server from another one on the port.
+    #[cfg_attr(desktop, allow(dead_code))]
+    token: String,
+    /// The server, to close it before listening again (none under Vite).
+    #[cfg_attr(desktop, allow(dead_code))]
+    running: Mutex<Option<Running>>,
+    /// Off once the page server is lost and could not come back: no window
+    /// is sent to a port it no longer owns.
+    up: AtomicBool,
 }
+
+#[cfg_attr(desktop, allow(dead_code))]
+struct Running {
+    server: Arc<tiny_http::Server>,
+    thread: JoinHandle<()>,
+}
+
+/// The header that carries the token.
+const TOKEN_HEADER: &str = "X-Commitarium-Page";
 
 impl AppPages {
     /// The page an app window loads.
-    pub(crate) fn page(&self) -> Url {
-        self.base.join("index.html").expect("a valid base URL")
+    pub(crate) fn page(&self) -> Result<Url, String> {
+        if !self.up.load(Ordering::SeqCst) {
+            return Err("apps are unavailable until Commitarium restarts".into());
+        }
+        Ok(self.base.join("index.html").expect("a valid base URL"))
     }
+
+    /// Whether a URL is on the page's origin.
+    #[cfg_attr(desktop, allow(dead_code))]
+    pub(crate) fn shows_page(&self, url: &Url) -> bool {
+        url.origin() == self.base.origin()
+    }
+}
+
+/// Brings the page server back on its own port when iOS has taken its
+/// socket while the app was in the background (MOBILE_APP_PLAN.md, M3): the
+/// port is in every capability and bridge allowance, so it cannot change.
+/// Like the bridges, the old server is closed first and the bind is retried
+/// while its socket goes. A phone showing the page gets it again; if the
+/// port cannot be had back, apps stay closed and the phone returns to
+/// Commitarium, since another server on that port would get the page's
+/// commands.
+#[cfg(mobile)]
+pub(crate) fn rearm(app: &AppHandle) {
+    use std::time::Duration;
+    if tauri::is_dev() {
+        return;
+    }
+    let Some(pages) = app.try_state::<AppPages>() else {
+        return;
+    };
+    let Some(port) = pages.base.port() else {
+        return;
+    };
+    // One rearm at a time: Resumed and Focused can both come on one return.
+    let Ok(mut running) = pages.running.lock() else {
+        return;
+    };
+    if answers_as_ours(port, &pages.token) {
+        return;
+    }
+    if let Some(old) = running.take() {
+        old.server.unblock();
+        let _ = old.thread.join();
+    }
+    let mut served = Err(String::new());
+    for _ in 0..10 {
+        served = serve(app.clone(), port, pages.token.clone());
+        if served.is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let main = app.get_webview_window("main");
+    let showing = main
+        .as_ref()
+        .and_then(|main| main.url().ok())
+        .is_some_and(|url| pages.shows_page(&url));
+    match served {
+        Ok((_, server)) => {
+            *running = Some(server);
+            pages.up.store(true, Ordering::SeqCst);
+            if let (true, Some(main)) = (showing, main) {
+                let _ = main.reload();
+            }
+        }
+        Err(error) => {
+            eprintln!("[app-pages] could not serve app pages again on port {port}: {error}");
+            pages.up.store(false, Ordering::SeqCst);
+            drop(running);
+            if showing {
+                let _ = crate::apps::return_from_app(app);
+            }
+        }
+    }
+}
+
+/// Whether the server on the port is this one: it sends the token.
+#[cfg(mobile)]
+fn answers_as_ours(port: u16, token: &str) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(500)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let request = format!("HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut reply = Vec::new();
+    let _ = stream.take(8192).read_to_end(&mut reply);
+    carries_token(&String::from_utf8_lossy(&reply), token)
+}
+
+/// Whether a reply's headers carry the token.
+#[cfg_attr(desktop, allow(dead_code))]
+fn carries_token(reply: &str, token: &str) -> bool {
+    let expected = format!("{TOKEN_HEADER}: {token}");
+    reply
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .any(|line| line.trim().eq_ignore_ascii_case(&expected))
+}
+
+/// A fresh secret for the page server's replies.
+fn new_token() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Serves the pages (or finds Vite's) and grants their origin its commands.
 /// App windows cannot open without it, so a failure is logged and the rest
 /// of Commitarium runs on.
 pub(crate) fn start(app: &AppHandle) {
-    let base = if tauri::is_dev() {
-        dev_base(app)
-    } else {
-        serve(app.clone())
+    let token = match new_token() {
+        Ok(token) => token,
+        Err(error) => {
+            eprintln!("[app-pages] app windows are unavailable: {error}");
+            return;
+        }
     };
-    let base = match base {
-        Ok(base) => base,
+    let served = if tauri::is_dev() {
+        dev_base(app).map(|base| (base, None))
+    } else {
+        serve(app.clone(), 0, token.clone()).map(|(base, running)| (base, Some(running)))
+    };
+    let (base, running) = match served {
+        Ok(served) => served,
         Err(error) => {
             eprintln!("[app-pages] app windows are unavailable: {error}");
             return;
@@ -52,7 +190,12 @@ pub(crate) fn start(app: &AppHandle) {
         eprintln!("[app-pages] could not grant the app windows' page its commands: {error}");
         return;
     }
-    app.manage(AppPages { base });
+    app.manage(AppPages {
+        base,
+        token,
+        running: Mutex::new(running),
+        up: AtomicBool::new(true),
+    });
     for bridge in crate::host::open_bridges(app) {
         admit_server(app, &bridge);
     }
@@ -79,13 +222,19 @@ pub(crate) fn admit_server(app: &AppHandle, bridge: &Bridge) {
 }
 
 /// The capability of an app window's page: its exact origin, port included,
-/// so the app on another port matches none of it.
+/// so the app on another port matches none of it. On a phone the main window
+/// shows the page itself (M5), at that origin only.
 fn capability(id: &str, base: &Url, scope: &str) -> CapabilityBuilder {
     let scopes = vec![serde_json::json!({ "url": scope })];
+    let windows: &[&str] = if cfg!(mobile) {
+        &["app-*", "main"]
+    } else {
+        &["app-*"]
+    };
     CapabilityBuilder::new(id)
         .remote(origin_pattern(base))
         .local(false)
-        .window("app-*")
+        .windows(windows.iter().copied())
         .permission("core:default")
         .permission("opener:default")
         .permission_scoped("http:default", scopes, Vec::<serde_json::Value>::new())
@@ -111,9 +260,11 @@ fn dev_base(app: &AppHandle) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Serves the bundled frontend on a random 127.0.0.1 port.
-fn serve(app: AppHandle) -> Result<Url, String> {
-    let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
+/// Serves the bundled frontend on a 127.0.0.1 port: a random one at first
+/// (`0`), the same one again after the phone's background took it.
+fn serve(app: AppHandle, port: u16, token: String) -> Result<(Url, Running), String> {
+    let server = tiny_http::Server::http(format!("127.0.0.1:{port}")).map_err(|e| e.to_string())?;
+    let server = Arc::new(server);
     let port = server
         .server_addr()
         .to_ip()
@@ -122,9 +273,11 @@ fn serve(app: AppHandle) -> Result<Url, String> {
     let host = format!("127.0.0.1:{port}");
     let base = Url::parse(&format!("http://{host}/")).map_err(|e| e.to_string())?;
     let resolver = app.asset_resolver();
-    thread::Builder::new()
+    let serving = Arc::clone(&server);
+    let thread = thread::Builder::new()
         .name("app-pages".into())
         .spawn(move || {
+            let server = serving;
             for request in server.incoming_requests() {
                 let host_header = request
                     .headers()
@@ -142,11 +295,17 @@ fn serve(app: AppHandle) -> Result<Url, String> {
                             .map(|asset| (asset.bytes, asset.mime_type))
                     },
                 );
-                let _ = request.respond(reply.into_response());
+                let mut response = reply.into_response();
+                if let Ok(header) =
+                    tiny_http::Header::from_bytes(TOKEN_HEADER.as_bytes(), token.as_bytes())
+                {
+                    response.add_header(header);
+                }
+                let _ = request.respond(response);
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(base)
+    Ok((base, Running { server, thread }))
 }
 
 /// What the server answers, kept apart from the socket to be tested.
@@ -292,6 +451,18 @@ mod tests {
                 "missing {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn knows_its_own_server_by_the_token() {
+        let reply = "HTTP/1.1 200 OK\r\nX-Commitarium-Page: abc123\r\nContent-Length: 0\r\n\r\n";
+        assert!(carries_token(reply, "abc123"));
+        assert!(!carries_token(reply, "abc12"));
+        assert!(!carries_token(
+            "HTTP/1.1 200 OK\r\n\r\nX-Commitarium-Page: abc123",
+            "abc123"
+        ));
+        assert!(!carries_token("", "abc123"));
     }
 
     #[test]

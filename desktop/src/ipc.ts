@@ -1029,6 +1029,10 @@ export interface PreviewStatus {
 /** Open an app's own window (APPS_PLAN.md), or bring it to the front: the
  * real app's, or with `preview` its preview's, which says it is a test copy
  * (HELPERS_PLAN.md H5). On a server every window shows the preview. */
+/** Leaves an app's page: back to Commitarium on a phone, closing the app's
+ * window on a computer. */
+export const leaveAppPage = (): Promise<void> => invoke("leave_app_page");
+
 export const openAppWindow = (
   projectId: string,
   title: string,

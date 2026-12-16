@@ -19,8 +19,11 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::{json, Value};
+#[cfg(desktop)]
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Url};
+#[cfg(desktop)]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::app_pages::AppPages;
@@ -58,6 +61,7 @@ fn app_window_label(project_id: &str, preview: bool) -> Result<String, String> {
 /// the frame, the site would mostly refuse to be framed (GitHub does) and
 /// the click would seem to do nothing. A click the app handles itself is
 /// left to it.
+#[cfg(desktop)]
 const LINKS_OUT: &str = r#"
 if (window.top !== window) {
   document.addEventListener("click", (event) => {
@@ -75,6 +79,7 @@ if (window.top !== window) {
 
 /// A new window the app asks for opens in the user's browser: an app window
 /// shows only its app.
+#[cfg(desktop)]
 fn open_link(app: &AppHandle, url: &Url) {
     if !matches!(url.scheme(), "http" | "https") {
         return;
@@ -104,8 +109,110 @@ pub async fn open_app_window(
     if !preview {
         remember_opened(&app, &project_id, Opened::Window);
     }
-    if let Some(window) = app.get_webview_window(&label) {
-        #[cfg(desktop)]
+    #[cfg(mobile)]
+    let opened = {
+        let _ = (label, title);
+        open_in_main(&app, &project_id, preview)
+    };
+    #[cfg(desktop)]
+    let opened = open_desktop_window(&app, &project_id, &label, &title, preview);
+    opened
+}
+
+/// A phone has one window, and the app page refuses to be framed, so the
+/// main webview itself goes to the page, told which app by its query
+/// (MOBILE_APP_PLAN.md, M5). Its "← Apps" bar comes back with
+/// `leave_app_page`.
+#[cfg(mobile)]
+fn open_in_main(app: &AppHandle, project_id: &str, preview: bool) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("the main window is gone")?;
+    let mut page = app
+        .try_state::<AppPages>()
+        .ok_or("apps are unavailable; restart Commitarium")?
+        .page()?;
+    // The ID is validated by the caller, so it goes in the query as it is.
+    page.query_pairs_mut()
+        .append_pair("app", project_id)
+        .append_pair("preview", if preview { "1" } else { "0" });
+    // Where "← Apps" returns: Commitarium's own page, kept the first time,
+    // since the app page opening another app must not overwrite it.
+    let current = main.url().map_err(|e| e.to_string())?;
+    if let Some(back) = app.try_state::<BackFromApp>() {
+        if let Ok(mut held) = back.0.lock() {
+            if !is_app_page(app, &current) {
+                *held = Some(current);
+            }
+        }
+    }
+    main.navigate(page).map_err(|e| e.to_string())
+}
+
+/// The page the main window returns to from an app, on a phone.
+#[cfg(mobile)]
+#[derive(Default)]
+pub(crate) struct BackFromApp(Mutex<Option<Url>>);
+
+#[cfg(mobile)]
+fn is_app_page(app: &AppHandle, url: &Url) -> bool {
+    app.try_state::<AppPages>()
+        .is_some_and(|pages| pages.shows_page(url))
+}
+
+/// Brings the main window back from an app's page to Commitarium, where it
+/// was before the first app opened.
+#[cfg(mobile)]
+pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("the main window is gone")?;
+    let back = app
+        .try_state::<BackFromApp>()
+        .and_then(|back| back.0.lock().ok().and_then(|mut held| held.take()));
+    let back = match back {
+        Some(url) => url,
+        None => Url::parse(if cfg!(target_os = "android") {
+            "http://tauri.localhost/"
+        } else {
+            "tauri://localhost/"
+        })
+        .map_err(|e| e.to_string())?,
+    };
+    main.navigate(back).map_err(|e| e.to_string())
+}
+
+/// Leaves an app's page: on a phone the main window goes back to
+/// Commitarium, which reloads with the user's drafts kept; on a computer the
+/// app's own window closes.
+#[tauri::command]
+pub fn leave_app_page(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = window;
+        return_from_app(&app)
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        if window.label().starts_with("app-") {
+            window.close().map_err(|e| e.to_string())
+        } else {
+            Err("only an app's window leaves its app".into())
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn open_desktop_window(
+    app: &AppHandle,
+    project_id: &str,
+    label: &str,
+    title: &str,
+    preview: bool,
+) -> Result<(), String> {
+    let app = app.clone();
+    if let Some(window) = app.get_webview_window(label) {
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
     }
@@ -125,8 +232,8 @@ pub async fn open_app_window(
     let page = app
         .try_state::<AppPages>()
         .ok_or("app windows are unavailable; see the desktop's log")?
-        .page();
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(page))
+        .page()?;
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(page))
         .title(title)
         .inner_size(1100.0, 780.0)
         .min_inner_size(480.0, 360.0)
