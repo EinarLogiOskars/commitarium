@@ -47,6 +47,37 @@ To rotate a key without requiring a manual reinstall, first ship an update
 signed by the old key that embeds the new public key; only subsequent releases
 may be signed by the new key.
 
+### Phone apps
+
+The release workflow builds the phone apps only once their secrets exist;
+until then each job leaves a notice and the release goes on without it.
+
+**Android.** A signed APK is attached to the release. Make an upload key once,
+on your own computer, and keep the file and password in an offline backup:
+losing it means installed copies cannot update to a later APK.
+
+```bash
+keytool -genkeypair -keystore commitarium-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then set the Actions secrets `ANDROID_KEYSTORE_BASE64` (the output of
+`base64 -i commitarium-upload.jks`), `ANDROID_KEYSTORE_PASSWORD` (used for the
+key too) and `ANDROID_KEY_ALIAS` (`upload`).
+
+**iPhone.** Each release is built on the self-hosted Mac runner and uploaded
+to TestFlight. It needs a paid Apple Developer Program membership, then once:
+
+- in App Store Connect, an app with the bundle ID `com.einarlogi.commitarium`;
+- under Users and Access → Integrations, an App Store Connect API key with the
+  App Manager role;
+- the Actions secrets `APPLE_DEVELOPMENT_TEAM` (the team ID),
+  `APPLE_API_ISSUER` (the issuer ID), `APPLE_API_KEY` (the key ID) and
+  `APPLE_API_PRIVATE_KEY` (the whole contents of the `.p8` file).
+
+Xcode signs automatically with that key. The key file is written for the build
+and removed afterwards. Testers install through the TestFlight app; App Store
+review is a separate step not covered here.
+
 ## Prepare a version
 
 Choose a semantic version such as `0.2.0` and update it in all eight locations:
@@ -116,6 +147,10 @@ For servers it attaches the host program, `commitarium-host-linux-x86_64` and
 `commitarium-host-linux-aarch64`, each with a `.sha256` and an updater `.sig`,
 and `install-host.sh`, which the install line downloads from the latest
 release. A server updates its host from these files when its user chooses to.
+
+Once their secrets are set (see Phone apps), it attaches a signed Android APK,
+`Commitarium_<version>_android_arm64.apk`, and uploads the iPhone build to
+TestFlight.
 
 It also uploads each platform's signed updater payload and a `latest.json`
 manifest. A final workflow job downloads that manifest from the draft and

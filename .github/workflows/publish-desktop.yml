@@ -160,6 +160,166 @@ jobs:
           npx --yes @tauri-apps/cli@2 signer sign "${{ matrix.file }}"
           gh release upload "${GITHUB_REF_NAME}" "${{ matrix.file }}" "${{ matrix.file }}.sha256" "${{ matrix.file }}.sig" ${{ matrix.extra }} --clobber
 
+  # The phone apps (MOBILE_APP_PLAN.md, M8). Each builds only once its
+  # signing secrets are set; until then it says so and the release goes on.
+  publish-android:
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+    steps:
+      - name: Check for the upload key
+        id: keys
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No Android upload key yet (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS): no APK this release."
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.keys.outputs.ready == 'true'
+
+      - name: Set up pnpm
+        if: steps.keys.outputs.ready == 'true'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.23.0
+          run_install: false
+
+      - name: Set up Node.js
+        if: steps.keys.outputs.ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Set up Java
+        if: steps.keys.outputs.ready == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Rust
+        if: steps.keys.outputs.ready == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build artifacts
+        if: steps.keys.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: android-release
+
+      - name: Install frontend dependencies
+        if: steps.keys.outputs.ready == 'true'
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the signed APK
+        if: steps.keys.outputs.ready == 'true'
+        working-directory: desktop
+        run: |
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          pnpm tauri android build --apk --target aarch64 --ci
+          rm -f "$ANDROID_KEYSTORE"
+
+      - name: Attach the APK to the release
+        if: steps.keys.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apk=$(find desktop/src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk' | head -1)
+          test -n "$apk"
+          file="Commitarium_${GITHUB_REF_NAME#v}_android_arm64.apk"
+          cp "$apk" "$file"
+          gh release upload "${GITHUB_REF_NAME}" "$file" --clobber
+
+  publish-ios:
+    needs: publish
+    # The Mac of our own that runs the iOS check: Xcode and the iOS tools
+    # are there. Only tags pushed to this repository reach this job.
+    runs-on: [self-hosted, macOS, ios]
+    env:
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+    steps:
+      - name: Check for the App Store Connect key
+        id: keys
+        run: |
+          if [ -n "$APPLE_DEVELOPMENT_TEAM" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_PRIVATE_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No App Store Connect key yet (APPLE_DEVELOPMENT_TEAM, APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_PRIVATE_KEY): no TestFlight build this release."
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.keys.outputs.ready == 'true'
+
+      - name: Set up pnpm
+        if: steps.keys.outputs.ready == 'true'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.23.0
+          run_install: false
+
+      - name: Set up Node.js
+        if: steps.keys.outputs.ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install Rust
+        if: steps.keys.outputs.ready == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-apple-ios
+
+      - name: Install frontend dependencies
+        if: steps.keys.outputs.ready == 'true'
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      # Signing is automatic: Xcode uses the App Store Connect key to make
+      # or fetch the distribution certificate and profile it needs.
+      - name: Build for the App Store
+        if: steps.keys.outputs.ready == 'true'
+        working-directory: desktop
+        run: |
+          keys="$RUNNER_TEMP/private_keys"
+          mkdir -p "$keys"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$keys/AuthKey_${APPLE_API_KEY}.p8"
+          export APPLE_API_KEY_PATH="$keys/AuthKey_${APPLE_API_KEY}.p8"
+          pnpm tauri ios build --target aarch64 --export-method app-store-connect --ci
+
+      - name: Upload to TestFlight
+        if: steps.keys.outputs.ready == 'true'
+        env:
+          API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/private_keys
+        run: |
+          ipa=$(find desktop/src-tauri/gen/apple/build -name '*.ipa' | head -1)
+          test -n "$ipa"
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+
+      # The runner is our own Mac: nothing of the key stays on it.
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/private_keys"
+
   verify-updater:
     needs: publish
     runs-on: ubuntu-latest
