@@ -1,4 +1,5 @@
-- **Deploys build first.** A deploy now builds the production version while the running app keeps serving, and swaps only once it is built. If the build fails, the app you had keeps running. Apps keep their production setup in compose.yaml and the preview's development setup in compose.override.yaml.
-- **Work as a real tree.** The Work graph draws each work order on the one it grows out of, so the tree widens where work branches and ends where a branch does. Anything else a work order waits for shows as a dotted line while it waits. Mayka can link past work so older projects draw as a tree too.
-- **Drafts stay.** A message you started, with its screenshots and files, is still there when you come back from another chat or page.
-- **Long chats keep working.** Mayka's turns no longer fail when a chat and its project grow very long.
+- **Commitarium on your phone.** An iPhone and Android app that pairs with your server by scanning a QR code, with your chats, work, apps and notifications. Apps open full screen inside it, and Developer mode fits a phone too. Install the Android app from this release (Commitarium_0.22.0_android_arm64.apk); the iPhone app follows through TestFlight.
+- **New work goes live by itself.** On a server, finished work is deployed automatically: Mayka deploys once a feature's work has merged and waits while more of it is still coming, so the live app never shows it half done. If she leaves an app behind, Commitarium deploys it. Turn it off in Settings → Server.
+- **Apps open the real app.** On a server too, the Apps page opens the deployed app at its address, not the preview.
+- **Reconnecting, not errors.** When the server is briefly out of reach, a small Reconnecting note shows while Commitarium tries again, and you only see an error if it really can't reach it.
+- **Mayka acts on her own when you've said so.** In Build everything she no longer stops to ask because her tools reported a plan mode you never turned on.
