@@ -3111,6 +3111,32 @@ button.danger:not(.ghost) {
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
+/* While reads wait for the server to answer again (ReconnectingNotice). */
+.reconnecting {
+  position: fixed;
+  top: calc(var(--phonebar, 0px) + 10px);
+  left: 50%;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel, var(--bg));
+  color: var(--muted);
+  font-size: 13px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.reconnecting__spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);

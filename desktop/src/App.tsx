@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ReconnectingNotice } from "./views/ReconnectingNotice";
 import { coordinatorReachable } from "./api/health";
 import { useAttention } from "./attention/useAttention";
 import { useNotifier } from "./attention/useNotifier";
@@ -688,6 +689,7 @@ function App() {
 
       {exitDialog}
       {startupNotice}
+      <ReconnectingNotice />
       {showAgents && <Agents onClose={() => setShowAgents(false)} />}
       {showViewer && <ForgejoViewer onClose={() => setShowViewer(false)} />}
       {showUpdate && <UpdateModal u={update} onClose={() => setShowUpdate(false)} />}

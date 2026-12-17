@@ -65,9 +65,60 @@ interface RequestOptions {
   body?: unknown;
   /** Sent as the Idempotency-Key header when the endpoint requires it. */
   idempotencyKey?: string;
+  /** A read that wants its answer soon, such as the health check that polls
+   * anyway: it tries again briefly and shows no Reconnecting note. */
+  quick?: boolean;
 }
 
-const READ_RETRIES_MS = [250, 600, 1200];
+// Back from the background, a phone's bridge listens again a moment after
+// the page wakes, and its link to the server takes a few seconds more: a
+// read tries again for about ten seconds before it fails, and the app shows
+// it is reconnecting meanwhile (ReconnectingNotice).
+// With no server there is nothing to reconnect to, and a read fails at once.
+const READ_RETRIES_MS = [250, 600, 1200, 2000, 3000, 3500];
+const QUICK_RETRIES_MS = [250, 600, 1200];
+
+let reconnecting = 0;
+const reconnectListeners = new Set<() => void>();
+const setReconnecting = (change: number) => {
+  reconnecting += change;
+  reconnectListeners.forEach((listener) => listener());
+};
+/** Whether a read is waiting for the server to answer again. */
+export const isReconnecting = () => reconnecting > 0;
+export function onReconnecting(listener: () => void): () => void {
+  reconnectListeners.add(listener);
+  return () => reconnectListeners.delete(listener);
+}
+
+/** A read, tried again while the server does not answer: the fetch fails,
+ * or, through a bridge to a server, it answers an empty 502. Gives the last
+ * answer, or throws the last failure, once the retries are spent. */
+export async function readAgain(send: () => Promise<Response>, quick = false): Promise<Response> {
+  if (!connectedServer()) return send();
+  const retries = quick ? QUICK_RETRIES_MS : READ_RETRIES_MS;
+  let waiting = false;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const wait = retries[attempt];
+      try {
+        const response = await send();
+        const unanswered =
+          response.status === 502 && connectedServer() && !(await response.clone().text());
+        if (!unanswered || wait === undefined) return response;
+      } catch (e) {
+        if (wait === undefined) throw e;
+      }
+      if (!waiting && !quick) {
+        waiting = true;
+        setReconnecting(1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  } finally {
+    if (waiting) setReconnecting(-1);
+  }
+}
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = await coordinatorAuth();
@@ -75,25 +126,20 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
 
   const method = options.method ?? "GET";
+  const send = () =>
+    fetch(`${COORDINATOR_BASE}${path}`, {
+      method,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
   let response: Response;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      response = await fetch(`${COORDINATOR_BASE}${path}`, {
-        method,
-        headers,
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      });
-      break;
-    } catch (e) {
-      // Back from the background, a phone listens on the bridge's port again
-      // a moment after the page wakes: a read tries again before it fails.
-      const wait = method === "GET" ? READ_RETRIES_MS[attempt] : undefined;
-      if (wait === undefined) throw new NetworkError(`cannot reach coordinator: ${String(e)}`);
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
+  try {
+    response = method === "GET" ? await readAgain(send, options.quick) : await send();
+  } catch (e) {
+    throw new NetworkError(`cannot reach coordinator: ${String(e)}`);
   }
-
   const text = await response.text();
+
   const parsed = text ? safeJson(text) : undefined;
 
   if (!response.ok) {
