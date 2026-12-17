@@ -69,13 +69,17 @@ to TestFlight. It needs a paid Apple Developer Program membership, then once:
 
 - in App Store Connect, an app with the bundle ID `com.einarlogi.commitarium`;
 - under Users and Access → Integrations, an App Store Connect API key with the
-  App Manager role;
+  Admin role, which lets Xcode use Apple's cloud-managed distribution
+  certificate;
 - the Actions secrets `APPLE_DEVELOPMENT_TEAM` (the team ID),
   `APPLE_API_ISSUER` (the issuer ID), `APPLE_API_KEY` (the key ID) and
   `APPLE_API_PRIVATE_KEY` (the whole contents of the `.p8` file).
 
-Xcode signs automatically with that key. The key file is written for the build
-and removed afterwards. Testers install through the TestFlight app; App Store
+Xcode signs automatically with that key, in a keychain made for the build;
+the key file and the keychain are removed afterwards. The Mac must be on and
+its runner running when you tag, or the iPhone job waits for it. A build
+number is the version, so re-running the job after its upload succeeded is
+refused as a duplicate: fix a failed upload with a new version. Testers install through the TestFlight app; App Store
 review is a separate step not covered here.
 
 ## Prepare a version

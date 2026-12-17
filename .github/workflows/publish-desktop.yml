@@ -249,6 +249,8 @@ jobs:
     # The Mac of our own that runs the iOS check: Xcode and the iOS tools
     # are there. Only tags pushed to this repository reach this job.
     runs-on: [self-hosted, macOS, ios]
+    # A stuck build or upload never keeps the release run going for hours.
+    timeout-minutes: 90
     env:
       APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -304,6 +306,15 @@ jobs:
           mkdir -p "$keys"
           printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$keys/AuthKey_${APPLE_API_KEY}.p8"
           export APPLE_API_KEY_PATH="$keys/AuthKey_${APPLE_API_KEY}.p8"
+          # The runner's home is its own folder, with no keychain: signing
+          # gets a keychain of its own for this build.
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$keychain"
           pnpm tauri ios build --target aarch64 --export-method app-store-connect --ci
 
       - name: Upload to TestFlight
@@ -316,9 +327,13 @@ jobs:
           xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
       # The runner is our own Mac: nothing of the key stays on it.
-      - name: Remove the key
+      - name: Remove the key and keychain
         if: always()
-        run: rm -rf "$RUNNER_TEMP/private_keys"
+        run: |
+          rm -rf "$RUNNER_TEMP/private_keys"
+          if [ -f "$RUNNER_TEMP/signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          fi
 
   verify-updater:
     needs: publish
