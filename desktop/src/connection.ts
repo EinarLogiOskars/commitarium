@@ -18,7 +18,7 @@ export const throughTailscale = (address: string | null = server): boolean => {
 
 /** What to check when a server reached through Tailscale does not answer. */
 export const TAILSCALE_HINT =
-  "This computer reaches it through Tailscale: make sure Tailscale is on here, and on the server (sudo tailscale up there).";
+  "Commitarium reaches it through Tailscale: make sure Tailscale is on here, and on the server (sudo tailscale up there).";
 
 let phone = false;
 

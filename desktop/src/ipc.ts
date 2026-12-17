@@ -3,6 +3,7 @@
 // mirrors the commands registered in src-tauri/src/lib.rs and the routes in
 // src-tauri/host/src/server.rs.
 
+import { readAgain } from "./api/client";
 import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "./connection";
 import { CLIENT_HEADER, clientHeader, type VersionAnswer } from "./compat";
 import { getVersion } from "@tauri-apps/api/app";
@@ -54,9 +55,9 @@ export const stackUpdate = (): Promise<string | null> => invoke("stack_update");
  * that went away comes back on another port. */
 const hostGet = async <T>(path: string, headers: Record<string, string> = {}): Promise<T> => {
   const { url, token } = await invoke<{ url: string; token: string }>("host_connection");
-  const response = await fetch(url + path, {
-    headers: { ...headers, Authorization: `Bearer ${token}` },
-  });
+  const response = await readAgain(() =>
+    fetch(url + path, { headers: { ...headers, Authorization: `Bearer ${token}` } }),
+  );
   return hostAnswer<T>(response);
 };
 
