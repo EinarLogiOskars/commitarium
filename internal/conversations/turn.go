@@ -204,6 +204,7 @@ func (service *Service) launchTurn(
 	extra += service.outputsInstructions(ctx, stored)
 	extra += service.focusInstructions(ctx, scope, stored.Focus)
 	extra += service.serverFactsFor(scope)
+	extra += service.deployInstructions(ctx, scope)
 	extra += toolInstructions
 	// While the vision is planned, every turn of the chat it is planned in
 	// carries the plan as it stands (ADR-039).

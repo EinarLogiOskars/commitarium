@@ -674,6 +674,7 @@ func (service *Service) observe(
 			watched[id] = item.signature()
 		}
 		changed := !sameSignatures(shared.Watched, watched)
+		changed = noteMerged(shared, events, current, service.now()) || changed
 		shared.Watched = watched
 		chats, err := service.chatsLocked(scope)
 		if err != nil {
@@ -738,6 +739,7 @@ func (service *Service) observe(
 			return err
 		}
 	}
+	service.deployIfSettled(ctx, scope, current)
 	return service.wakeChats(ctx, scope)
 }
 

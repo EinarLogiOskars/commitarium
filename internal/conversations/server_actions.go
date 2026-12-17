@@ -370,6 +370,9 @@ func (service *Service) recordServerAction(_ context.Context, job serveractions.
 			log.Printf("server action %s (try %d): %s", job.ID, job.Attempts+1, job.Result.Outcome)
 		}
 		if !job.Result.Failed || job.Attempts+1 >= maxCardlessAttempts {
+			if job.Result.Failed {
+				service.deployLatestFailed(job)
+			}
 			return service.serverActions.Remove(job.ID, true, now)
 		}
 		due := now.Add(time.Duration(job.Attempts+1) * time.Minute)
