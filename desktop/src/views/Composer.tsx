@@ -100,7 +100,14 @@ export function ComposerBox({
         aria-label={submitLabel}
         title={submitLabel}
       >
-        {submitIcon === "pause" ? <PauseIcon /> : <ReturnIcon />}
+        {submitIcon === "pause" ? (
+          <PauseIcon />
+        ) : (
+          <>
+            <ReturnIcon />
+            <UpIcon />
+          </>
+        )}
       </button>
     </div>
   );
@@ -215,6 +222,22 @@ function ReturnIcon() {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** The phone's send arrow, in place of the return key's (App.css). */
+function UpIcon() {
+  return (
+    <svg className="composer-box__up" width="18" height="18" viewBox="0 0 16 16" aria-hidden>
+      <path
+        d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
