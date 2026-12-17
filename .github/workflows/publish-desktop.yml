@@ -31,10 +31,12 @@ jobs:
           - platform: macos-latest
             runner: '["self-hosted", "macOS", "ios"]'
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            # The DMG is the human-facing installer. The app bundle is also
-            # required so tauri-action uploads its signed .app.tar.gz payload
-            # and includes both macOS architectures in latest.json.
-            args: --target universal-apple-darwin --bundles app,dmg
+            # The app bundle makes tauri-action upload its signed .app.tar.gz
+            # payload and include both macOS architectures in latest.json.
+            # The DMG, the human-facing installer, is made in a step of its
+            # own: Tauri's has Finder lay out its window, which a runner
+            # working in the background cannot.
+            args: --target universal-apple-darwin --bundles app
           - platform: windows-latest
             rust_targets: ""
             args: --bundles nsis
@@ -120,6 +122,21 @@ jobs:
           retryAttempts: 2
           releaseAssetNamePattern: Commitarium_[version]_[platform]_[arch][setup][ext]
           args: ${{ matrix.args }}
+
+      - name: Build and upload the DMG
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage"
+          mkdir "$stage"
+          cp -R desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Commitarium.app "$stage/"
+          ln -s /Applications "$stage/Applications"
+          dmg="Commitarium_${GITHUB_REF_NAME#v}_darwin_universal.dmg"
+          hdiutil create -volname Commitarium -srcfolder "$stage" -ov -format UDZO "$dmg"
+          gh release upload "${GITHUB_REF_NAME}" "$dmg" --clobber
+          rm -rf "$stage" "$dmg"
 
   publish-host:
     needs: publish
