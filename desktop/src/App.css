@@ -7802,7 +7802,10 @@ button.shell-agent:hover {
    bottom, and Mayka, the inbox and dialogs full screen between them. */
 .shell--phone {
   --phonebar: calc(52px + env(safe-area-inset-top));
-  --phonetabs: calc(58px + env(safe-area-inset-bottom));
+  /* The tabs sit a little into the home bar's inset, as other phone apps'
+     do, rather than wholly above it. */
+  --phonetabs-inset: max(calc(env(safe-area-inset-bottom) - 14px), 4px);
+  --phonetabs: calc(58px + var(--phonetabs-inset));
   height: 100dvh;
   padding-bottom: var(--phonetabs);
 }
@@ -7934,7 +7937,7 @@ button.shell-agent:hover {
   align-items: center;
   gap: 6px;
   height: var(--phonetabs);
-  padding: 0 16px env(safe-area-inset-bottom);
+  padding: 0 16px var(--phonetabs-inset);
   background: var(--bg);
 }
 .phonetabs__tab {
@@ -8147,6 +8150,24 @@ button.shell-agent:hover {
   width: 40px;
   height: 40px;
   border-radius: 50%;
+}
+/* On the phone the send button is a filled round arrow, as in other chat
+   apps, so it reads as the way to send next to the keyboard. */
+.composer-box__up {
+  display: none;
+}
+.shell--phone .composer-box__send .composer-box__up {
+  display: block;
+}
+.shell--phone .composer-box__send:has(.composer-box__up) svg:not(.composer-box__up) {
+  display: none;
+}
+.shell--phone .composer-box__send:has(.composer-box__up) {
+  background: var(--text);
+  color: var(--bg);
+}
+.shell--phone .composer-box__send:has(.composer-box__up):disabled {
+  opacity: 0.25;
 }
 .shell--phone .composer-box__text {
   font-size: 16px;

@@ -11,6 +11,8 @@ mod git_providers;
 mod handoff;
 mod host;
 mod import;
+#[cfg(target_os = "ios")]
+mod keyboard_ios;
 mod outputs;
 mod preview;
 mod preview_check;
@@ -95,6 +97,8 @@ pub fn run() {
             let _ = (webview, payload);
         })
         .setup(|app| {
+            #[cfg(target_os = "ios")]
+            keyboard_ios::hide_form_bar();
             #[cfg(desktop)]
             app.on_menu_event(|app, event| {
                 if event.id() == QUIT_MENU_ITEM {
