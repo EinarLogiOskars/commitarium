@@ -120,8 +120,11 @@ type Settings struct {
 	// revised): the assistant now decides from usage under the fixed
 	// SafetyCap. Older settings and apps may still send it; it is accepted,
 	// ignored, and dropped on the next save.
-	MaxRunning int       `json:"max_running,omitempty"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	MaxRunning int `json:"max_running,omitempty"`
+	// ManualDeploys turns off deploying new work on its own on a server
+	// (deploy_latest.go): its deployed apps then change only when asked.
+	ManualDeploys bool      `json:"manual_deploys,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // DefaultMaxEffort caps the assistant's efforts until the user chooses.

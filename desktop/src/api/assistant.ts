@@ -12,6 +12,9 @@ export interface AssistantSettings {
   ask_before: string[];
   /** The highest reasoning effort the assistant may choose. */
   max_effort?: string;
+  /** Deployed apps change only when asked, instead of taking each piece of
+   * finished work on their own (on a server). */
+  manual_deploys?: boolean;
   updated_at?: string;
 }
 

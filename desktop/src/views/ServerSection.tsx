@@ -49,7 +49,11 @@ import { compatProblem, SERVER_UPDATED } from "../compat";
 import { confirmAction, PLACES_CHANGED } from "../confirm";
 import { ConnectForm } from "./StartChoice";
 import { startChatOn } from "../attention/askAssistant";
-import { getAssistantSettings, type AssistantSettings } from "../api/assistant";
+import {
+  getAssistantSettings,
+  saveAssistantSettings,
+  type AssistantSettings,
+} from "../api/assistant";
 import { Agents } from "./Agents";
 import { assistantGuidance, GUIDANCE, type AssistantGuidance } from "./setupGuidance";
 import { reloadAgents, useAgentList } from "./useAgents";
@@ -1594,6 +1598,49 @@ function AppsPageSection({ domain, several }: { domain?: string; several: boolea
 
 // The password a new app gets when it is deployed with one, so nobody types
 // one in the chat. Each app keeps its own copy, changed on its page.
+/** Whether finished work goes live by itself: Mayka deploys each app once a
+ * feature's work has merged, and Commitarium does if she leaves it. Kept with
+ * her settings, read afresh on saving so neither overwrites the other. */
+function DeployNewWorkSection() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getAssistantSettings()
+      .then((settings) => setOn(!settings.manual_deploys))
+      .catch((e) => setError(String(e)));
+  }, []);
+
+  const choose = async (next: boolean) => {
+    setOn(next);
+    setError(null);
+    try {
+      await saveAssistantSettings({ ...(await getAssistantSettings()), manual_deploys: !next });
+    } catch (e) {
+      setOn(!next);
+      setError(String(e));
+    }
+  };
+
+  return (
+    <section className="set__section">
+      <h3 className="set__heading">New work</h3>
+      <p className="muted set__note">
+        Finished work goes live by itself: once a feature&apos;s work has merged, its app is
+        deployed, a new app too. Mayka waits while more of the same feature is still coming, so the
+        live app never shows it half done. Turned off, apps change only when you ask.
+      </p>
+      {error && <div className="banner banner--error">{error}</div>}
+      {on !== null && (
+        <label className="set__row">
+          <input type="checkbox" checked={on} onChange={(e) => void choose(e.target.checked)} />
+          <span>Deploy new work automatically</span>
+        </label>
+      )}
+    </section>
+  );
+}
+
 function DefaultPasswordSection() {
   const overview = usePublishing();
   const [password, setPassword] = useState("");
@@ -1870,6 +1917,7 @@ function ConnectedServer({
         {(domain, several) => <AppsPageSection domain={domain} several={several} />}
       </PerDomain>
       <DefaultPasswordSection key={server} />
+      <DeployNewWorkSection key={`deploys-${server}`} />
 
       <section className="set__section">
         <h3 className="set__heading">Devices</h3>

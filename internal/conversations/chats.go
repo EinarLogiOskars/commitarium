@@ -78,8 +78,13 @@ type sharedState struct {
 	Say *Say `json:"say,omitempty"`
 	// MainMoved is set once the main chat moved to another scope: its IDs
 	// stay taken there, so no chat here is main again.
-	MainMoved bool      `json:"main_moved,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	MainMoved bool `json:"main_moved,omitempty"`
+	// Merged is the project's latest merged work order and when it merged,
+	// until it is deployed or handed to the host to deploy
+	// (deploy_latest.go).
+	Merged    string     `json:"merged,omitempty"`
+	MergedAt  *time.Time `json:"merged_at,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // chatState is one chat (<chat>.json).
