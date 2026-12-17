@@ -26,7 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built on our own Mac (the runner the iOS check uses): GitHub's
+          # Macs can sit in a queue for long enough that the job is dropped.
           - platform: macos-latest
+            runner: '["self-hosted", "macOS", "ios"]'
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             # The DMG is the human-facing installer. The app bundle is also
             # required so tauri-action uploads its signed .app.tar.gz payload
@@ -38,7 +41,7 @@ jobs:
           - platform: ubuntu-22.04
             rust_targets: ""
             args: --bundles appimage
-    runs-on: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner && fromJSON(matrix.runner) || matrix.platform }}
     steps:
       - uses: actions/checkout@v7
 
