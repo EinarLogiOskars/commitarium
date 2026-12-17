@@ -8122,6 +8122,11 @@ button.shell-agent:hover {
   border: 0;
   background: none;
 }
+/* A phone's Apps card opens the app in Commitarium when tapped; its own
+   button for that would only crowd the card. */
+.shell--phone .apps__open .real-app__button--window {
+  display: none;
+}
 .intervene__who {
   margin-top: 10px;
 }

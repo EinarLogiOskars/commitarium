@@ -34,10 +34,14 @@ describe("the real app's offer", () => {
     });
   });
 
-  it("opens a server's deployed app in the browser at its address", () => {
-    expect(realAppOffer(server, true)).toEqual({ kind: "open", buttons: ["browser"] });
+  it("opens a server's deployed app at its address, in Commitarium or the browser", () => {
+    expect(realAppOffer(server, true)).toEqual({ kind: "open", buttons: ["window", "browser"] });
     // Deployed apps count, whether or not they are on the Apps page.
-    expect(realAppOffer(server, false)).toEqual({ kind: "open", buttons: ["browser"] });
+    expect(realAppOffer(server, false)).toEqual({ kind: "open", buttons: ["window", "browser"] });
+    expect(realAppOffer({ ...server, last: "browser" }, true)).toEqual({
+      kind: "open",
+      buttons: ["browser", "window"],
+    });
   });
 
   it("says when a server's app isn't deployed or has no address", () => {

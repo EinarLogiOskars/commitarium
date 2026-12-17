@@ -15,8 +15,8 @@ import {
 // preview, which is a test copy with test data. It is the project's
 // deployment, a stack of its own. On this computer it follows the main
 // branch and opens in its own Commitarium window or in the browser at its
-// local address (H7); on a server it is deployed explicitly and opens in the
-// browser at its domain or Tailscale address (ADR-040).
+// local address (H7); on a server it is deployed explicitly and opens at its
+// domain or Tailscale address (ADR-040), in Commitarium or in the browser.
 
 /** What to offer: the buttons in order, the one used last first, or why
  * there is nothing to open yet. */
@@ -28,11 +28,11 @@ export function realAppOffer(real: RealApp, isApp: boolean): RealAppOffer {
     if (!real.deployed) return { kind: "missing", text: "Your real app isn't deployed yet." };
     if (!real.address)
       return { kind: "missing", text: "Your real app is deployed but has no address yet." };
-    return { kind: "open", buttons: ["browser"] };
+  } else if (!isApp) {
+    // On this computer an app is installed once it is on the Apps page: its
+    // real app then starts when it is opened.
+    return { kind: "missing", text: "Your real app isn't installed yet." };
   }
-  // On this computer an app is installed once it is on the Apps page: its
-  // real app then starts when it is opened.
-  if (!isApp) return { kind: "missing", text: "Your real app isn't installed yet." };
   return {
     kind: "open",
     buttons: real.last === "browser" ? ["browser", "window"] : ["window", "browser"],
