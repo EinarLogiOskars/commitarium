@@ -54,10 +54,11 @@ export const stackUpdate = (): Promise<string | null> => invoke("stack_update");
 /** Calls the host (ADR-040). Each call asks for the connection, because a host
  * that went away comes back on another port. */
 const hostGet = async <T>(path: string, headers: Record<string, string> = {}): Promise<T> => {
-  const { url, token } = await invoke<{ url: string; token: string }>("host_connection");
-  const response = await readAgain(() =>
-    fetch(url + path, { headers: { ...headers, Authorization: `Bearer ${token}` } }),
-  );
+  // Asked again on each try: a host that comes back may be on another port.
+  const response = await readAgain(async () => {
+    const { url, token } = await invoke<{ url: string; token: string }>("host_connection");
+    return fetch(url + path, { headers: { ...headers, Authorization: `Bearer ${token}` } });
+  });
   return hostAnswer<T>(response);
 };
 

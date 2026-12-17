@@ -65,13 +65,18 @@ interface RequestOptions {
   body?: unknown;
   /** Sent as the Idempotency-Key header when the endpoint requires it. */
   idempotencyKey?: string;
+  /** A read that wants its answer soon, such as the health check that polls
+   * anyway: it tries again briefly and shows no Reconnecting note. */
+  quick?: boolean;
 }
 
 // Back from the background, a phone's bridge listens again a moment after
 // the page wakes, and its link to the server takes a few seconds more: a
 // read tries again for about ten seconds before it fails, and the app shows
 // it is reconnecting meanwhile (ReconnectingNotice).
+// With no server there is nothing to reconnect to, and a read fails at once.
 const READ_RETRIES_MS = [250, 600, 1200, 2000, 3000, 3500];
+const QUICK_RETRIES_MS = [250, 600, 1200];
 
 let reconnecting = 0;
 const reconnectListeners = new Set<() => void>();
@@ -89,11 +94,13 @@ export function onReconnecting(listener: () => void): () => void {
 /** A read, tried again while the server does not answer: the fetch fails,
  * or, through a bridge to a server, it answers an empty 502. Gives the last
  * answer, or throws the last failure, once the retries are spent. */
-export async function readAgain(send: () => Promise<Response>): Promise<Response> {
+export async function readAgain(send: () => Promise<Response>, quick = false): Promise<Response> {
+  if (!connectedServer()) return send();
+  const retries = quick ? QUICK_RETRIES_MS : READ_RETRIES_MS;
   let waiting = false;
   try {
     for (let attempt = 0; ; attempt++) {
-      const wait = READ_RETRIES_MS[attempt];
+      const wait = retries[attempt];
       try {
         const response = await send();
         const unanswered =
@@ -102,7 +109,7 @@ export async function readAgain(send: () => Promise<Response>): Promise<Response
       } catch (e) {
         if (wait === undefined) throw e;
       }
-      if (!waiting) {
+      if (!waiting && !quick) {
         waiting = true;
         setReconnecting(1);
       }
@@ -127,7 +134,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     });
   let response: Response;
   try {
-    response = method === "GET" ? await readAgain(send) : await send();
+    response = method === "GET" ? await readAgain(send, options.quick) : await send();
   } catch (e) {
     throw new NetworkError(`cannot reach coordinator: ${String(e)}`);
   }

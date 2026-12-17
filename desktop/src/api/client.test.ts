@@ -38,6 +38,23 @@ describe("readAgain", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("tries once with no server, and briefly without a note when quick", async () => {
+    setServer(null);
+    const local = vi.fn().mockRejectedValue(new TypeError("down"));
+    await expect(readAgain(local)).rejects.toThrow("down");
+    expect(local).toHaveBeenCalledTimes(1);
+
+    setServer("100.100.1.1:7443");
+    const quick = vi.fn().mockRejectedValue(new TypeError("down"));
+    const read = readAgain(quick, true);
+    const failed = expect(read).rejects.toThrow("down");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isReconnecting()).toBe(false);
+    await vi.runAllTimersAsync();
+    await failed;
+    expect(quick).toHaveBeenCalledTimes(4);
+  });
+
   it("gives up after about ten seconds", async () => {
     const send = vi.fn().mockRejectedValue(new TypeError("connection refused"));
     const read = readAgain(send);
