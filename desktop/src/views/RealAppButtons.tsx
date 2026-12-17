@@ -27,7 +27,7 @@ export function RealAppButtons({
         offer.buttons.map((how) => (
           <button
             key={how}
-            className="real-app__button"
+            className={`real-app__button real-app__button--${how}`}
             disabled={busy !== null}
             onClick={(e) => {
               // On an Apps page tile, which opens the window itself.

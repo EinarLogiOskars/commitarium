@@ -37,8 +37,10 @@ const MERGE_POLL_MS = 15_000;
 // the default branch: moved to the head when the window opens and when work
 // merges, keeping its data.
 //
-// A window opened as a preview (the Preview card's Open, or any window on a
-// server, where the real app is the deployment, opened in a browser) runs
+// On a server the real app is the deployment, which opens at its published
+// address as a page of its own (apps.rs), never in this window.
+//
+// A window opened as a preview (the Preview card's Open) runs
 // the default branch's preview, a test copy with test data, and shows a bar
 // along its top saying so, with the ways to the real app (H5). The bar is
 // this page's, outside the frame, so the app cannot cover or hide it. A
