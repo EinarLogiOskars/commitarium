@@ -41,10 +41,11 @@ func (service *Service) deploysNewWork(ctx context.Context) bool {
 	return err == nil && !settings.ManualDeploys
 }
 
-// deployInstructions tell Mayka, in a project's or workspace's chat, that
-// she deploys new work herself here.
-func (service *Service) deployInstructions(ctx context.Context, scope string) string {
-	if !inProject(scope) && !IsGroup(scope) || !service.deploysNewWork(ctx) {
+// deployInstructions tell Mayka, in every chat, that she deploys new work
+// herself here: an app she creates from All projects too, so she never
+// tells the user it waits for them.
+func (service *Service) deployInstructions(ctx context.Context, _ string) string {
+	if !service.deploysNewWork(ctx) {
 		return ""
 	}
 	return "\n\nDeploying new work: the user turned on deploying new work automatically on this server, so it " +
@@ -53,7 +54,8 @@ func (service *Service) deployInstructions(ctx context.Context, scope string) st
 		"feature is still under way, queued, or about to be started by you: then hold, and deploy once the last of " +
 		"it merges, so the live app never shows a feature half done. Say in a line that it is being deployed, or " +
 		"why you hold. If you hold and nothing more is under way, Commitarium deploys an app that was deployed " +
-		"before by itself a few minutes later."
+		"before by itself a few minutes later. This holds in every chat, for an app you create from here too: " +
+		"never tell the user a deploy waits for them to ask."
 }
 
 // noteMerged keeps a project's latest merge, for deploying it later; the
