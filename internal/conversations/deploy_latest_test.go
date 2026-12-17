@@ -111,7 +111,18 @@ func TestCommitariumDeploysWhatMaykaLeft(t *testing.T) {
 	if jobs := deployJobs(t, service); len(jobs) != 0 {
 		t.Fatalf("deployed at once: %+v", jobs)
 	}
+	// Its host restarts meanwhile: the merge still waits.
 	now = now.Add(deployQuiet)
+	if err := service.RecordDeployment("prj_test", oldCommit, false); err != nil {
+		t.Fatal(err)
+	}
+	service.deployIfSettled(ctx, "prj_test", merged)
+	if jobs := deployJobs(t, service); len(jobs) != 0 {
+		t.Fatalf("deployed while down: %+v", jobs)
+	}
+	if err := service.RecordDeployment("prj_test", oldCommit, true); err != nil {
+		t.Fatal(err)
+	}
 	busy := map[string]work{"fea_log": merged["fea_log"], "fea_next": {Title: "Next", State: feature.StateImplementing}}
 	service.deployIfSettled(ctx, "prj_test", busy)
 	if jobs := deployJobs(t, service); len(jobs) != 0 {
@@ -119,7 +130,7 @@ func TestCommitariumDeploysWhatMaykaLeft(t *testing.T) {
 	}
 	service.deployIfSettled(ctx, "prj_test", merged)
 	jobs := deployJobs(t, service)
-	if len(jobs) != 1 || jobs[0].ProjectID != "prj_test" || !jobs[0].KeepAddress || jobs[0].Domain != "" || jobs[0].Scope != "" {
+	if len(jobs) != 1 || jobs[0].ProjectID != "prj_test" || jobs[0].KeepAddress || jobs[0].Domain != "" || jobs[0].Scope != "" {
 		t.Fatalf("deploys = %+v", jobs)
 	}
 	service.deployIfSettled(ctx, "prj_test", merged)
@@ -142,8 +153,8 @@ func TestCommitariumDeploysWhatMaykaLeft(t *testing.T) {
 	}
 }
 
-// A merge Mayka deployed herself, an app never deployed, and one the user
-// stopped are left alone.
+// A merge Mayka deployed herself, and an app never deployed, are left
+// alone.
 func TestNothingToDeploy(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -151,7 +162,6 @@ func TestNothingToDeploy(t *testing.T) {
 	for name, deployment := range map[string]*Deployment{
 		"deployed with it": {CommitID: loginCommit, Live: true},
 		"never deployed":   nil,
-		"stopped":          {CommitID: oldCommit, Live: false},
 	} {
 		service := onServer(t)
 		service.now = func() time.Time { return now }

@@ -104,9 +104,13 @@ func (service *Service) deployIfSettled(ctx context.Context, scope string, curre
 		}
 	}
 	deployed, ok := service.deploymentOf(scope)
-	if !ok || !deployed.Live || service.deployedWith(ctx, scope, shared.Merged) {
-		// Never deployed, stopped, or live with it already.
+	if !ok || service.deployedWith(ctx, scope, shared.Merged) {
+		// Never deployed, or live with it already.
 		forget()
+		return
+	}
+	if !deployed.Live {
+		// Down for now, as while its host restarts: the merge waits.
 		return
 	}
 	if !service.deploysNewWork(ctx) || underWay(current) || service.now().Sub(*shared.MergedAt) < deployQuiet {
@@ -117,7 +121,7 @@ func (service *Service) deployIfSettled(ctx context.Context, scope string, curre
 	}
 	err = service.serverActions.Add(serveractions.Job{
 		ID: deployLatestPrefix + scope + ":" + shared.Merged, Type: string(featureartifact.AssistantDeployApp),
-		ProjectID: scope, KeepAddress: true,
+		ProjectID: scope,
 	}, service.now())
 	if err != nil && !errors.Is(err, serveractions.ErrConflict) {
 		log.Printf("deploy %s's latest work: %v", scope, err)
@@ -154,11 +158,21 @@ func (service *Service) deployLatestFailed(job serveractions.Job) {
 	} else {
 		text += "."
 	}
-	if err := service.tell(job.ProjectID, "", []Event{{Text: text, Wake: true}}, false); err != nil {
+	ctx := context.Background()
+	// It goes where the project's events go: its workspace's chat when it
+	// has none open of its own.
+	where := route{job.ProjectID, ""}
+	if at, err := service.eventsAt(ctx, job.ProjectID); err == nil {
+		where = at.recent()
+	}
+	if where.scope != job.ProjectID {
+		text = service.aboutProject(ctx, job.ProjectID, text)
+	}
+	if err := service.tell(where.scope, where.chat, []Event{{Text: text, Wake: true}}, false); err != nil {
 		log.Printf("tell %s its deploy failed: %v", job.ProjectID, err)
 		return
 	}
-	if err := service.wakeChats(context.Background(), job.ProjectID); err != nil {
+	if err := service.wakeChats(ctx, where.scope); err != nil {
 		log.Printf("wake %s after its deploy failed: %v", job.ProjectID, err)
 	}
 }
