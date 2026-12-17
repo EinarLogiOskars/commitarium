@@ -285,7 +285,9 @@ func TestManagerSiblingCheckoutsTrustNothingInTheCheckout(t *testing.T) {
 // the others are still read.
 func TestManagerLeavesOutASiblingThatHangs(t *testing.T) {
 	saved := siblingTimeout
-	siblingTimeout = 200 * time.Millisecond
+	// Long enough for a real clone on a busy builder, which a shorter bound
+	// cut off while it ran the release images' tests.
+	siblingTimeout = 2 * time.Second
 	t.Cleanup(func() { siblingTimeout = saved })
 	repositories := t.TempDir()
 	forgejo := &hangingForgejo{localForgejo{repositories: repositories, runner: execRunner{executable: "git"}}}

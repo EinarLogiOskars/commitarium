@@ -78,8 +78,13 @@ if ! grep -Fq 'uploadUpdaterJson: true' .github/workflows/publish-desktop.yml; t
     exit 1
 fi
 
-if ! grep -Fq -- '--target universal-apple-darwin --bundles app,dmg' .github/workflows/publish-desktop.yml; then
+if ! grep -Fq -- '--target universal-apple-darwin --bundles app' .github/workflows/publish-desktop.yml; then
     echo "desktop release workflow does not publish the signed macOS updater bundle" >&2
+    exit 1
+fi
+
+if ! grep -Fq 'hdiutil create -volname Commitarium' .github/workflows/publish-desktop.yml; then
+    echo "desktop release workflow does not publish the macOS DMG" >&2
     exit 1
 fi
 
