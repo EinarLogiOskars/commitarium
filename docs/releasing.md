@@ -143,7 +143,8 @@ or Claude lead/reviewer profiles.
 
 `publish-desktop.yml` builds and uploads:
 
-- a universal macOS DMG containing native Apple Silicon and Intel code;
+- a universal macOS DMG containing native Apple Silicon and Intel code, built
+  on the self-hosted Mac runner, so it must be on when you tag;
 - a Windows x86-64 NSIS installer;
 - a Linux x86-64 AppImage.
 
