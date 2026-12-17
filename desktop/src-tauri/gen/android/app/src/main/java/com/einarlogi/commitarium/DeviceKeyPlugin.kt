@@ -51,22 +51,38 @@ class DeviceKeyPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun load(invoke: Invoke) {
-        try {
-            val result = JSObject()
-            if (!file.exists()) {
-                result.put("value", null)
-                invoke.resolve(result)
-                return
-            }
-            // The file holds the 12-byte IV, then the ciphertext and its tag.
-            val sealed = Base64.decode(file.readText(), Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, sealed, 0, 12))
-            val plain = cipher.doFinal(sealed, 12, sealed.size - 12)
-            result.put("value", String(plain, Charsets.UTF_8))
-            invoke.resolve(result)
+        val result = JSObject()
+        val value = try {
+            read()
         } catch (error: Exception) {
-            invoke.reject(error.message ?: "the device key could not be read")
+            // A key this phone cannot open (moved from another phone, where the
+            // Keystore key stayed behind, or cut short) is no key: forgetting
+            // it lets the app make a new one and pair again.
+            forget()
+            null
+        }
+        result.put("value", value)
+        invoke.resolve(result)
+    }
+
+    private fun read(): String? {
+        if (!file.exists()) return null
+        // The file holds the 12-byte IV, then the ciphertext and its 16-byte tag.
+        val sealed = Base64.decode(file.readText(), Base64.NO_WRAP)
+        if (sealed.size < 28) throw IllegalStateException("the device key file is cut short")
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = store.getKey(alias, null) as? SecretKey
+            ?: throw IllegalStateException("the Keystore key is gone")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12))
+        return String(cipher.doFinal(sealed, 12, sealed.size - 12), Charsets.UTF_8)
+    }
+
+    private fun forget() {
+        file.delete()
+        try {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        } catch (_: Exception) {
         }
     }
 
@@ -79,7 +95,10 @@ class DeviceKeyPlugin(private val activity: Activity) : Plugin(activity) {
             val sealed = cipher.iv + cipher.doFinal(args.value.toByteArray(Charsets.UTF_8))
             // Written beside, then moved over, so a crash never leaves half a key.
             val next = File(activity.filesDir, "device-key.enc.next")
-            next.writeText(Base64.encodeToString(sealed, Base64.NO_WRAP))
+            java.io.FileOutputStream(next).use { out ->
+                out.write(Base64.encodeToString(sealed, Base64.NO_WRAP).toByteArray())
+                out.fd.sync()
+            }
             if (!next.renameTo(file)) throw IllegalStateException("the device key could not be stored")
             invoke.resolve()
         } catch (error: Exception) {

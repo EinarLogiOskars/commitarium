@@ -13,7 +13,8 @@ static HANDLE: OnceLock<PluginHandle<Wry>> = OnceLock::new();
 pub(crate) fn init() -> TauriPlugin<Wry> {
     Builder::new("device-key")
         .setup(|_app, api| {
-            let handle = api.register_android_plugin("com.einarlogi.commitarium", "DeviceKeyPlugin")?;
+            let handle =
+                api.register_android_plugin("com.einarlogi.commitarium", "DeviceKeyPlugin")?;
             let _ = HANDLE.set(handle);
             Ok(())
         })
