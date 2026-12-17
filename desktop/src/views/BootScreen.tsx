@@ -4,6 +4,8 @@ import { openExternal, chooseThisComputer } from "../ipc";
 import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "../connection";
 import "./BootScreen.css";
 import { BrandMark } from "./BrandMark";
+import { useState } from "react";
+import { ConnectForm } from "./StartChoice";
 
 /**
  * Full-screen startup splash in the app's Geist look: a centred mark and
@@ -25,6 +27,9 @@ export function BootScreen({
   onRetry: () => void;
   onLaunchDocker: () => void;
 }) {
+  // A phone has no computer to fall back to; it can pair again, as with a
+  // new device key or a server set up anew.
+  const [pairing, setPairing] = useState(false);
   const dockerDown = phase === "docker-down";
   const failed = phase === "failed";
   const needsAction = dockerDown || failed;
@@ -66,7 +71,11 @@ export function BootScreen({
                   {detail}
                 </p>
               )}
+              {pairing && <ConnectForm phone />}
               <div className="boot__actions">
+                {server && onPhone() && !pairing && (
+                  <button onClick={() => setPairing(true)}>Pair again</button>
+                )}
                 {server && !onPhone() && (
                   <button
                     onClick={() => void chooseThisComputer().then(() => window.location.reload())}

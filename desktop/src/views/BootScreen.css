@@ -126,3 +126,34 @@
     transform: rotate(360deg);
   }
 }
+
+/* The pairing line's field: its fixed scheme, then what is typed. */
+.pairline {
+  display: flex;
+  align-items: center;
+  width: min(100%, 320px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.pairline:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 30%, transparent);
+}
+.pairline__scheme {
+  padding-left: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pairline input,
+.pairline input:focus {
+  flex: 1;
+  min-width: 0;
+  padding-left: 1px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.pairline ~ input {
+  width: min(100%, 320px);
+}

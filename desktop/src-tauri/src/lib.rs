@@ -4,6 +4,8 @@ mod bootstrap;
 mod cli_updates;
 mod coordinator_build;
 mod desktop_services;
+#[cfg(target_os = "android")]
+mod device_key_android;
 mod docker;
 mod git_providers;
 mod handoff;
@@ -53,6 +55,9 @@ pub fn run() {
     // A phone pairs from the commitarium:// line, scanned with its camera.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
+    // Android keeps the device key with its Keystore (M7).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(device_key_android::init());
     builder
         .manage(desktop_services::ExitCoordinator::default())
         .manage(desktop_services::NotificationCoordinator::default())
