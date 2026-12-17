@@ -104,32 +104,37 @@ pub async fn open_app_window(
     title: String,
     preview: Option<bool>,
 ) -> Result<(), String> {
-    let preview = preview.unwrap_or(false);
-    let label = app_window_label(&project_id, preview)?;
-    if !preview {
-        remember_opened(&app, &project_id, Opened::Window);
-    }
+    let mut preview = preview.unwrap_or(false);
     // On a server the real app is the deployment, served at its published
     // address behind the server's front door (its sign-in, password and
     // TLS). It opens there as a page of its own, never framed and never
-    // through the bridge, so all of that holds as in a browser.
+    // through the bridge, so all of that holds as in a browser. An app not
+    // deployed yet (just made, or just installed) has no real app: its
+    // preview, which says it is a test copy, opens instead.
     if !preview && host::on_server(&app) {
         let real = find_real_app(&app, &project_id).await?;
-        if !real.deployed {
-            return Err("This app isn't deployed yet.".into());
+        match real.address.filter(|_| real.deployed) {
+            Some(address) => {
+                let address = Url::parse(&address).map_err(|e| e.to_string())?;
+                let label = app_window_label(&project_id, false)?;
+                #[cfg(mobile)]
+                let opened = {
+                    let _ = (label, &title);
+                    open_live_in_main(&app, address)
+                };
+                #[cfg(desktop)]
+                let opened = open_live_window(&app, &label, &title, address);
+                if opened.is_ok() {
+                    remember_opened(&app, &project_id, Opened::Window);
+                }
+                return opened;
+            }
+            None => preview = true,
         }
-        let address = real
-            .address
-            .ok_or("This app is deployed but has no address yet.")?;
-        let address = Url::parse(&address).map_err(|e| e.to_string())?;
-        #[cfg(mobile)]
-        let opened = {
-            let _ = (label, title);
-            open_live_in_main(&app, address)
-        };
-        #[cfg(desktop)]
-        let opened = open_live_window(&app, &label, &title, address);
-        return opened;
+    }
+    let label = app_window_label(&project_id, preview)?;
+    if !preview {
+        remember_opened(&app, &project_id, Opened::Window);
     }
     #[cfg(mobile)]
     let opened = {
@@ -307,7 +312,7 @@ const BACK_BUTTON: &str = r#"function (back) {
   if (document.getElementById("commitarium-back")) return;
   var leave = function () { window.location.href = back; };
   // Small and up in the corner, where it covers least of the page's own
-  // controls; a swipe in from the left edge goes back too.
+  // controls; on an iPhone a swipe in from the left edge goes back too.
   var button = document.createElement("button");
   button.id = "commitarium-back";
   button.setAttribute("aria-label", "Back to Commitarium");
@@ -319,13 +324,17 @@ const BACK_BUTTON: &str = r#"function (back) {
     "box-shadow:0 1px 6px rgba(0,0,0,.2)";
   button.addEventListener("click", leave);
   document.body.appendChild(button);
+  // Android has its own back gesture there.
+  if (!/iPhone|iPad/.test(navigator.userAgent)) return;
   var start = null;
   document.addEventListener("touchstart", function (e) {
     var t = e.touches[0];
-    start = t && t.clientX < 20 ? { x: t.clientX, y: t.clientY } : null;
+    start = t && e.touches.length === 1 && t.clientX < 12 ? { x: t.clientX, y: t.clientY } : null;
   }, { passive: true });
   document.addEventListener("touchmove", function (e) {
     var t = e.touches[0];
+    // A page that takes the swipe itself (a side menu, a carousel) keeps it.
+    if (e.defaultPrevented) start = null;
     if (!start || !t) return;
     var dx = t.clientX - start.x, dy = Math.abs(t.clientY - start.y);
     if (dx > 80 && dx > 2 * dy) { start = null; leave(); }
@@ -408,6 +417,10 @@ fn open_desktop_window(
 #[cfg(desktop)]
 fn open_live_window(app: &AppHandle, label: &str, title: &str, address: Url) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(label) {
+        // One left open from before may show another address.
+        if window.url().ok().map(|url| url.origin()) != Some(address.origin()) {
+            let _ = window.navigate(address);
+        }
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
     }
@@ -416,6 +429,15 @@ fn open_live_window(app: &AppHandle, label: &str, title: &str, address: Url) -> 
         .title(if title.is_empty() { "App" } else { title })
         .inner_size(1100.0, 780.0)
         .min_inner_size(480.0, 360.0)
+        // The app may go anywhere it signs in through, but never to
+        // Commitarium's own app pages, which would act for it.
+        .on_navigation({
+            let app = app.clone();
+            move |url| {
+                !app.try_state::<AppPages>()
+                    .is_some_and(|pages| pages.shows_page(url))
+            }
+        })
         .on_new_window({
             let app = app.clone();
             move |url, _| {
@@ -423,6 +445,8 @@ fn open_live_window(app: &AppHandle, label: &str, title: &str, address: Url) -> 
                 NewWindowResponse::Deny
             }
         })
+        // Files dropped on the app reach it, as in a browser.
+        .disable_drag_drop_handler()
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
