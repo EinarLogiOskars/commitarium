@@ -200,3 +200,28 @@ func mustRead(t *testing.T, service *Service) record {
 	}
 	return stored
 }
+
+// The talk before the cut is kept when it holds a card still to settle,
+// which would be lost with it, and a card her tool made this turn, with no
+// message yet, counts as the chat's last.
+func TestTopicCutKeepsOpenCards(t *testing.T) {
+	stored := record{}
+	stored.Messages = []Message{
+		{ID: "m1", Role: "user", Text: "Plan dinners for the week"},
+		{ID: "m2", Role: "assistant", Text: "Here is a work order."},
+		{ID: "m3", Role: "user", Text: "Can you make me a grocery list app?"},
+		{ID: "m4", Role: "assistant", Text: "Here is a plan."},
+	}
+	stored.Actions = []Action{{ID: "act_new", MessageID: ""}}
+	if cut := topicCut(stored, "Can you make me a grocery list app", "act_new"); cut != 2 {
+		t.Fatalf("a card with no message yet cut at %d", cut)
+	}
+	stored.Actions = append(stored.Actions, Action{ID: "act_old", MessageID: "m2", Status: ActionProposed})
+	if cut := topicCut(stored, "Can you make me a grocery list app", "act_new"); cut != 0 {
+		t.Fatalf("an open card before the cut was dropped: cut at %d", cut)
+	}
+	stored.Actions[1].Status = ActionApplied
+	if cut := topicCut(stored, "Can you make me a grocery list app", "act_new"); cut != 2 {
+		t.Fatalf("an applied card before the cut blocked it: cut at %d", cut)
+	}
+}

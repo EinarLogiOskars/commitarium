@@ -982,6 +982,14 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		service.markApplying(&action, false)
 	}
 	stored.Actions = append(stored.Actions, action)
+	if proposed.TopicStart != "" && (stored.Scope != TopLevel ||
+		!(stored.Developer || proposed.Type == featureartifact.AssistantPlanProject) ||
+		topicCut(*stored, proposed.TopicStart, id) == 0) {
+		// Only a top-level chat that moves into the project is cut, and
+		// only where the words match: the card says what is deleted only
+		// then.
+		stored.Actions[len(stored.Actions)-1].TopicStart = ""
+	}
 	return ""
 }
 

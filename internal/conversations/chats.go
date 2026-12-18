@@ -1210,29 +1210,48 @@ func (service *Service) MoveChatPart(
 
 // topicCut is the index of the last user message, up to the one with the
 // card actionID, that begins with start, compared without case, quotes, or
-// spacing; 0 (the whole chat) when start is empty, or the card or a match
-// is not found.
+// spacing. It is 0 (the whole chat) when start is empty, the card or a match
+// is not found, or the talk before the cut holds a card still to settle,
+// which would be lost with it. A card her tool made in this turn has no
+// message yet: it is the chat's last.
 func topicCut(stored record, start, actionID string) int {
 	want := plainWords(start)
 	if len(want) < 8 || actionID == "" {
 		return 0
 	}
-	card := ""
+	card, found := "", false
 	for _, action := range stored.Actions {
 		if action.ID == actionID {
-			card = action.MessageID
+			card, found = action.MessageID, true
 		}
 	}
-	cut := 0
+	if !found {
+		return 0
+	}
+	cut, at := 0, len(stored.Messages)
 	for index, message := range stored.Messages {
 		if message.Role == "user" && strings.HasPrefix(plainWords(message.Text), want) {
 			cut = index
 		}
 		if card != "" && message.ID == card {
-			return cut
+			at = index
+			break
 		}
 	}
-	return 0
+	if card != "" && at == len(stored.Messages) {
+		return 0
+	}
+	before := map[string]bool{}
+	for _, message := range stored.Messages[:cut] {
+		before[message.ID] = true
+	}
+	for _, action := range stored.Actions {
+		if before[action.MessageID] &&
+			(action.Status == ActionProposed || action.Status == ActionApplying || action.StartFailed != "") {
+			return 0
+		}
+	}
+	return cut
 }
 
 func plainWords(text string) string {
