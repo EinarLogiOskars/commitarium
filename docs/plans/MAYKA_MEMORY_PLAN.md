@@ -2,7 +2,8 @@
 
 Agreed 2026-12-18. Mayka runs inside a provider session (Claude Code or
 Codex) that Commitarium resumes turn after turn and replaces every 30 turns,
-on an agent or model change, or when a chat moves. Today:
+on an agent or model change, when a chat moves, and after a failed turn or a
+usage limit. Today:
 
 - Her rules go only into a session's first message. Later turns say
   "Continue as Mayka … following the same rules", so when the provider
@@ -25,32 +26,42 @@ Steps are in order of impact for effort. Each is its own PR.
 
 1. **A stable system prompt.** Her rules and every instruction block that
    does not change from turn to turn go into the provider's system prompt,
-   sent with every call: `--append-system-prompt` for Claude Code,
+   sent with every call: `--append-system-prompt-file` for Claude Code (a
+   file, as the prompt already fills most of an argument's size limit),
    `developerInstructions` on thread start and resume for Codex. Compaction
-   never touches it, and it caches. The worker contract gets a
-   `system_prompt` field next to `instructions`. Blocks that do change (the
-   plan while planning, focus, outputs) stay in the turn.
+   never touches it, and it caches. The worker contract and the worker's
+   session request get a `system_prompt` field next to `instructions`, with
+   its own size budget. Blocks that change turn to turn (the plan while
+   planning, focus, outputs) stay in the turn. Blocks that change rarely
+   (settings, Developer mode, app or not, deploy and server facts, planning
+   on or off) go in the system prompt: it is sent with every call, so a
+   change applies at once and only costs that turn its cache.
 
 2. **One memory: ours.** Mayka's Claude Code runs without its own auto
-   memory and without user or project `CLAUDE.md` files (settings sources
-   and an explicit setting; `--bare` is not an option, as it also changes
-   sign-in). Codex likewise skips `AGENTS.md` and its own memory if it
-   loads them. Agents on work orders are unchanged: there the project's own
+   memory and without user or project `CLAUDE.md` files. How is settled in
+   PR A by trying it on a worker: the setting or flag must keep sign-in, the
+   environment and any auth helper working; `--bare` is not an option, as
+   it changes sign-in. Codex likewise skips `AGENTS.md` and its own memory
+   if it loads them. Agents on work orders are unchanged: there the project's own
    files are meant to be read.
 
 3. **Only changes per turn.** A session's first turn sends the full state.
    Later turns send what changed since the state the session last saw, as
    changed lines ("state unchanged" when nothing did), plus recent actions
    and the message. The chat keeps the last state sent and the session it
-   was sent in; a retry or a new session sends it whole again. Her lookup
-   tool (7) can read the full state at any time.
+   was sent in. The full state is sent again on a retry, in a new session,
+   every 10 turns, when the provider reports it compacted (where it can be
+   detected), and when the state had to be cut to fit, so a change is never
+   taken against a state she no longer has whole.
 
-4. **A handover note at each session change.** Before a session is
-   replaced, the librarian (6; its first form, writing only the note, comes
-   with this step) writes a short note: what was decided, where
-   the chat is heading, what is open, what the user cares about. The next
-   session starts from the rules, her memory, the note and the recent
-   messages. A chat moved into a project gets its note too.
+4. **A handover note, kept current.** Sessions also end without warning
+   (a failed turn, a usage limit), so the note is not written at the
+   switch. The librarian (6; its first form, writing only the note, comes
+   with this step) keeps one note per chat up to date: what was decided,
+   where the chat is heading, what is open, what the user cares about. A new
+   session starts from the rules, her memory, the latest note and the
+   recent messages, which cover the turns the note has not read yet. Nothing
+   waits for the librarian.
 
 5. **Memory with scopes and an index.** Memories are short facts with a
    title, a line of detail, a date, and the scope they belong to:
@@ -61,7 +72,13 @@ Steps are in order of impact for effort. Each is its own PR.
    A memory can point at a work order or vision item; when that closes the
    memory is marked for review instead of going stale quietly. A session
    starts with the index for its scopes (titles only, capped), and she reads
-   a memory's detail when she needs it. Today's notes become memories.
+   a memory's detail when she needs it:
+   - a project chat: you and the project (and its workspace, if any);
+   - a workspace chat: you, the workspace and its projects;
+   - the top-level chat: you.
+
+   Today's notes become memories, and the `notes` field leaves both turn
+   output schemas (the regular turn and the planning turn).
    Memory holds only what is not recorded elsewhere: work orders, the
    vision, the code, the project's decision records (ADR-042) and git
    history are read from the source, not copied.
@@ -69,6 +86,7 @@ Steps are in order of impact for effort. Each is its own PR.
    She saves directly when the user asks ("remember that we deploy on
    Mondays") or states a lasting preference, with a `remember` action through
    her act tool (taken, with a line in the chat), and `forget` likewise.
+   Both are allowed in every chat, the top-level chat included.
 
 6. **The librarian.** A background job on the user's cheapest model tier
    for Mayka's agent. It reads the turns since it last read (the messages and
@@ -80,10 +98,13 @@ Steps are in order of impact for effort. Each is its own PR.
       choice, behind a small interface, so a decision model could replace
       this step later.
 
-   It runs when a session is replaced, when a chat has been idle an hour,
-   and before a chat moves. It keeps a "read up to turn N" mark, so no turn
-   is read twice. It never blocks a turn; if it fails, the next trigger
-   covers the same turns.
+   It runs every 10 turns, when a session is replaced, and when a chat has
+   been idle an hour. It keeps a "read up to turn N" mark, so no turn is
+   read twice. It never blocks a turn; if it fails, the next trigger covers
+   the same turns. It reads only the talk that still exists: when part of a
+   chat moves into a project and the earlier talk is deleted (#332), its
+   unread turns are dropped with it, so nothing from deleted talk is
+   remembered, and the moved chat's mark starts at its first kept turn.
 
 7. **A lookup tool.** Mayka searches past chats, memories, decisions and
    work-order history of her scope with full-text search, with filters
@@ -103,11 +124,12 @@ index, and a fast decision model for the librarian's step 2.
 
 Before step 1, record a baseline; after each step, run the same again.
 
-- **Token use.** Per-turn usage is already stored per chat. A fixed script
+- **Token use.** Per-turn usage is already stored per turn (its attempt
+  id names the chat). A fixed script
   of 40 user messages on a throwaway project (questions, a work order, a
   change of mind, a deploy) run through the dev stack: total input tokens,
-  cached share, turns until the provider compacts, and time to first reply
-  word. Steps 1 and 3 should cut input tokens and raise the cached share.
+  cached share, turns until the provider compacts (detecting compaction
+  needs new plumbing in the adapters), and time to first reply word. Steps 1 and 3 should cut input tokens and raise the cached share.
 - **Memory checks**, added to [MAYKA_SCENARIOS.md](../MAYKA_SCENARIOS.md)
   and run with the session length lowered so resets happen within a short
   chat:
