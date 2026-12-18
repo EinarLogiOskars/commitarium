@@ -1764,6 +1764,12 @@ function ActionCard({
             </ul>
           </div>
         )}
+      {(action.type === "create_app" || action.type === "plan_project") && action.topic_start && (
+        <p className="assistant-action__desc">
+          This chat becomes the project&apos;s chat from your message “{action.topic_start}”.
+          Earlier talk in it is deleted.
+        </p>
+      )}
       {action.type === "continue_work_order" && (
         <p className="assistant-action__desc">
           {action.guidance ? `Guidance: ${action.guidance}` : "Retries without guidance."}

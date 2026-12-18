@@ -890,7 +890,7 @@ func planProject(developer bool) string {
 	}
 	return `
 - plan_project: title is the project's short name; description is its goal in two or three sentences; app_brief is everything settled so far, in full, for you to carry on with in the project; assumptions are what you guessed.
-- In Developer mode, a chat at the top level moves into the project that create_app or plan_project makes from it. When this chat talked of other things before the new project came up, topic_start is the opening words of the user's message where it did, copied exactly (at least five words): only the chat from that message on moves, and what came before stays here. Leave it empty when the whole chat is about the new project.`
+- In Developer mode, a chat at the top level moves into the project that create_app or plan_project makes from it. When this chat talked of other things before the new project came up, topic_start is the opening words of the user's message where it did, copied exactly (at least five words): the chat becomes the project's chat from that message on, and what came before is deleted, as the card tells the user. Leave it empty when the whole chat is about the new project.`
 }
 
 // appInstructions tell the assistant the project is an app (APPS_PLAN.md):

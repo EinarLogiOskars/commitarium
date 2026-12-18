@@ -98,10 +98,10 @@ func TestALooseChatMovesIntoItsProject(t *testing.T) {
 	}
 }
 
-// Only the talk about a new project moves into it: the chat from the user's
-// message where it came up, titled after it, with the cards proposed there.
-// What came before stays at the top level with a note, and a fresh session
-// there. A topic that matches no message moves the whole chat.
+// A chat that talked of other things before a project came up becomes the
+// project's chat from the user's message where it did, titled after it,
+// with the card that made it; the earlier talk is deleted, as the card said.
+// A topic that matches nothing before the card moves the whole chat.
 func TestOnlyTheProjectsPartOfAChatMoves(t *testing.T) {
 	service, worker := newChatsService(t)
 	if _, err := service.CreateChat(t.Context(), TopLevel, ""); err != nil {
@@ -117,9 +117,8 @@ func TestOnlyTheProjectsPartOfAChatMoves(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A topic said only after the card is no cut: the card would stay behind.
-	if cut := topicCut(mustRead(t, service), "Back to dinners at home", "act_groceries"); cut != 0 {
-		t.Fatalf("cut after the card at %d", cut)
+	if cut := topicCut(mustRead(t, service), "Something nobody ever said here", "act_groceries"); cut != 0 {
+		t.Fatalf("an unmatched topic cut at %d", cut)
 	}
 
 	moved, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_groceries",
@@ -132,28 +131,11 @@ func TestOnlyTheProjectsPartOfAChatMoves(t *testing.T) {
 		!strings.HasPrefix(moved.Messages[0].Text, "Can you make me a grocery list app?") {
 		t.Fatalf("moved = %+v", moved)
 	}
-	left, err := service.readChat(TopLevel, MainChat)
-	if err != nil {
-		t.Fatal(err)
+	if left, err := service.Chats(t.Context(), TopLevel, true); err != nil || len(left) != 0 {
+		t.Fatalf("the earlier talk stayed: %+v err=%v", left, err)
 	}
-	if left.Title != "Family dinner planner" || len(left.Messages) != 3 || left.ProviderSessionID != "" ||
-		left.Messages[0].Text != "Plan dinners for the week with my family" ||
-		!strings.Contains(left.Messages[2].Text, "Grocery List moved into its own chat") {
-		t.Fatalf("left behind = %+v", left)
-	}
-	if shared, _ := service.sharedOf(TopLevel); shared.MainMoved {
-		t.Fatal("the top level's main chat counts as moved though it stayed")
-	}
-
-	// The top level's chat answers on from what stayed.
-	instructions := answer(t, service, worker, TopLevel, MainChat, "Back to dinners", "msg-3", "Sure.", "")
-	if strings.Contains(instructions, "grocery list app") {
-		t.Fatalf("the top level's turn still reads the moved talk:\n%s", instructions)
-	}
-
-	whole, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_other", "Something nobody ever said here", "Other", "act_none")
-	if err != nil || len(whole.Messages) != len(left.Messages)+2 {
-		t.Fatalf("an unmatched topic did not move the whole chat: %+v err=%v", whole, err)
+	if shared, _ := service.sharedOf(TopLevel); !shared.MainMoved {
+		t.Fatal("the top level may make main again, reusing the moved chat's IDs")
 	}
 }
 

@@ -323,8 +323,9 @@ type AssistantAction struct {
 	Assumptions []string `json:"assumptions,omitempty"`
 	// TopicStart, for create_app and plan_project from a top-level chat that
 	// talked of other things first, is the opening words of the user's
-	// message where the new project came up: only the chat from there moves
-	// into it. Empty moves the whole chat.
+	// message where the new project came up: the chat from there becomes the
+	// project's chat, and what came before is deleted, as the card says.
+	// Empty moves the whole chat.
 	TopicStart string `json:"topic_start,omitempty"`
 	// Attachments, for create_work_order, name the files the user attached
 	// that its agents need; the work order's goal names them, so the lead
