@@ -6493,6 +6493,9 @@ select:focus {
   font-size: var(--text-base);
   text-align: left;
   cursor: pointer;
+  /* A long press opens the row's menu, not the phone's text callout. */
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 .chat-side__item:hover {
   background: var(--hover);
