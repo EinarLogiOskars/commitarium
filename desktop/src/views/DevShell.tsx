@@ -61,6 +61,8 @@ import { MarketplaceRelease } from "./MarketplaceRelease";
 import { ProjectCost } from "./usage";
 import { BrandMark } from "./BrandMark";
 import { ContextMenu, type MenuAt } from "./ContextMenu";
+import { useRowMenu } from "./useRowMenu";
+import { deleteProject } from "../ipc";
 import { Overlay } from "./Overlay";
 import { WorkspaceCard, WorkspaceSettings } from "./WorkspaceViews";
 
@@ -282,12 +284,20 @@ export function DevShell({
   // All projects or a workspace's name, opened from the phone's sidebar,
   // take the screen, so the sidebar steps aside for them.
   const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
+  // A project being deleted, forced once it turns out to have a run going,
+  // with the request's key (a forced one needs a fresh key).
+  const [deletingProject, setDeletingProject] = useState<{
+    project: Project;
+    force: boolean;
+    key: string;
+  } | null>(null);
   const dialogOpen =
     showProjects ||
     naming !== null ||
     renaming !== null ||
     deleting !== null ||
-    deletingGroup !== null;
+    deletingGroup !== null ||
+    deletingProject !== null;
   const opened = useRef(dialogOpen);
   useEffect(() => {
     const was = opened.current;
@@ -614,11 +624,8 @@ export function DevShell({
   };
 
   // Right-click menus: a chat's, a project's, and a work order's.
-  const openMenu = (e: React.MouseEvent, items: MenuAt["items"]) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setMenu({ x: e.clientX, y: e.clientY, items });
-  };
+  // A right-click, or a long press on a phone.
+  const rowMenu = useRowMenu(setMenu);
   const chatMenu = (chat: ChatSummary): MenuAt["items"] => [
     {
       label: "Rename",
@@ -658,6 +665,14 @@ export function DevShell({
       ...(current
         ? [{ label: `Move out of ${current.name}`, onSelect: () => void moveProject(p, null) }]
         : []),
+      {
+        label: "Delete",
+        danger: true,
+        onSelect: () => {
+          setDialogError(null);
+          setDeletingProject({ project: p, force: false, key: crypto.randomUUID() });
+        },
+      },
     ];
   };
   const groupMenu = (g: Group): MenuAt["items"] => [
@@ -763,6 +778,38 @@ export function DevShell({
       setDialogBusy(false);
     }
   };
+  const removeProject = async () => {
+    if (!deletingProject) return;
+    const { project, force, key } = deletingProject;
+    setDialogBusy(true);
+    setDialogError(null);
+    try {
+      await deleteProject(project.id, key, force);
+      setDeletingProject(null);
+      if (selection.scope === project.id) select({ scope: TOP });
+      setProjects((current) => (current ?? []).filter((p) => p.id !== project.id));
+      setChats((current) => {
+        const next = { ...current };
+        delete next[project.id];
+        return next;
+      });
+      expand(project.id, false);
+      loadProjects();
+      window.dispatchEvent(new Event(WORK_CHANGED));
+      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "project_has_active_run") {
+        setDeletingProject({ project, force: true, key: crypto.randomUUID() });
+        setDialogError("An agent is working on it. Deleting stops that work first.");
+      } else if (e instanceof ApiError && e.code === "project_deletion_unavailable") {
+        setDialogError("Deleting isn't possible right now. Try again in a moment.");
+      } else {
+        setDialogError(describe(e));
+      }
+    } finally {
+      setDialogBusy(false);
+    }
+  };
   const rename = async () => {
     if (!renaming) return;
     setDialogBusy(true);
@@ -820,7 +867,7 @@ export function DevShell({
           select({ scope: chat.scope, chat: chat.id });
           if (phone) onCloseDrawer?.();
         }}
-        onContextMenu={(e) => openMenu(e, chatMenu(chat))}
+        {...rowMenu(() => chatMenu(chat))}
         title={chat.title || "New chat"}
       >
         <span className={`chat-side__name ${toggle ? "chat-side__name--fit" : ""}`}>
@@ -936,15 +983,13 @@ export function DevShell({
                 setScopePage({ mode: "order", orderId: feature.id });
                 if (phone) onCloseDrawer?.();
               }}
-              onContextMenu={(e) =>
-                openMenu(e, [
-                  {
-                    label: "Open",
-                    onSelect: () => setScopePage({ mode: "order", orderId: feature.id }),
-                  },
-                  { label: "Show in the graph", onSelect: () => setScopePage({ mode: "graph" }) },
-                ])
-              }
+              {...rowMenu(() => [
+                {
+                  label: "Open",
+                  onSelect: () => setScopePage({ mode: "order", orderId: feature.id }),
+                },
+                { label: "Show in the graph", onSelect: () => setScopePage({ mode: "graph" }) },
+              ])}
               title={feature.title}
             >
               <OrderDotView dot={dot} />
@@ -1060,7 +1105,7 @@ export function DevShell({
             }
           }}
           aria-expanded={open}
-          onContextMenu={(e) => openMenu(e, projectMenu(p))}
+          {...rowMenu(() => projectMenu(p))}
           title={p.name}
         >
           <Chevron open={open} />
@@ -1131,7 +1176,7 @@ export function DevShell({
             }
           }}
           aria-expanded={open}
-          onContextMenu={(e) => openMenu(e, groupMenu(g))}
+          {...rowMenu(() => groupMenu(g))}
           title={`${g.name} (workspace)`}
         >
           <Chevron open={open} />
@@ -1619,6 +1664,25 @@ export function DevShell({
               </button>
             </div>
           </form>
+        </Overlay>
+      )}
+      {deletingProject && (
+        <Overlay title="Delete project?" onClose={() => !dialogBusy && setDeletingProject(null)}>
+          <div className="chat-dialog">
+            <p>
+              “{deletingProject.project.name}”, its chats, work and code are deleted for good, and
+              its app goes offline. This can&apos;t be undone.
+            </p>
+            {dialogError && <p className="chat-view__error">{dialogError}</p>}
+            <div className="chat-dialog__actions">
+              <button type="button" className="ghost" onClick={() => setDeletingProject(null)}>
+                Cancel
+              </button>
+              <button className="danger" disabled={dialogBusy} onClick={() => void removeProject()}>
+                {dialogBusy ? "Deleting…" : deletingProject.force ? "Stop and delete" : "Delete"}
+              </button>
+            </div>
+          </div>
         </Overlay>
       )}
       {deletingGroup && (

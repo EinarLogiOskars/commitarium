@@ -53,7 +53,7 @@ export function PhoneTabs({
   projects: boolean;
   onChoose: (tab: PhoneTab) => void;
 }) {
-  const tabs = (["mayka", "projects", "apps"] as const).filter(
+  const tabs = (["projects", "apps", "mayka"] as const).filter(
     (value) => value !== "projects" || projects,
   );
   return (
