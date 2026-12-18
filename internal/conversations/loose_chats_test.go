@@ -98,6 +98,65 @@ func TestALooseChatMovesIntoItsProject(t *testing.T) {
 	}
 }
 
+// Only the talk about a new project moves into it: the chat from the user's
+// message where it came up, titled after it, with the cards proposed there.
+// What came before stays at the top level with a note, and a fresh session
+// there. A topic that matches no message moves the whole chat.
+func TestOnlyTheProjectsPartOfAChatMoves(t *testing.T) {
+	service, worker := newChatsService(t)
+	if _, err := service.CreateChat(t.Context(), TopLevel, ""); err != nil {
+		t.Fatal(err)
+	}
+	answer(t, service, worker, TopLevel, MainChat, "Plan dinners for the week with my family", "msg-1",
+		"Happy to. Who will use it?", "Family dinner planner")
+	answer(t, service, worker, TopLevel, MainChat, "Can you make me a grocery list app? With photos.", "msg-2",
+		"Here is a plan.", "")
+	// The card that makes the project, proposed with that reply.
+	if _, err := service.changeChat(t.Context(), TopLevel, MainChat, func(stored *record) {
+		stored.Actions = append(stored.Actions, Action{ID: "act_groceries", MessageID: stored.Messages[3].ID})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A topic said only after the card is no cut: the card would stay behind.
+	if cut := topicCut(mustRead(t, service), "Back to dinners at home", "act_groceries"); cut != 0 {
+		t.Fatalf("cut after the card at %d", cut)
+	}
+
+	moved, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_groceries",
+		"“Can you make me a grocery list app?”", "Grocery List", "act_groceries")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Scope != "prj_groceries" || moved.Title != "Grocery List" || len(moved.Messages) != 2 ||
+		len(moved.Actions) != 1 ||
+		!strings.HasPrefix(moved.Messages[0].Text, "Can you make me a grocery list app?") {
+		t.Fatalf("moved = %+v", moved)
+	}
+	left, err := service.readChat(TopLevel, MainChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left.Title != "Family dinner planner" || len(left.Messages) != 3 || left.ProviderSessionID != "" ||
+		left.Messages[0].Text != "Plan dinners for the week with my family" ||
+		!strings.Contains(left.Messages[2].Text, "Grocery List moved into its own chat") {
+		t.Fatalf("left behind = %+v", left)
+	}
+	if shared, _ := service.sharedOf(TopLevel); shared.MainMoved {
+		t.Fatal("the top level's main chat counts as moved though it stayed")
+	}
+
+	// The top level's chat answers on from what stayed.
+	instructions := answer(t, service, worker, TopLevel, MainChat, "Back to dinners", "msg-3", "Sure.", "")
+	if strings.Contains(instructions, "grocery list app") {
+		t.Fatalf("the top level's turn still reads the moved talk:\n%s", instructions)
+	}
+
+	whole, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_other", "Something nobody ever said here", "Other", "act_none")
+	if err != nil || len(whole.Messages) != len(left.Messages)+2 {
+		t.Fatalf("an unmatched topic did not move the whole chat: %+v err=%v", whole, err)
+	}
+}
+
 // A chat titled from its first message is named by the assistant on its
 // next turn, once; the assistant is asked only while it may name it.
 func TestTheAssistantNamesAChat(t *testing.T) {
@@ -149,4 +208,13 @@ func TestTheAssistantNeverRenamesTheUsersChat(t *testing.T) {
 	if conversation, _ := service.Get(InChat(t.Context(), named.Chat), "prj_test"); conversation.Title != "Pricing" {
 		t.Fatalf("the user's name was overwritten: %q", conversation.Title)
 	}
+}
+
+func mustRead(t *testing.T, service *Service) record {
+	t.Helper()
+	stored, err := service.readChat(TopLevel, MainChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
 }

@@ -259,7 +259,7 @@ func (api *API) startCreated(
 			(developer || action.Type == featureartifact.AssistantPlanProject) {
 			// A workspace's chat stays in the workspace; the new project's
 			// own chats start fresh.
-			current, err := api.moveChatInto(ctx, mover, chat, action.ID, projectID)
+			current, err := api.moveChatInto(ctx, mover, chat, action.ID, projectID, action.TopicStart, action.Title)
 			if err != nil {
 				return fmt.Errorf("this chat could not move into it: %w", err)
 			}
@@ -289,6 +289,12 @@ func (api *API) startCreated(
 	return api.conversations.Get(conversations.InChat(ctx, chat), where)
 }
 
+// chatPartMover moves only the part of a chat about a new project
+// (conversations.Service.MoveChatPart).
+type chatPartMover interface {
+	MoveChatPart(ctx context.Context, from, chat, to, topicStart, title, actionID string) (conversations.Conversation, error)
+}
+
 // startRecorder records how what follows a created app or project went.
 type startRecorder interface {
 	RecordStart(ctx context.Context, scope, actionID, failure string) (conversations.Conversation, error)
@@ -298,9 +304,15 @@ type startRecorder interface {
 // partly failed try already moved is found in the project by the card that
 // moved it (actionID), so a retry carries on there instead of failing.
 func (api *API) moveChatInto(
-	ctx context.Context, mover chatMover, chat, actionID, projectID string,
+	ctx context.Context, mover chatMover, chat, actionID, projectID, topicStart, title string,
 ) (conversations.Conversation, error) {
-	moved, err := mover.MoveChat(ctx, conversations.TopLevel, chat, projectID)
+	var moved conversations.Conversation
+	var err error
+	if part, ok := mover.(chatPartMover); ok && topicStart != "" {
+		moved, err = part.MoveChatPart(ctx, conversations.TopLevel, chat, projectID, topicStart, title, actionID)
+	} else {
+		moved, err = mover.MoveChat(ctx, conversations.TopLevel, chat, projectID)
+	}
 	if !errors.Is(err, conversations.ErrNotFound) || actionID == "" {
 		return moved, err
 	}

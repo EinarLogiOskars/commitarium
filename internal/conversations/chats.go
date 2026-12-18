@@ -1152,6 +1152,20 @@ func (service *Service) otherChats(stored record) string {
 // provider session stays behind, as it ran on the old scope's workspace;
 // the next turn starts a fresh one that reads the chat so far.
 func (service *Service) MoveChat(ctx context.Context, from, chat, to string) (Conversation, error) {
+	return service.MoveChatPart(ctx, from, chat, to, "", "", "")
+}
+
+// MoveChatPart moves the part of a chat that starts at the user's message
+// beginning with topicStart, as a chat that talked of other things before a
+// project came up gives the project only the talk about it. That part is the
+// new chat, titled title, and always holds the card actionID that made the
+// project; what came before stays where it was, with a note of where the
+// rest went. With no topicStart, or one that starts the chat or matches no
+// message before the card, the whole chat moves, as MoveChat moves it. The
+// events the chat has yet to hear all go with the moved part.
+func (service *Service) MoveChatPart(
+	ctx context.Context, from, chat, to, topicStart, title, actionID string,
+) (Conversation, error) {
 	if from == to || !(inProject(to) || (IsGroup(to) && from == TopLevel)) {
 		return Conversation{}, fmt.Errorf("%w: a chat moves into a project, or from the top level into a workspace", ErrInvalid)
 	}
@@ -1187,17 +1201,58 @@ func (service *Service) MoveChat(ctx context.Context, from, chat, to string) (Co
 			return Conversation{}, fmt.Errorf("%w: a change in this chat is still being applied; try again once it is done", ErrBusy)
 		}
 	}
-	id, err := service.move(stored, to)
+	id, err := service.move(stored, to, topicCut(stored, topicStart, actionID), title)
 	if err != nil {
 		return Conversation{}, err
 	}
 	return service.Get(InChat(ctx, id), to)
 }
 
+// topicCut is the index of the last user message, up to the one with the
+// card actionID, that begins with start, compared without case, quotes, or
+// spacing; 0 (the whole chat) when start is empty, or the card or a match
+// is not found.
+func topicCut(stored record, start, actionID string) int {
+	want := plainWords(start)
+	if len(want) < 8 || actionID == "" {
+		return 0
+	}
+	card := ""
+	for _, action := range stored.Actions {
+		if action.ID == actionID {
+			card = action.MessageID
+		}
+	}
+	cut := 0
+	for index, message := range stored.Messages {
+		if message.Role == "user" && strings.HasPrefix(plainWords(message.Text), want) {
+			cut = index
+		}
+		if card != "" && message.ID == card {
+			return cut
+		}
+	}
+	return 0
+}
+
+func plainWords(text string) string {
+	text = strings.ToLower(text)
+	text = strings.Map(func(r rune) rune {
+		switch r {
+		case '"', '\'', '“', '”', '‘', '’', '`', '*', '_':
+			return -1
+		}
+		return r
+	}, text)
+	return strings.Join(strings.Fields(text), " ")
+}
+
 // move writes a chat into scope to and removes it from its own, carrying
 // the events it has yet to hear. It names the chat in its new scope. The
 // caller holds the chat's lock.
-func (service *Service) move(stored record, to string) (string, error) {
+// From cut on, only the messages from that index move, with the cards
+// proposed in them; the earlier ones stay, without the moved part's events.
+func (service *Service) move(stored record, to string, cut int, title string) (string, error) {
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	target, err := service.chatsLocked(to)
@@ -1205,6 +1260,40 @@ func (service *Service) move(stored record, to string) (string, error) {
 		return "", err
 	}
 	_, chat := stored.split()
+	var kept *chatState
+	if cut > 0 && cut < len(chat.Messages) {
+		before := chat
+		moved := map[string]bool{}
+		for _, message := range chat.Messages[cut:] {
+			moved[message.ID] = true
+		}
+		chat.Messages = slices.Clone(chat.Messages[cut:])
+		chat.Actions, before.Actions = nil, nil
+		for _, action := range stored.Actions {
+			if moved[action.MessageID] {
+				chat.Actions = append(chat.Actions, action)
+			} else {
+				before.Actions = append(before.Actions, action)
+			}
+		}
+		if title = strings.TrimSpace(title); title != "" {
+			chat.Title, chat.TitleBy = title, titleByAssistant
+		}
+		before.Messages = slices.Clone(stored.Messages[:cut])
+		note := "The talk that followed moved into its own chat"
+		if title != "" {
+			note = fmt.Sprintf("The talk about %s moved into its own chat there", title)
+		}
+		before.Messages = append(before.Messages, Message{
+			ID: messageID(stored, len(before.Messages)), Role: "event", Text: note + ".", OccurredAt: service.now(),
+		})
+		// Its provider session heard the moved part too: the next turn
+		// starts a fresh one that reads what stayed.
+		before.ProviderSessionID, before.SessionTurns, before.SessionAgent, before.SessionModel = "", 0, "", ""
+		before.Status, before.Queued, before.UpdatedAt = StatusIdle, nil, service.now()
+		before.Focus, before.TurnStartedAt, before.Failure, before.LastTurn, before.Retry = nil, nil, nil, nil, nil
+		kept = &before
+	}
 	if chat.ID, err = service.firstLocked(to, target); err != nil {
 		return "", err
 	}
@@ -1244,12 +1333,19 @@ func (service *Service) move(stored record, to string) (string, error) {
 		}
 		delete(source.PendingEvents, stored.Chat)
 	}
-	if len(events) > 0 || (stored.Chat == MainChat && !source.MainMoved) {
-		source.MainMoved = source.MainMoved || stored.Chat == MainChat
+	mainMoved := stored.Chat == MainChat && kept == nil
+	if len(events) > 0 || (mainMoved && !source.MainMoved) {
+		source.MainMoved = source.MainMoved || mainMoved
 		source.UpdatedAt = now
 		if err := writeJSON(service.sharedPath(stored.Scope), source); err != nil {
 			return "", err
 		}
+	}
+	if kept != nil {
+		if err := writeJSON(service.chatPath(stored.Scope, stored.Chat), *kept); err != nil {
+			return "", err
+		}
+		return chat.ID, nil
 	}
 	if err := os.Remove(service.chatPath(stored.Scope, stored.Chat)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", ErrUnavailable
