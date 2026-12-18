@@ -788,6 +788,12 @@ export function DevShell({
       setDeletingProject(null);
       if (selection.scope === project.id) select({ scope: TOP });
       setProjects((current) => (current ?? []).filter((p) => p.id !== project.id));
+      setChats((current) => {
+        const next = { ...current };
+        delete next[project.id];
+        return next;
+      });
+      expand(project.id, false);
       loadProjects();
       window.dispatchEvent(new Event(WORK_CHANGED));
       window.dispatchEvent(new Event(ASSISTANT_CHANGED));
