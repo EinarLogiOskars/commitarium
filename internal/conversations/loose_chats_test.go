@@ -111,13 +111,24 @@ func TestOnlyTheProjectsPartOfAChatMoves(t *testing.T) {
 		"Happy to. Who will use it?", "Family dinner planner")
 	answer(t, service, worker, TopLevel, MainChat, "Can you make me a grocery list app? With photos.", "msg-2",
 		"Here is a plan.", "")
+	// The card that makes the project, proposed with that reply.
+	if _, err := service.changeChat(t.Context(), TopLevel, MainChat, func(stored *record) {
+		stored.Actions = append(stored.Actions, Action{ID: "act_groceries", MessageID: stored.Messages[3].ID})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A topic said only after the card is no cut: the card would stay behind.
+	if cut := topicCut(mustRead(t, service), "Back to dinners at home", "act_groceries"); cut != 0 {
+		t.Fatalf("cut after the card at %d", cut)
+	}
 
 	moved, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_groceries",
-		"“Can you make me a grocery list app?”", "Grocery List")
+		"“Can you make me a grocery list app?”", "Grocery List", "act_groceries")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if moved.Scope != "prj_groceries" || moved.Title != "Grocery List" || len(moved.Messages) != 2 ||
+		len(moved.Actions) != 1 ||
 		!strings.HasPrefix(moved.Messages[0].Text, "Can you make me a grocery list app?") {
 		t.Fatalf("moved = %+v", moved)
 	}
@@ -140,7 +151,7 @@ func TestOnlyTheProjectsPartOfAChatMoves(t *testing.T) {
 		t.Fatalf("the top level's turn still reads the moved talk:\n%s", instructions)
 	}
 
-	whole, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_other", "Something nobody ever said here", "Other")
+	whole, err := service.MoveChatPart(t.Context(), TopLevel, MainChat, "prj_other", "Something nobody ever said here", "Other", "act_none")
 	if err != nil || len(whole.Messages) != len(left.Messages)+2 {
 		t.Fatalf("an unmatched topic did not move the whole chat: %+v err=%v", whole, err)
 	}
@@ -197,4 +208,13 @@ func TestTheAssistantNeverRenamesTheUsersChat(t *testing.T) {
 	if conversation, _ := service.Get(InChat(t.Context(), named.Chat), "prj_test"); conversation.Title != "Pricing" {
 		t.Fatalf("the user's name was overwritten: %q", conversation.Title)
 	}
+}
+
+func mustRead(t *testing.T, service *Service) record {
+	t.Helper()
+	stored, err := service.readChat(TopLevel, MainChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
 }

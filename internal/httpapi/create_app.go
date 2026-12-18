@@ -292,7 +292,7 @@ func (api *API) startCreated(
 // chatPartMover moves only the part of a chat about a new project
 // (conversations.Service.MoveChatPart).
 type chatPartMover interface {
-	MoveChatPart(ctx context.Context, from, chat, to, topicStart, title string) (conversations.Conversation, error)
+	MoveChatPart(ctx context.Context, from, chat, to, topicStart, title, actionID string) (conversations.Conversation, error)
 }
 
 // startRecorder records how what follows a created app or project went.
@@ -309,7 +309,7 @@ func (api *API) moveChatInto(
 	var moved conversations.Conversation
 	var err error
 	if part, ok := mover.(chatPartMover); ok && topicStart != "" {
-		moved, err = part.MoveChatPart(ctx, conversations.TopLevel, chat, projectID, topicStart, title)
+		moved, err = part.MoveChatPart(ctx, conversations.TopLevel, chat, projectID, topicStart, title, actionID)
 	} else {
 		moved, err = mover.MoveChat(ctx, conversations.TopLevel, chat, projectID)
 	}

@@ -1152,16 +1152,20 @@ func (service *Service) otherChats(stored record) string {
 // provider session stays behind, as it ran on the old scope's workspace;
 // the next turn starts a fresh one that reads the chat so far.
 func (service *Service) MoveChat(ctx context.Context, from, chat, to string) (Conversation, error) {
-	return service.MoveChatPart(ctx, from, chat, to, "", "")
+	return service.MoveChatPart(ctx, from, chat, to, "", "", "")
 }
 
 // MoveChatPart moves the part of a chat that starts at the user's message
 // beginning with topicStart, as a chat that talked of other things before a
 // project came up gives the project only the talk about it. That part is the
-// new chat, titled title; what came before stays where it was, with a note
-// of where the rest went. With no topicStart, or one that starts the chat or
-// matches no message, the whole chat moves, as MoveChat moves it.
-func (service *Service) MoveChatPart(ctx context.Context, from, chat, to, topicStart, title string) (Conversation, error) {
+// new chat, titled title, and always holds the card actionID that made the
+// project; what came before stays where it was, with a note of where the
+// rest went. With no topicStart, or one that starts the chat or matches no
+// message before the card, the whole chat moves, as MoveChat moves it. The
+// events the chat has yet to hear all go with the moved part.
+func (service *Service) MoveChatPart(
+	ctx context.Context, from, chat, to, topicStart, title, actionID string,
+) (Conversation, error) {
 	if from == to || !(inProject(to) || (IsGroup(to) && from == TopLevel)) {
 		return Conversation{}, fmt.Errorf("%w: a chat moves into a project, or from the top level into a workspace", ErrInvalid)
 	}
@@ -1197,24 +1201,35 @@ func (service *Service) MoveChatPart(ctx context.Context, from, chat, to, topicS
 			return Conversation{}, fmt.Errorf("%w: a change in this chat is still being applied; try again once it is done", ErrBusy)
 		}
 	}
-	id, err := service.move(stored, to, topicCut(stored.Messages, topicStart), title)
+	id, err := service.move(stored, to, topicCut(stored, topicStart, actionID), title)
 	if err != nil {
 		return Conversation{}, err
 	}
 	return service.Get(InChat(ctx, id), to)
 }
 
-// topicCut is the index of the first user message that begins with start,
-// compared without case, quotes, or spacing; 0 (the whole chat) when start
-// is empty or matches none.
-func topicCut(messages []Message, start string) int {
+// topicCut is the index of the last user message, up to the one with the
+// card actionID, that begins with start, compared without case, quotes, or
+// spacing; 0 (the whole chat) when start is empty, or the card or a match
+// is not found.
+func topicCut(stored record, start, actionID string) int {
 	want := plainWords(start)
-	if len(want) < 8 {
+	if len(want) < 8 || actionID == "" {
 		return 0
 	}
-	for index, message := range messages {
+	card := ""
+	for _, action := range stored.Actions {
+		if action.ID == actionID {
+			card = action.MessageID
+		}
+	}
+	cut := 0
+	for index, message := range stored.Messages {
 		if message.Role == "user" && strings.HasPrefix(plainWords(message.Text), want) {
-			return index
+			cut = index
+		}
+		if card != "" && message.ID == card {
+			return cut
 		}
 	}
 	return 0
