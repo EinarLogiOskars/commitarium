@@ -42,10 +42,17 @@ func (service *Service) deploysNewWork(ctx context.Context) bool {
 }
 
 // deployInstructions tell Mayka, in a project's or workspace's chat, that
-// she deploys new work herself here.
+// she deploys new work herself here. In All projects, where she only creates
+// apps, she is told that their chats deploy them, so she never tells the
+// user a new app waits for them.
 func (service *Service) deployInstructions(ctx context.Context, scope string) string {
-	if !inProject(scope) && !IsGroup(scope) || !service.deploysNewWork(ctx) {
+	if !service.deploysNewWork(ctx) {
 		return ""
+	}
+	if !inProject(scope) && !IsGroup(scope) {
+		return "\n\nDeploying new work: the user turned on deploying new work automatically on this server. An app " +
+			"you create is deployed from its own chat once its work merges, with no need for the user to ask: " +
+			"say so, never that its deploy waits for them."
 	}
 	return "\n\nDeploying new work: the user turned on deploying new work automatically on this server, so it " +
 		"stands as if they asked for it after every change. Once work merges, take deploy_app with asked true for " +
@@ -53,7 +60,7 @@ func (service *Service) deployInstructions(ctx context.Context, scope string) st
 		"feature is still under way, queued, or about to be started by you: then hold, and deploy once the last of " +
 		"it merges, so the live app never shows a feature half done. Say in a line that it is being deployed, or " +
 		"why you hold. If you hold and nothing more is under way, Commitarium deploys an app that was deployed " +
-		"before by itself a few minutes later."
+		"before by itself a few minutes later. Never tell the user a deploy waits for them to ask."
 }
 
 // noteMerged keeps a project's latest merge, for deploying it later; the

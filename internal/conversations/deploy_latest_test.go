@@ -44,8 +44,9 @@ func TestMaykaDeploysNewWorkOnAServer(t *testing.T) {
 	if text := service.deployInstructions(ctx, "prj_test"); !strings.Contains(text, "deploy_app with asked true") {
 		t.Fatalf("on a server = %q", text)
 	}
-	if text := service.deployInstructions(ctx, TopLevel); text != "" {
-		t.Fatalf("outside any project = %q", text)
+	if text := service.deployInstructions(ctx, TopLevel); strings.Contains(text, "deploy_app") ||
+		!strings.Contains(text, "deployed from its own chat") {
+		t.Fatalf("in All projects = %q", text)
 	}
 	settings, err := service.Settings(ctx)
 	if err != nil {
