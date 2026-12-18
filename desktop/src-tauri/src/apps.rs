@@ -105,12 +105,16 @@ pub async fn open_app_window(
     preview: Option<bool>,
 ) -> Result<(), String> {
     let mut preview = preview.unwrap_or(false);
+    // Waiting: the window shows how far along the app is and opens the real
+    // app once it is live, never the preview's test copy in its place.
+    let mut waiting = false;
     // On a server the real app is the deployment, served at its published
     // address behind the server's front door (its sign-in, password and
     // TLS). It opens there as a page of its own, never framed and never
     // through the bridge, so all of that holds as in a browser. An app not
-    // deployed yet (just made, or just installed) has no real app: its
-    // preview, which says it is a test copy, opens instead.
+    // deployed yet (just made, or just installed) has no real app: the
+    // window waits for it instead, without running the preview, so nobody
+    // takes the test copy for the real app.
     if !preview && host::on_server(&app) {
         let real = find_real_app(&app, &project_id).await?;
         match real.address.filter(|_| real.deployed) {
@@ -129,20 +133,27 @@ pub async fn open_app_window(
                 }
                 return opened;
             }
-            None => preview = true,
+            None => {
+                preview = true;
+                waiting = true;
+            }
         }
     }
-    let label = app_window_label(&project_id, preview)?;
+    let mut label = app_window_label(&project_id, preview)?;
+    if waiting {
+        // Apart from the test copy's window, which Developer mode opens.
+        label = format!("app-wait-{project_id}");
+    }
     if !preview {
         remember_opened(&app, &project_id, Opened::Window);
     }
     #[cfg(mobile)]
     let opened = {
         let _ = (label, title);
-        open_in_main(&app, &project_id, preview)
+        open_in_main(&app, &project_id, preview, waiting)
     };
     #[cfg(desktop)]
-    let opened = open_desktop_window(&app, &project_id, &label, &title, preview);
+    let opened = open_desktop_window(&app, &project_id, &label, &title, preview, waiting);
     opened
 }
 
@@ -151,7 +162,12 @@ pub async fn open_app_window(
 /// (MOBILE_APP_PLAN.md, M5). Its "← Apps" bar comes back with
 /// `leave_app_page`.
 #[cfg(mobile)]
-fn open_in_main(app: &AppHandle, project_id: &str, preview: bool) -> Result<(), String> {
+fn open_in_main(
+    app: &AppHandle,
+    project_id: &str,
+    preview: bool,
+    waiting: bool,
+) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
@@ -162,7 +178,14 @@ fn open_in_main(app: &AppHandle, project_id: &str, preview: bool) -> Result<(), 
     // The ID is validated by the caller, so it goes in the query as it is.
     page.query_pairs_mut()
         .append_pair("app", project_id)
-        .append_pair("preview", if preview { "1" } else { "0" });
+        .append_pair(
+            "preview",
+            match (waiting, preview) {
+                (true, _) => "wait",
+                (false, true) => "1",
+                (false, false) => "0",
+            },
+        );
     // Where "← Apps" returns: Commitarium's own page, kept the first time,
     // since the app page opening another app must not overwrite it.
     hold_way_back(app, &main);
@@ -369,6 +392,7 @@ fn open_desktop_window(
     label: &str,
     title: &str,
     preview: bool,
+    waiting: bool,
 ) -> Result<(), String> {
     let app = app.clone();
     if let Some(window) = app.get_webview_window(label) {
@@ -377,8 +401,8 @@ fn open_desktop_window(
     }
     let title = title.trim();
     let title = if title.is_empty() { "App" } else { title };
-    let title = if preview {
-        format!("{title} · Preview")
+    let title = if preview && !waiting {
+        format!("{title} · Test copy")
     } else {
         title.to_string()
     };
@@ -386,7 +410,8 @@ fn open_desktop_window(
     // reads which window it is from here, set before any of its code runs;
     // the framed app is another origin and cannot change it.
     let script = format!(
-        "window.__COMMITARIUM_APP__ = \"{project_id}\"; window.__COMMITARIUM_PREVIEW__ = {preview};"
+        "window.__COMMITARIUM_APP__ = \"{project_id}\"; window.__COMMITARIUM_PREVIEW__ = {preview}; \
+         window.__COMMITARIUM_WAITING__ = {waiting};"
     );
     let page = app
         .try_state::<AppPages>()
