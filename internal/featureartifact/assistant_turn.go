@@ -321,6 +321,11 @@ type AssistantAction struct {
 	// what it guessed, shown on the card.
 	AppBrief    string   `json:"app_brief,omitempty"`
 	Assumptions []string `json:"assumptions,omitempty"`
+	// TopicStart, for create_app and plan_project from a top-level chat that
+	// talked of other things first, is the opening words of the user's
+	// message where the new project came up: only the chat from there moves
+	// into it. Empty moves the whole chat.
+	TopicStart string `json:"topic_start,omitempty"`
 	// Attachments, for create_work_order, name the files the user attached
 	// that its agents need; the work order's goal names them, so the lead
 	// sees them.
@@ -473,6 +478,9 @@ const (
 	// MaxAppBriefBytes bounds a new app's brief, so it fits the new app's
 	// notes with a line that introduces it.
 	MaxAppBriefBytes = 15 * 1024
+	// maxTopicStartBytes bounds the opening words that mark where a new
+	// project came up in a chat.
+	maxTopicStartBytes = 300
 	// MaxAssistantQuestions bounds a turn's questions, and
 	// Min/MaxQuestionOptions a question's suggested answers.
 	MaxAssistantQuestions = 3
@@ -528,7 +536,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 			&action.LeadPlanModel, &action.LeadPlanEffort, &action.LeadEffort,
 			&action.ReviewerPlanModel, &action.ReviewerPlanEffort, &action.ReviewerEffort,
 			&action.WorkOrderID, &action.When, &action.How, &action.Guidance, &action.After, &action.AfterProject, &action.AfterWhen, &action.Helper,
-			&action.AppBrief, &action.Frameworks, &action.PlanStep, &action.PlanDocument, &action.App,
+			&action.AppBrief, &action.TopicStart, &action.Frameworks, &action.PlanStep, &action.PlanDocument, &action.App,
 			&action.Level, &action.Words, &action.ProjectID,
 		} {
 			*field = strings.TrimSpace(*field)
@@ -699,6 +707,9 @@ func (action AssistantAction) validate() error {
 	case AssistantCreateApp, AssistantPlanProject:
 		if action.Title == "" || len(action.Title) > 80 || action.Description == "" || len(action.Description) > MaxGoalBytes {
 			return fmt.Errorf("an app or a project needs a short name and a description")
+		}
+		if len(action.TopicStart) > maxTopicStartBytes {
+			return fmt.Errorf("topic_start is the opening words of one message, at most %d bytes", maxTopicStartBytes)
 		}
 		if len(action.AppBrief) > MaxAppBriefBytes || len(action.Assumptions) > maxAssumptions {
 			return fmt.Errorf("the app's brief is too long, or it lists more than %d assumptions", maxAssumptions)

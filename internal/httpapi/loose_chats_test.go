@@ -315,11 +315,11 @@ func TestMovingAChatAgainFindsItInTheProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := &API{conversations: loose.service}
-	again, err := api.moveChatInto(t.Context(), loose.service, chat, actionID, "prj_bank")
+	again, err := api.moveChatInto(t.Context(), loose.service, chat, actionID, "prj_bank", "", "")
 	if err != nil || again.Scope != "prj_bank" || again.Chat != first.Chat {
 		t.Fatalf("moved again = %+v err=%v", again, err)
 	}
-	if _, err := api.moveChatInto(t.Context(), loose.service, chat, "", "prj_bank"); !errors.Is(err, conversations.ErrNotFound) {
+	if _, err := api.moveChatInto(t.Context(), loose.service, chat, "", "prj_bank", "", ""); !errors.Is(err, conversations.ErrNotFound) {
 		t.Fatalf("a chat with no card to find it by: %v", err)
 	}
 }
