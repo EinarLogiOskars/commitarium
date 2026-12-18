@@ -6,6 +6,8 @@ import {
   getRealAppStatus,
   leaveAppPage,
   onPreviewStatusChanged,
+  openAppWindow,
+  realApp as readRealApp,
   startPreview,
   startRealApp,
   type PreviewStatus,
@@ -26,6 +28,8 @@ import "../App.css";
 
 // How often the window looks for newly merged work to reload.
 const MERGE_POLL_MS = 15_000;
+// How often a window waiting for the real app looks whether it is live.
+const LIVE_POLL_MS = 5_000;
 
 // An app's own window (APPS_PLAN.md): the running app, full size, in a frame
 // from its own local address, so its code never reaches Commitarium; the
@@ -50,13 +54,20 @@ const MERGE_POLL_MS = 15_000;
 //
 // On a phone the page fills the main window instead (MOBILE_APP_PLAN.md, M5),
 // with a bar to go back to the apps.
+//
+// An app on a server that is not live yet opens waiting for it: the window
+// shows how far along it is, never runs the test copy in its place, and
+// opens the real app once it is deployed, so nobody takes test data for
+// the real thing.
 export function AppWindow({
   projectId,
   preview = false,
+  waiting = false,
   onPhone = false,
 }: {
   projectId: string;
   preview?: boolean;
+  waiting?: boolean;
   onPhone?: boolean;
 }) {
   const [project, setProject] = useState<Project | null>(null);
@@ -81,15 +92,46 @@ export function AppWindow({
     getProject(projectId)
       .then((p) => {
         setProject(p);
-        document.title = preview ? `${p.name} · Preview` : p.name;
+        document.title = preview && !waiting ? `${p.name} · Test copy` : p.name;
       })
       .catch(() => undefined);
-  }, [projectId, preview]);
+  }, [projectId, preview, waiting]);
+
+  // Waiting for the real app: once it is deployed at an address, it opens
+  // in this window's place.
+  useEffect(() => {
+    if (!waiting) return;
+    let live = true;
+    let opening = false;
+    const look = async () => {
+      if (opening) return;
+      try {
+        const real = await readRealApp(projectId);
+        if (!live || !real.deployed || !real.address) return;
+        opening = true;
+        const name = (await getProject(projectId).catch(() => null))?.name ?? "";
+        await openAppWindow(projectId, name);
+        // A computer's waiting window gives way to the app's own; on a
+        // phone the page has gone to the app already.
+        if (live && !onPhone) await leaveAppPage();
+      } catch {
+        // The next look tries again.
+        opening = false;
+      }
+    };
+    void look();
+    const timer = setInterval(() => void look(), LIVE_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [projectId, waiting, onPhone]);
 
   // Follow the stack, starting it when the app isn't running. The real app
   // is also brought up to the default branch's head, which leaves one
   // already there running as it is.
   useEffect(() => {
+    if (waiting) return;
     let live = true;
     const kind = preview ? "canonical" : "deployment";
     (preview ? getPreviewStatus(projectId) : getRealAppStatus(projectId))
@@ -106,7 +148,7 @@ export function AppWindow({
       live = false;
       void unlisten.then((u) => u());
     };
-  }, [projectId, preview, start]);
+  }, [projectId, preview, waiting, start]);
 
   // The host moves the real app to work that merges while it is up, with or
   // without this window. A preview window rebuilds its preview from the new
@@ -135,7 +177,14 @@ export function AppWindow({
         );
         const seen = merged.current;
         merged.current = done;
-        if (preview && app && !stopped && seen && [...done].some((id) => !seen.has(id))) {
+        if (
+          preview &&
+          !waiting &&
+          app &&
+          !stopped &&
+          seen &&
+          [...done].some((id) => !seen.has(id))
+        ) {
           void start();
         }
       } catch {
@@ -145,7 +194,7 @@ export function AppWindow({
     void look();
     const timer = setInterval(() => void look(), MERGE_POLL_MS);
     return () => clearInterval(timer);
-  }, [projectId, start, app, stopped, preview]);
+  }, [projectId, start, app, stopped, preview, waiting]);
 
   // While the app is still being built, the window says how far along it is:
   // on the waiting screen until its P0 items are done, then in a corner over
@@ -210,7 +259,7 @@ export function AppWindow({
   const address = useMemo(() => (url ? withTheme(url) : null), [url]);
   const nextItem = goal?.items.find((item) => !item.done);
   // The waiting screen, over the app while it loads, then fading out.
-  const waiting =
+  const cover =
     url && faded === url ? null : (
       <div
         className={`app-window__cover ${revealed ? "app-window__cover--leaving" : ""}`}
@@ -218,7 +267,9 @@ export function AppWindow({
       >
         <div className="app-window__state">
           {/* While it is being made or started, not when it needs the user. */}
-          {(building || !(status?.state === "failed" || error || stopped)) && <RippleField />}
+          {(building || waiting || !(status?.state === "failed" || error || stopped)) && (
+            <RippleField />
+          )}
           <h1>{name}</h1>
           {building ? (
             <>
@@ -243,7 +294,16 @@ export function AppWindow({
                 />
               )}
               <p className="muted note">
-                It opens here as soon as it can be used. Mayka asks if anything needs you.
+                {waiting
+                  ? "It opens here as soon as it's live. Mayka asks if anything needs you."
+                  : "It opens here as soon as it can be used. Mayka asks if anything needs you."}
+              </p>
+            </>
+          ) : waiting ? (
+            <>
+              <p className="muted app-window__starting">Getting it ready to go live…</p>
+              <p className="muted note">
+                It opens here as soon as it&apos;s live, with its own data.
               </p>
             </>
           ) : status?.state === "failed" || error ? (
@@ -293,7 +353,7 @@ export function AppWindow({
 
   return (
     <div className={`app-window ${onPhone ? "app-window--phone" : ""}`}>
-      {(preview || onPhone) && (
+      {((preview && !waiting) || onPhone) && (
         <div className="preview-bar" role="note">
           {onPhone && (
             <button
@@ -303,9 +363,11 @@ export function AppWindow({
               ← Apps
             </button>
           )}
-          {preview && <span className="preview-bar__label">Preview</span>}
-          {preview && <span className="preview-bar__text">A test copy with test data</span>}
-          {project && (
+          {preview && !waiting && <span className="preview-bar__label">Test copy</span>}
+          {preview && !waiting && (
+            <span className="preview-bar__text">Test data, may be wiped</span>
+          )}
+          {project && !waiting && (
             <RealAppButtons
               projectId={projectId}
               name={name}
@@ -329,7 +391,7 @@ export function AppWindow({
             allow="clipboard-read; clipboard-write; fullscreen"
           />
         )}
-        {waiting}
+        {cover}
         {revealed && building && goal && (
           <div className="app-window__progress">
             <button className="ghost" onClick={() => setShowProgress((was) => !was)}>
