@@ -143,6 +143,11 @@ export interface AssistantAction {
    * app's planner, and what it assumed where the user did not say (ADR-035). */
   app_brief?: string;
   assumptions?: string[];
+  /** For create_app and plan_project from a chat that talked of other
+   * things first: the opening words of the message where the new project
+   * came up. The chat becomes the project's from there; earlier talk is
+   * deleted. */
+  topic_start?: string;
   /** For update_plan: the plan's sections (description is its goal). */
   decisions?: string[];
   open_questions?: string[];
