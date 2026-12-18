@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getAgentsAtWork, getProject } from "../api/projects";
 import { listFeatures, setUpPreview } from "../api/features";
 import {
@@ -103,16 +102,21 @@ export function AppWindow({
   useEffect(() => {
     if (!waiting) return;
     let live = true;
+    let opening = false;
     const look = async () => {
+      if (opening) return;
       try {
         const real = await readRealApp(projectId);
         if (!live || !real.deployed || !real.address) return;
-        live = false;
+        opening = true;
         const name = (await getProject(projectId).catch(() => null))?.name ?? "";
         await openAppWindow(projectId, name);
-        if (!onPhone) await getCurrentWindow().close();
+        // A computer's waiting window gives way to the app's own; on a
+        // phone the page has gone to the app already.
+        if (live && !onPhone) await leaveAppPage();
       } catch {
         // The next look tries again.
+        opening = false;
       }
     };
     void look();
