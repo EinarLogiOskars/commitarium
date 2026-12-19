@@ -1047,7 +1047,14 @@ export const openAppWindow = (
   title: string,
   options: { preview?: boolean } = {},
 ): Promise<void> =>
-  invoke("open_app_window", { projectId, title, preview: !!options.preview, theme: readTheme() });
+  invoke("open_app_window", {
+    projectId,
+    title,
+    preview: !!options.preview,
+    // Only Commitarium's own page knows the theme the user chose; a phone's
+    // app page holds a copy, and leaves the one already kept as it is.
+    theme: window.location.hostname === "127.0.0.1" ? undefined : readTheme(),
+  });
 
 /** How the user opened an app's real app last. */
 export type RealAppOpened = "window" | "browser";
