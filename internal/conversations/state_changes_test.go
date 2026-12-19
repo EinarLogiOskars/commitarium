@@ -131,10 +131,13 @@ func TestANewSessionSeesTheStateWhole(t *testing.T) {
 }
 
 func TestStateChangesKeepTheirSection(t *testing.T) {
-	before := "## Agents\n- codex\n\n## This project\n- a\n- a\n- b\n\n## Workspaces\n- w"
-	now := "## Agents\n- codex\n\n## This project\n- a\n- c\n\n## Projects\n- p"
+	before := "## Agents\n- codex\n\n## This project\nStack: Go\n### Work orders\n- a\n- a\n- b\n    - lead: stuck\n" +
+		"### Vision\n- none yet\n\n## Workspaces\n- w"
+	now := "## Agents\n- codex\n\n## This project\nStack: Go\n### Work orders\n- a\n- c\n    - lead: done\n" +
+		"### Vision\n- none yet\n\n## Projects\n- p"
 	got := stateChanges(before, now)
-	want := "## This project\n  gone: - a\n  gone: - b\n  new: - c\n## Projects\n  new: - p\n## Workspaces (gone)"
+	want := "## This project › ### Work orders\n  gone: - a\n  gone: - b\n    - lead: stuck\n  new: - c\n    - lead: done\n" +
+		"## Projects\n  new: - p\n## Workspaces (gone)"
 	if got != want {
 		t.Fatalf("changes =\n%s\nwant\n%s", got, want)
 	}

@@ -47,8 +47,10 @@ func stateFor(stored record, state string, fresh bool) (shown string, whole bool
 	return changedStateIntro + changes, false
 }
 
-// stateChanges lists the lines gone from before and new in now, under the
-// "## " section each belongs to, in now's order; "" when nothing changed.
+// stateChanges lists the entries gone from before and new in now, under
+// the headings each belongs to, in now's order; "" when nothing changed.
+// An entry is a line with the indented lines that follow it, so a work
+// order's details stay with it.
 func stateChanges(before, now string) string {
 	old, oldOrder := stateSections(before)
 	current, order := stateSections(now)
@@ -60,11 +62,11 @@ func stateChanges(before, now string) string {
 		if section != "" {
 			builder.WriteString(section + "\n")
 		}
-		for _, line := range gone {
-			builder.WriteString("  gone: " + line + "\n")
+		for _, entry := range gone {
+			builder.WriteString("  gone: " + entry + "\n")
 		}
-		for _, line := range added {
-			builder.WriteString("  new: " + line + "\n")
+		for _, entry := range added {
+			builder.WriteString("  new: " + entry + "\n")
 		}
 	}
 	for _, section := range order {
@@ -83,28 +85,49 @@ func stateChanges(before, now string) string {
 	return strings.TrimRight(builder.String(), "\n")
 }
 
-// stateSections parts a state into its "## " sections, the lines before the
-// first one under "".
+// stateSections parts a state into its entries by heading: a "## " heading
+// starts a section, a deeper one ("### Work orders") a section within it,
+// named with both ("## This project › ### Work orders"). Entries before
+// the first heading are under "".
 func stateSections(state string) (map[string][]string, []string) {
 	sections := map[string][]string{}
 	var order []string
-	section := ""
 	seen := map[string]bool{}
-	for _, line := range strings.Split(state, "\n") {
-		if strings.HasPrefix(line, "## ") {
-			section = line
-		} else if strings.TrimSpace(line) == "" {
-			continue
-		}
+	var path []string
+	section := ""
+	open := func() {
 		if !seen[section] {
 			seen[section] = true
 			order = append(order, section)
 		}
-		if line != section {
+	}
+	for _, line := range strings.Split(state, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == "":
+			continue
+		case strings.HasPrefix(line, "#") && strings.HasPrefix(strings.TrimLeft(line, "#"), " "):
+			level := len(line) - len(strings.TrimLeft(line, "#"))
+			for len(path) > 0 && headingLevel(path[len(path)-1]) >= level {
+				path = path[:len(path)-1]
+			}
+			path = append(path, line)
+			section = strings.Join(path, " › ")
+			open()
+		case line != strings.TrimLeft(line, " \t") && len(sections[section]) > 0:
+			// Indented: part of the entry above it.
+			entries := sections[section]
+			entries[len(entries)-1] += "\n" + line
+		default:
+			open()
 			sections[section] = append(sections[section], line)
 		}
 	}
 	return sections, order
+}
+
+func headingLevel(heading string) int {
+	return len(heading) - len(strings.TrimLeft(heading, "#"))
 }
 
 // lineChanges are the lines of before missing from now, and of now missing

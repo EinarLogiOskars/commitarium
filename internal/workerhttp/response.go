@@ -8,7 +8,10 @@ import (
 	"net/http"
 )
 
-const MaxRequestBodyBytes int64 = 128 * 1024
+// MaxRequestBodyBytes bounds a request body. A turn carries instructions
+// and a system prompt of up to 64 KiB each, and JSON can grow text up to
+// six times (\u003c for <), so the bound leaves room for both at their worst.
+const MaxRequestBodyBytes int64 = 1024 * 1024
 
 func (server *Server) decodeRequest(w http.ResponseWriter, r *http.Request, destination any) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
