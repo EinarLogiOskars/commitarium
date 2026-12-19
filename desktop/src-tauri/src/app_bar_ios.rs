@@ -2,6 +2,10 @@
 //! (APP_DESIGN_PLAN.md, Part C): the way back to the apps and Mayka's
 //! button, drawn by the app above the web view, never by the page.
 //!
+//! The bar is frosted glass that fades out downwards, with the two buttons
+//! as pills on it: what the page scrolls under it shows through, blurred, so
+//! the bar takes the page's own colour.
+//!
 //! The page starts below the bar. The bar's height is added to the view
 //! controller's safe area, which the web view follows: a plain page is laid
 //! out under it, fixed headers included, and a page that fills the screen
@@ -12,7 +16,7 @@
 use std::ffi::CString;
 use std::sync::OnceLock;
 
-use objc2::encode::{Encode, Encoding};
+use objc2::encode::{Encode, Encoding, RefEncode};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, sel, ClassType};
@@ -23,8 +27,11 @@ const HEIGHT: f64 = 44.0;
 
 // How the bar and its parts are found again in the view tree.
 const BAR_TAG: isize = 0x43_4d_42_31;
-const TITLE_TAG: isize = BAR_TAG + 1;
 const MAYKA_TAG: isize = BAR_TAG + 2;
+
+/// A pill's height and least width, and its gap to the screen's edge.
+const PILL: f64 = 38.0;
+const EDGE: f64 = 12.0;
 
 /// The app the buttons act on; they are pressed long after the bar is made.
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -36,6 +43,37 @@ struct EdgeInsets {
     left: f64,
     bottom: f64,
     right: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+// SAFETY: CoreGraphics' CGRect is a CGPoint and a CGSize, two CGFloats each.
+unsafe impl Encode for Rect {
+    const ENCODING: Encoding = Encoding::Struct(
+        "CGRect",
+        &[
+            Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]),
+            Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]),
+        ],
+    );
+}
+
+/// CoreGraphics' colour, only ever held by pointer.
+#[repr(C)]
+struct CgColor {
+    _private: [u8; 0],
+}
+
+// SAFETY: a CGColorRef is a pointer to the opaque struct CGColor.
+unsafe impl RefEncode for CgColor {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
 }
 
 // SAFETY: UIKit's UIEdgeInsets is these four CGFloats, in this order.
@@ -81,9 +119,9 @@ fn buttons() -> *mut AnyObject {
     }) as *mut AnyObject
 }
 
-/// Shows the bar over the main window's page, with the app's name when it
-/// is known and Mayka's button when the page is an app of the user's.
-pub fn show(webview: &tauri::Webview, title: Option<String>, mayka: bool) {
+/// Shows the bar over the main window's page, with Mayka's button when the
+/// page is an app of the user's.
+pub fn show(webview: &tauri::Webview, mayka: bool) {
     let _ = APP.set(webview.app_handle().clone());
     let _ = webview.with_webview(move |platform| {
         let web_view = platform.inner() as *mut AnyObject;
@@ -111,9 +149,6 @@ pub fn show(webview: &tauri::Webview, title: Option<String>, mayka: bool) {
                     &*Retained::as_ptr(&bar)
                 }
             };
-            let label: *mut AnyObject = msg_send![bar, viewWithTag: TITLE_TAG];
-            let text = string(title.as_deref().unwrap_or(""));
-            let _: () = msg_send![label, setText: &*text];
             let button: *mut AnyObject = msg_send![bar, viewWithTag: MAYKA_TAG];
             let _: () = msg_send![button, setHidden: !mayka];
         }
@@ -159,12 +194,8 @@ const LEADING: isize = 5;
 const TRAILING: isize = 6;
 const WIDTH: isize = 7;
 const HEIGHT_OF: isize = 8;
-const CENTER_X: isize = 9;
-const CENTER_Y: isize = 10;
 const NO_ATTRIBUTE: isize = 0;
-const AT_MOST: isize = -1;
 const EQUAL: isize = 0;
-const AT_LEAST: isize = 1;
 
 /// One layout rule: `a.attribute (relation) b.attribute + constant`.
 unsafe fn tie(
@@ -188,31 +219,30 @@ unsafe fn tie(
     let _: () = msg_send![&*rule, setActive: true];
 }
 
-/// A plain button with an SF Symbol, in the text's colour.
-unsafe fn button(
-    symbol: &str,
-    title: Option<&str>,
-    says: &str,
-    action: objc2::runtime::Sel,
-) -> Retained<AnyObject> {
-    let look: Retained<AnyObject> =
-        msg_send![class!(UIButtonConfiguration), plainButtonConfiguration];
+/// A round glass button with an SF Symbol: the system's own glass where it
+/// has it (iOS 26), a grey pill before that.
+unsafe fn pill(symbol: &str, says: &str, action: objc2::runtime::Sel) -> Retained<AnyObject> {
+    let configuration = class!(UIButtonConfiguration);
+    let glass: bool = msg_send![configuration, respondsToSelector: sel!(glassButtonConfiguration)];
+    let look: Retained<AnyObject> = if glass {
+        msg_send![configuration, glassButtonConfiguration]
+    } else {
+        msg_send![configuration, grayButtonConfiguration]
+    };
+    // A capsule, which at this size is a circle.
+    let _: () = msg_send![&*look, setCornerStyle: 4isize];
     let image: Option<Retained<AnyObject>> =
         msg_send![class!(UIImage), systemImageNamed: &*string(symbol)];
     if let Some(image) = image {
         let _: () = msg_send![&*look, setImage: &*image];
     }
-    // 17 points, semibold: a navigation bar's symbols.
+    // 16 points, semibold.
     let weight: Retained<AnyObject> = msg_send![
         class!(UIImageSymbolConfiguration),
-        configurationWithPointSize: 17.0f64,
+        configurationWithPointSize: 16.0f64,
         weight: 6isize,
     ];
     let _: () = msg_send![&*look, setPreferredSymbolConfigurationForImage: &*weight];
-    if let Some(title) = title {
-        let _: () = msg_send![&*look, setTitle: &*string(title)];
-        let _: () = msg_send![&*look, setImagePadding: 3.0f64];
-    }
     let colour: Retained<AnyObject> = msg_send![class!(UIColor), labelColor];
     let _: () = msg_send![&*look, setBaseForegroundColor: &*colour];
     let none: Option<&AnyObject> = None;
@@ -227,16 +257,56 @@ unsafe fn button(
         action: action,
         forControlEvents: 1usize << 6,
     ];
+    tie(&button, WIDTH, EQUAL, None, NO_ATTRIBUTE, PILL);
+    tie(&button, HEIGHT_OF, EQUAL, None, NO_ATTRIBUTE, PILL);
     button
+}
+
+/// The frost behind the pills: a thin blur of what is under it, whole at the
+/// top of the screen and gone by the bar's lower edge. `width` and `height`
+/// are the bar's, which a mask has to be told.
+unsafe fn frost(width: f64, height: f64) -> Retained<AnyObject> {
+    // The thinnest of the system's materials; it follows light and dark.
+    let material: Retained<AnyObject> = msg_send![class!(UIBlurEffect), effectWithStyle: 6isize];
+    let frost: Retained<AnyObject> = msg_send![class!(UIVisualEffectView), new];
+    let _: () = msg_send![&*frost, setEffect: &*material];
+    let _: () = msg_send![&*frost, setUserInteractionEnabled: false];
+    let _: () = msg_send![&*frost, setTranslatesAutoresizingMaskIntoConstraints: false];
+
+    let frame = Rect {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    let fade: Retained<AnyObject> = msg_send![class!(CAGradientLayer), layer];
+    let _: () = msg_send![&*fade, setFrame: frame];
+    let colours: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
+    let stops: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
+    // Whole over the status bar, thinning across the pills, gone below.
+    for (alpha, stop) in [(1.0f64, 0.0f64), (1.0, 0.45), (0.0, 1.0)] {
+        let colour: Retained<AnyObject> =
+            msg_send![class!(UIColor), colorWithWhite: 0.0f64, alpha: alpha];
+        let colour: *const CgColor = msg_send![&*colour, CGColor];
+        let _: () = msg_send![&*colours, addObject: colour as *const AnyObject];
+        let stop: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: stop];
+        let _: () = msg_send![&*stops, addObject: &*stop];
+    }
+    let _: () = msg_send![&*fade, setColors: &*colours];
+    let _: () = msg_send![&*fade, setLocations: &*stops];
+    let mask: Retained<AnyObject> = msg_send![class!(UIView), new];
+    let _: () = msg_send![&*mask, setFrame: frame];
+    let layer: Retained<AnyObject> = msg_send![&*mask, layer];
+    let _: () = msg_send![&*layer, addSublayer: &*fade];
+    let _: () = msg_send![&*frost, setMaskView: &*mask];
+    frost
 }
 
 /// Builds the bar and lays it over the top of `root`, down to the edge of
 /// the safe area (which the caller then moves down by the bar's height).
 unsafe fn build(root: &AnyObject) -> Retained<AnyObject> {
-    // The material of the system's own bars; it follows light and dark.
-    let material: Retained<AnyObject> = msg_send![class!(UIBlurEffect), effectWithStyle: 10isize];
-    let bar: Retained<AnyObject> = msg_send![class!(UIVisualEffectView), new];
-    let _: () = msg_send![&*bar, setEffect: &*material];
+    // The bar itself is clear: the frost and the pills are laid in it.
+    let bar: Retained<AnyObject> = msg_send![class!(UIView), new];
     let _: () = msg_send![&*bar, setTag: BAR_TAG];
     let _: () = msg_send![&*bar, setTranslatesAutoresizingMaskIntoConstraints: false];
     let _: () = msg_send![root, addSubview: &*bar];
@@ -246,67 +316,31 @@ unsafe fn build(root: &AnyObject) -> Retained<AnyObject> {
     tie(&bar, TRAILING, EQUAL, Some(root), TRAILING, 0.0);
     tie(&bar, BOTTOM, EQUAL, Some(&safe), TOP, 0.0);
 
-    let content: Retained<AnyObject> = msg_send![&*bar, contentView];
+    // The bar's size once the safe area has moved down: the screen's width,
+    // and the status bar's height with the row's.
+    let bounds: Rect = msg_send![root, bounds];
+    let insets: EdgeInsets = msg_send![root, safeAreaInsets];
+    let frost = frost(bounds.width, insets.top + HEIGHT);
+    let _: () = msg_send![&*bar, addSubview: &*frost];
+    tie(&frost, TOP, EQUAL, Some(&bar), TOP, 0.0);
+    tie(&frost, LEADING, EQUAL, Some(&bar), LEADING, 0.0);
+    tie(&frost, TRAILING, EQUAL, Some(&bar), TRAILING, 0.0);
+    tie(&frost, BOTTOM, EQUAL, Some(&bar), BOTTOM, 0.0);
+
     // Clear of a notch when the phone lies on its side.
-    let sides: Retained<AnyObject> = msg_send![&*content, safeAreaLayoutGuide];
+    let sides: Retained<AnyObject> = msg_send![&*bar, safeAreaLayoutGuide];
+    let lift = -(HEIGHT - PILL) / 2.0;
 
-    let back = button(
-        "chevron.backward",
-        Some("Apps"),
-        "Back to the apps",
-        sel!(back:),
-    );
-    let _: () = msg_send![&*content, addSubview: &*back];
-    tie(&back, LEADING, EQUAL, Some(&sides), LEADING, 4.0);
-    tie(&back, BOTTOM, EQUAL, Some(&content), BOTTOM, 0.0);
-    tie(&back, HEIGHT_OF, EQUAL, None, NO_ATTRIBUTE, HEIGHT);
+    let back = pill("chevron.backward", "Back to the apps", sel!(back:));
+    let _: () = msg_send![&*bar, addSubview: &*back];
+    tie(&back, LEADING, EQUAL, Some(&sides), LEADING, EDGE);
+    tie(&back, BOTTOM, EQUAL, Some(&bar), BOTTOM, lift);
 
-    let mayka = button("sparkles", None, "Mayka", sel!(mayka:));
+    let mayka = pill("sparkles", "Mayka", sel!(mayka:));
     let _: () = msg_send![&*mayka, setTag: MAYKA_TAG];
-    let _: () = msg_send![&*content, addSubview: &*mayka];
-    tie(&mayka, TRAILING, EQUAL, Some(&sides), TRAILING, -4.0);
-    tie(&mayka, BOTTOM, EQUAL, Some(&content), BOTTOM, 0.0);
-    tie(&mayka, HEIGHT_OF, EQUAL, None, NO_ATTRIBUTE, HEIGHT);
-    tie(&mayka, WIDTH, AT_LEAST, None, NO_ATTRIBUTE, HEIGHT);
-
-    let title: Retained<AnyObject> = msg_send![class!(UILabel), new];
-    let _: () = msg_send![&*title, setTag: TITLE_TAG];
-    // Semibold, as a navigation bar's title.
-    let font: Retained<AnyObject> =
-        msg_send![class!(UIFont), systemFontOfSize: 17.0f64, weight: 0.3f64];
-    let _: () = msg_send![&*title, setFont: &*font];
-    let colour: Retained<AnyObject> = msg_send![class!(UIColor), labelColor];
-    let _: () = msg_send![&*title, setTextColor: &*colour];
-    let _: () = msg_send![&*title, setTextAlignment: 1isize];
-    let _: () = msg_send![&*title, setTranslatesAutoresizingMaskIntoConstraints: false];
-    // A long name is cut short before it pushes a button.
-    let _: () =
-        msg_send![&*title, setContentCompressionResistancePriority: 250.0f32, forAxis: 0isize];
-    let _: () = msg_send![&*content, addSubview: &*title];
-    tie(&title, CENTER_X, EQUAL, Some(&content), CENTER_X, 0.0);
-    tie(&title, CENTER_Y, EQUAL, Some(&back), CENTER_Y, 0.0);
-    tie(&title, LEADING, AT_LEAST, Some(&back), TRAILING, 8.0);
-    tie(&title, TRAILING, AT_MOST, Some(&mayka), LEADING, -8.0);
-
-    // A hairline where the bar ends and the page begins.
-    let line: Retained<AnyObject> = msg_send![class!(UIView), new];
-    let colour: Retained<AnyObject> = msg_send![class!(UIColor), separatorColor];
-    let _: () = msg_send![&*line, setBackgroundColor: &*colour];
-    let _: () = msg_send![&*line, setTranslatesAutoresizingMaskIntoConstraints: false];
-    let _: () = msg_send![&*content, addSubview: &*line];
-    let traits: Retained<AnyObject> = msg_send![root, traitCollection];
-    let scale: f64 = msg_send![&*traits, displayScale];
-    tie(&line, LEADING, EQUAL, Some(&content), LEADING, 0.0);
-    tie(&line, TRAILING, EQUAL, Some(&content), TRAILING, 0.0);
-    tie(&line, BOTTOM, EQUAL, Some(&content), BOTTOM, 0.0);
-    tie(
-        &line,
-        HEIGHT_OF,
-        EQUAL,
-        None,
-        NO_ATTRIBUTE,
-        1.0 / scale.max(1.0),
-    );
+    let _: () = msg_send![&*bar, addSubview: &*mayka];
+    tie(&mayka, TRAILING, EQUAL, Some(&sides), TRAILING, -EDGE);
+    tie(&mayka, BOTTOM, EQUAL, Some(&bar), BOTTOM, lift);
 
     bar
 }
