@@ -46,8 +46,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSResponder", "NSWindow"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 
-# The iPhone keyboard's form bar (keyboard_ios.rs).
+# The iPhone keyboard's form bar (keyboard_ios.rs) and the bar over an app
+# (app_bar_ios.rs).
 [target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
