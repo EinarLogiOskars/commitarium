@@ -204,7 +204,17 @@ fn open_live_in_main(app: &AppHandle, address: Url, project_id: &str) -> Result<
     // An iPhone keeps Commitarium where it is and lays the app over it.
     #[cfg(target_os = "ios")]
     {
-        crate::app_layer_ios::open(app, &address, project_id)
+        crate::app_layer_ios::open(app, &address, project_id)?;
+        // Opened from one of the app's other pages (the wait for it to go
+        // live): Commitarium itself goes under the layer, since it is what
+        // draws Mayka's chat and what the way back shows.
+        let main = app
+            .get_webview_window("main")
+            .ok_or("the main window is gone")?;
+        if main.url().is_ok_and(|url| !is_commitarium(&url)) {
+            main.navigate(way_back(app)?).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -443,6 +453,10 @@ pub(crate) fn page_loaded(webview: &tauri::Webview, url: &Url) {
         crate::app_bar_ios::show(webview, mayka);
     } else {
         crate::app_bar_ios::hide(webview);
+        // Commitarium's own page, loaded again under an app's layer.
+        if is_commitarium(url) && crate::app_layer_ios::shows().is_some() {
+            crate::app_layer_ios::settle(app);
+        }
     }
     #[cfg(target_os = "android")]
     if away {

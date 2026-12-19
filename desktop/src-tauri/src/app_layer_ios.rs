@@ -17,9 +17,10 @@
 //! so a sign-in at the server's front door holds in both.
 
 use std::ffi::CString;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use block2::Block;
 use block2::RcBlock;
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
@@ -35,6 +36,10 @@ static LAYER: AtomicUsize = AtomicUsize::new(0);
 
 /// The project whose app the layer shows, for any thread to ask.
 static SHOWS: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether Commitarium's web view is over the app, showing Mayka's chat
+/// (main thread only).
+static CHAT_OVER: AtomicBool = AtomicBool::new(false);
 
 /// How long Commitarium's web view takes to slide over the app or away.
 pub(crate) const SLIDE: f64 = 0.32;
@@ -94,15 +99,65 @@ define_class!(
             unsafe {
                 if let (Some(web_view), Some(action)) = (web_view.as_ref(), action.as_ref()) {
                     let request: *mut AnyObject = msg_send![action, request];
-                    if !request.is_null() {
+                    // Only a real page: an empty window a script opens to
+                    // fill in later would leave the app for a blank one.
+                    if !request.is_null() && is_web_page(request) {
                         let _: *mut AnyObject = msg_send![web_view, loadRequest: request];
                     }
                 }
             }
             std::ptr::null_mut()
         }
+
+        /// The app may use the camera and the microphone once iOS itself
+        /// has let Commitarium, as in Commitarium's own web view.
+        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+        fn capture(
+            &self,
+            _web_view: *mut AnyObject,
+            _origin: *mut AnyObject,
+            _frame: *mut AnyObject,
+            _kind: isize,
+            decide: &Block<dyn Fn(isize)>,
+        ) {
+            // WKPermissionDecisionGrant.
+            decide.call((1,));
+        }
+
+        /// iOS stopped the app's page to free memory: load it again, as
+        /// Commitarium's own web view is.
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn stopped(&self, web_view: *mut AnyObject) {
+            // SAFETY: WebKit hands its own web view.
+            unsafe {
+                if let Some(web_view) = web_view.as_ref() {
+                    let _: *mut AnyObject = msg_send![web_view, reload];
+                }
+            }
+        }
     }
 );
+
+/// Whether a request is for a page on the web.
+unsafe fn is_web_page(request: *mut AnyObject) -> bool {
+    let url: *mut AnyObject = msg_send![request, URL];
+    if url.is_null() {
+        return false;
+    }
+    let scheme: *mut AnyObject = msg_send![url, scheme];
+    if scheme.is_null() {
+        return false;
+    }
+    let text: *const std::ffi::c_char = msg_send![scheme, UTF8String];
+    !text.is_null()
+        && matches!(
+            std::ffi::CStr::from_ptr(text)
+                .to_bytes()
+                .to_ascii_lowercase()
+                .as_slice(),
+            b"http" | b"https"
+        )
+}
 
 /// A web view does not keep its delegate alive, so the one there is lives as
 /// long as the app.
@@ -165,7 +220,12 @@ pub(crate) fn open(app: &AppHandle, address: &Url, project_id: &str) -> Result<(
             let _: () = msg_send![view, setBackgroundColor: &*background];
 
             let configuration: Retained<AnyObject> = msg_send![class!(WKWebViewConfiguration), new];
+            // As Commitarium's own web view is set up, so an app behaves the
+            // same in the layer: media plays in place and without a tap,
+            // and the page does not bounce past its ends.
             let _: () = msg_send![&*configuration, setAllowsInlineMediaPlayback: true];
+            let _: () =
+                msg_send![&*configuration, setMediaTypesRequiringUserActionForPlayback: 0usize];
             let page: Retained<AnyObject> = msg_send![
                 msg_send![class!(WKWebView), alloc],
                 initWithFrame: bounds,
@@ -173,6 +233,18 @@ pub(crate) fn open(app: &AppHandle, address: &Url, project_id: &str) -> Result<(
             ];
             let _: () = msg_send![&*page, setAutoresizingMask: FILLS];
             let _: () = msg_send![&*page, setUIDelegate: opens()];
+            let _: () = msg_send![&*page, setNavigationDelegate: opens()];
+            let scroll: *mut AnyObject = msg_send![&*page, scrollView];
+            if !scroll.is_null() {
+                let _: () = msg_send![scroll, setBounces: false];
+            }
+            #[cfg(debug_assertions)]
+            {
+                let can: bool = msg_send![&*page, respondsToSelector: objc2::sel!(setInspectable:)];
+                if can {
+                    let _: () = msg_send![&*page, setInspectable: true];
+                }
+            }
             let _: () = msg_send![view, addSubview: &*page];
 
             // Above Commitarium's own web view, which stays as it is.
@@ -217,7 +289,13 @@ pub(crate) fn close(app: &AppHandle) {
 /// Removes the layer's views and gives Commitarium's web view its place
 /// back, wherever a slide had left it.
 unsafe fn take_away(root: &AnyObject, web_view: &AnyObject) {
+    // A slide still under way ends here.
+    let sliding: *mut AnyObject = msg_send![web_view, layer];
+    if !sliding.is_null() {
+        let _: () = msg_send![sliding, removeAllAnimations];
+    }
     let _: () = msg_send![web_view, setTransform: moved(0.0)];
+    CHAT_OVER.store(false, Ordering::Relaxed);
     let child = LAYER.swap(0, Ordering::Relaxed) as *mut AnyObject;
     let Some(child) = Retained::from_raw(child) else {
         return;
@@ -241,7 +319,8 @@ pub(crate) fn slide_in(app: &AppHandle) {
         // SAFETY: on the main thread, with live UIKit objects; the web view
         // outlives the animation, as the window does.
         unsafe {
-            if LAYER.load(Ordering::Relaxed) == 0 {
+            // Asked twice, it is over the app already.
+            if LAYER.load(Ordering::Relaxed) == 0 || CHAT_OVER.swap(true, Ordering::Relaxed) {
                 return;
             }
             let bounds: Rect = msg_send![root, bounds];
@@ -280,9 +359,14 @@ pub(crate) fn slide_out(app: &AppHandle) {
             let leave = RcBlock::new(move || {
                 let _: () = msg_send![sliding as *mut AnyObject, setTransform: moved(bounds.width)];
             });
+            CHAT_OVER.store(false, Ordering::Relaxed);
             let left = RcBlock::new(move |_finished: Bool| {
                 // The app in front again, and Commitarium back in its place
-                // under it. A layer closed meanwhile has already done both.
+                // under it. A layer closed meanwhile has already done both,
+                // and a chat asked for again meanwhile stays over the app.
+                if CHAT_OVER.load(Ordering::Relaxed) {
+                    return;
+                }
                 let layer = LAYER.load(Ordering::Relaxed) as *mut AnyObject;
                 if let Some(layer) = layer.as_ref() {
                     let view: *mut AnyObject = msg_send![layer, view];
@@ -300,6 +384,31 @@ pub(crate) fn slide_out(app: &AppHandle) {
                 animations: &*leave,
                 completion: &*left,
             ];
+        }
+    });
+}
+
+/// Commitarium's own page loaded again under the layer (iOS stopped it to
+/// free memory, say): whatever chat it showed is gone with it, so the app is
+/// in front again and the page back in its place under it.
+pub(crate) fn settle(app: &AppHandle) {
+    on_main(app, |root, web_view, _| {
+        // SAFETY: on the main thread, with live UIKit objects.
+        unsafe {
+            let layer = LAYER.load(Ordering::Relaxed) as *mut AnyObject;
+            let Some(layer) = layer.as_ref() else {
+                return;
+            };
+            let sliding: *mut AnyObject = msg_send![web_view, layer];
+            if !sliding.is_null() {
+                let _: () = msg_send![sliding, removeAllAnimations];
+            }
+            let _: () = msg_send![web_view, setTransform: moved(0.0)];
+            CHAT_OVER.store(false, Ordering::Relaxed);
+            let view: *mut AnyObject = msg_send![layer, view];
+            if !view.is_null() {
+                let _: () = msg_send![root, bringSubviewToFront: view];
+            }
         }
     });
 }

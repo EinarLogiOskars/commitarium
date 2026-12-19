@@ -8,6 +8,7 @@ import {
   onPreviewStatusChanged,
   appChatHidden,
   appChatShown,
+  onAppChatAsked,
   openAppWindow,
   realApp as readRealApp,
   startPreview,
@@ -451,7 +452,7 @@ export function AppChat({
   // An app that cannot open again (taken down meanwhile) leaves for the apps.
   const backToApp = () =>
     layered
-      ? void appChatHidden().finally(layered.onClosed)
+      ? void closeKeyboard().then(appChatHidden).finally(layered.onClosed)
       : void openAppWindow(projectId, name).catch(() => leaveAppPage());
   const toApps = () => void leaveAppPage().finally(() => layered?.onClosed());
   // The phone's own look and keyboard handling, as in the main window; the
@@ -478,6 +479,34 @@ export function AppChat({
         docked={false}
       />
     </div>
+  );
+}
+
+/** Lets go of the box being typed in, so the keyboard is down before the
+ * chat slides away and never hangs over the app. */
+async function closeKeyboard() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+/** Mayka's chat about the app in the layer over Commitarium's own page
+ * (iPhone), drawn when her button in the layer's bar asks for it. Each
+ * asking counts, so a chat asked for again is drawn and slid in again even
+ * for the same app. */
+export function AppChatLayer() {
+  const [chat, setChat] = useState<{ project: string; asked: number } | null>(null);
+  useEffect(() => {
+    const listener = onAppChatAsked((project) =>
+      setChat((was) => ({ project, asked: (was?.asked ?? 0) + 1 })),
+    );
+    return () => void listener.then((unlisten) => unlisten());
+  }, []);
+  if (!chat) return null;
+  return (
+    <AppChat
+      key={chat.asked}
+      projectId={chat.project}
+      layered={{ onClosed: () => setChat(null) }}
+    />
   );
 }
 

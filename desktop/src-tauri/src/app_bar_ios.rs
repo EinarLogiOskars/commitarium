@@ -31,6 +31,7 @@ pub(crate) const HEIGHT: f64 = 44.0;
 // How the bar and its parts are found again in the view tree.
 const BAR_TAG: isize = 0x43_4d_42_31;
 const MAYKA_TAG: isize = BAR_TAG + 2;
+const LAYER_BAR_TAG: isize = BAR_TAG + 3;
 
 /// A pill's height and least width, and its gap to the screen's edge.
 const PILL: f64 = 38.0;
@@ -173,6 +174,9 @@ pub fn show(webview: &tauri::Webview, mayka: bool) {
 /// app_layer_ios.rs), whose safe area already has room for it.
 pub(crate) unsafe fn attach(root: &AnyObject, mayka: bool) {
     let bar = build(root);
+    // A tag of its own: `show` and `hide` look for the main window's bar
+    // through every view under the root, this one's view included.
+    let _: () = msg_send![&*bar, setTag: LAYER_BAR_TAG];
     let button: *mut AnyObject = msg_send![&*bar, viewWithTag: MAYKA_TAG];
     let _: () = msg_send![button, setHidden: !mayka];
 }
