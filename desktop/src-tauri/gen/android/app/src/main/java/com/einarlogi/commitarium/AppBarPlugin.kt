@@ -12,6 +12,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
+import android.webkit.GeolocationPermissions
+import android.webkit.MimeTypeMap
+import android.webkit.WebResourceRequest
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
@@ -68,13 +73,28 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
     private var files: ValueCallback<Array<Uri>>? = null
     private var chooser: ActivityResultLauncher<Intent>? = null
 
-    /** The phone's back goes back inside the app, and from its first page
-     * back to Commitarium. */
+    /** The phone's back closes Mayka's chat over the app; otherwise it goes
+     * back inside the app, and from its first page back to Commitarium. */
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             val page = page ?: return
-            if (page.canGoBack()) page.goBack() else shown?.taps?.send(JSObject().put("pill", "back"))
+            when {
+                chatOver -> shown?.taps?.send(JSObject().put("pill", "chat-back"))
+                page.canGoBack() -> page.goBack()
+                else -> shown?.taps?.send(JSObject().put("pill", "back"))
+            }
         }
+    }
+
+    /** The app's page rests with Commitarium, as Commitarium's own does. */
+    override fun onPause() {
+        super.onPause()
+        page?.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        page?.onResume()
     }
 
     override fun load(webView: WebView) {
@@ -85,13 +105,31 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
         main = view
         (activity as? ComponentActivity)?.let { owner ->
             owner.onBackPressedDispatcher.addCallback(back)
+            // The last one added is asked first, and Tauri adds its own
+            // again each time the app comes forward: so does this one,
+            // after it.
+            owner.lifecycle.addObserver(
+                LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_START) {
+                        owner.window.decorView.post {
+                            back.remove()
+                            owner.onBackPressedDispatcher.addCallback(back)
+                        }
+                    }
+                },
+            )
             chooser = owner.activityResultRegistry.register(
                 "app-layer-files",
                 ActivityResultContracts.StartActivityForResult(),
             ) { result ->
-                files?.onReceiveValue(
-                    WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data),
-                )
+                // Several files chosen come as clip data.
+                val clip = result.data?.clipData
+                val chosen = if (result.resultCode == Activity.RESULT_OK && clip != null) {
+                    Array(clip.itemCount) { clip.getItemAt(it).uri }
+                } else {
+                    WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+                }
+                files?.onReceiveValue(chosen)
                 files = null
             }
         }
@@ -110,8 +148,27 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
             web.settings.javaScriptEnabled = true
             web.settings.domStorageEnabled = true
             web.settings.mediaPlaybackRequiresUserGesture = false
-            web.webViewClient = WebViewClient()
+            web.webViewClient = object : WebViewClient() {
+                // A link to mail, the phone or a map opens where the phone
+                // opens those; pages stay in the layer.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val scheme = request.url.scheme ?: return false
+                    if (scheme == "http" || scheme == "https") return false
+                    try {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                    } catch (_: Exception) {
+                    }
+                    return true
+                }
+            }
             web.webChromeClient = object : WebChromeClient() {
+                // Commitarium may not ask the phone where it is, so no app
+                // in it may: the answer is no, at once.
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String,
+                    callback: GeolocationPermissions.Callback,
+                ) = callback.invoke(origin, false, false)
+
                 override fun onShowFileChooser(
                     view: WebView,
                     callback: ValueCallback<Array<Uri>>,
@@ -121,7 +178,7 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
                     files?.onReceiveValue(null)
                     files = callback
                     return try {
-                        chooser.launch(params.createIntent())
+                        chooser.launch(picker(params))
                         true
                     } catch (_: Exception) {
                         files = null
@@ -132,15 +189,6 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
             val layer = FrameLayout(activity)
             layer.setBackgroundColor(if (night()) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
             layer.addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            // Where Commitarium's own view is, system bars and keyboard too.
-            ViewCompat.setOnApplyWindowInsetsListener(layer) { view, insets ->
-                val own = main
-                if (own != null) {
-                    view.setPadding(own.paddingLeft, own.paddingTop, own.paddingRight, own.paddingBottom)
-                }
-                insets
-            }
-            main?.let { layer.fitsSystemWindows = it.fitsSystemWindows }
             root.addView(
                 layer,
                 FrameLayout.LayoutParams(
@@ -174,7 +222,6 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
             val main = main
             if (layer != null && main != null && !chatOver) {
                 chatOver = true
-                back.isEnabled = false
                 main.animate().cancel()
                 main.translationX = main.width.toFloat()
                 main.bringToFront()
@@ -191,7 +238,6 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
             val main = main
             if (layer != null && main != null && chatOver) {
                 chatOver = false
-                back.isEnabled = true
                 main.animate().translationX(main.width.toFloat()).setDuration(SLIDE)
                     .withEndAction { if (!chatOver) settle() }.start()
             }
@@ -321,6 +367,27 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
         button.contentDescription = label
         button.setOnClickListener { shown?.taps?.send(JSObject().put("pill", tap)) }
         return button
+    }
+
+    /** The picker for a page's file input: the kinds it accepts, a file
+     * ending given as its kind, and several files where it takes them. */
+    private fun picker(params: WebChromeClient.FileChooserParams): Intent {
+        val kinds = params.acceptTypes.mapNotNull { kind ->
+            val kind = kind.trim()
+            when {
+                kind.isEmpty() -> null
+                kind.startsWith(".") -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(kind.substring(1))
+                else -> kind
+            }
+        }.distinct()
+        val intent = Intent(Intent.ACTION_GET_CONTENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = if (kinds.size == 1) kinds[0] else "*/*"
+        if (kinds.size > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, kinds.toTypedArray())
+        if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        return intent
     }
 
     private fun night() = activity.resources.configuration.uiMode and

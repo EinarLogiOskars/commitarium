@@ -216,21 +216,6 @@ fn open_live_in_main(app: &AppHandle, address: Url, project_id: &str) -> Result<
         }
         Ok(())
     }
-    #[cfg(not(mobile))]
-    {
-        let main = app
-            .get_webview_window("main")
-            .ok_or("the main window is gone")?;
-        hold_way_back(app, &main);
-        show_app(
-            app,
-            Some(ShownApp {
-                project_id: project_id.to_string(),
-                origin: address.origin().ascii_serialization(),
-            }),
-        );
-        main.navigate(address).map_err(|e| e.to_string())
-    }
 }
 
 #[cfg(target_os = "android")]
@@ -242,6 +227,14 @@ use crate::app_layer_ios as app_layer;
 /// about that app; it answers with `app_chat_shown` once it does.
 #[cfg(mobile)]
 const APP_CHAT: &str = "app-chat";
+
+/// Asks Commitarium's page to close the chat it shows over an app, as its
+/// own way back to the app does (the phone's back, on Android).
+#[cfg(target_os = "android")]
+pub(crate) fn close_app_chat(app: &AppHandle) -> Result<(), String> {
+    use tauri::Emitter;
+    app.emit("app-chat-back", ()).map_err(|e| e.to_string())
+}
 
 /// Commitarium shows Mayka's chat about the app in the layer over it: its
 /// web view slides in over the app.

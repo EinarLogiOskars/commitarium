@@ -48,6 +48,8 @@ fn tapped(body: InvokeResponseBody) -> tauri::Result<()> {
     tauri::async_runtime::spawn(async move {
         let _ = match tap.pill.as_str() {
             "mayka" => crate::apps::open_mayka_from_app(app),
+            // The phone's back, with Mayka's chat over the app.
+            "chat-back" => crate::apps::close_app_chat(app),
             _ => crate::apps::return_from_app(app),
         };
     });
