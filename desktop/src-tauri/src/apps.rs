@@ -254,7 +254,6 @@ fn held_theme(app: &AppHandle) -> Option<String> {
 
 #[cfg(mobile)]
 #[derive(Clone)]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 struct ShownApp {
     project_id: String,
     /// The app's own origin: a page anywhere else is not the app.
@@ -271,7 +270,7 @@ fn show_app(app: &AppHandle, shown: Option<ShownApp>) {
 }
 
 /// The app the main window shows at its own address, if any.
-#[cfg(target_os = "ios")]
+#[cfg(mobile)]
 fn shown_app(app: &AppHandle) -> Option<ShownApp> {
     app.try_state::<BackFromApp>()
         .and_then(|away| away.0.lock().ok().and_then(|away| away.app.clone()))
@@ -280,7 +279,7 @@ fn shown_app(app: &AppHandle) -> Option<ShownApp> {
 /// Mayka's button in the bar over a deployed app: the main window goes to
 /// Commitarium's page for that app, showing her chat about it. Closing the
 /// chat opens the app again.
-#[cfg(target_os = "ios")]
+#[cfg(mobile)]
 pub(crate) fn open_mayka_from_app(app: &AppHandle) -> Result<(), String> {
     let shown = shown_app(app).ok_or("no app is open")?;
     open_in_main(app, &shown.project_id, "chat")
@@ -380,99 +379,32 @@ fn way_back(app: &AppHandle) -> Result<Url, String> {
 /// On an iPhone that is Commitarium's own bar above the page, with Mayka's
 /// button when the page is an app of the user's (app_bar_ios.rs). It is
 /// decided as the page starts to show, so the bar comes and goes with the
-/// page, and the page gets nothing. Android still lays a button over the
-/// loaded page; the button only navigates.
+/// page, and the page gets nothing. Android lays the same two pills over
+/// the page, without the bar behind them (app_bar_android.rs).
 #[cfg(mobile)]
-pub(crate) fn page_loaded(
-    webview: &tauri::Webview,
-    url: &Url,
-    event: tauri::webview::PageLoadEvent,
-) {
+pub(crate) fn page_loaded(webview: &tauri::Webview, url: &Url) {
     if webview.label() != "main" {
         return;
     }
     let app = webview.app_handle();
     let away = !is_commitarium(url) && !is_app_page(app, url);
+    // Mayka's button only over the app itself: a page it led to elsewhere
+    // gets the plain bar.
+    let mayka = away
+        && shown_app(app).is_some_and(|shown| shown.origin == url.origin().ascii_serialization());
     #[cfg(target_os = "ios")]
-    {
-        let _ = event;
-        if away {
-            // Mayka's button only over the app itself:
-            // a page it led to elsewhere gets the plain bar.
-            let shown =
-                shown_app(app).filter(|shown| shown.origin == url.origin().ascii_serialization());
-            let mayka = shown.is_some();
-            crate::app_bar_ios::show(webview, mayka);
-        } else {
-            crate::app_bar_ios::hide(webview);
-        }
+    if away {
+        crate::app_bar_ios::show(webview, mayka);
+    } else {
+        crate::app_bar_ios::hide(webview);
     }
     #[cfg(target_os = "android")]
-    {
-        if !away || !matches!(event, tauri::webview::PageLoadEvent::Finished) {
-            return;
-        }
-        let Ok(back) = serde_json::to_string(WAY_BACK) else {
-            return;
-        };
-        let _ = webview.eval(format!("({BACK_BUTTON})({back});"));
+    if away {
+        crate::app_bar_android::show(mayka);
+    } else {
+        crate::app_bar_android::hide();
     }
 }
-
-/// Where the button goes: a web page may not open Commitarium's own
-/// address, so it asks for this one, which never loads (`navigating`).
-#[cfg(target_os = "android")]
-const WAY_BACK: &str = "https://way-back.commitarium.invalid/";
-
-/// Whether the main window may go where it is going: a phone's way back is
-/// taken here instead.
-pub(crate) fn navigating(webview: &tauri::Webview, url: &Url) -> bool {
-    #[cfg(target_os = "android")]
-    if webview.label() == "main" && url.as_str() == WAY_BACK {
-        let app = webview.app_handle().clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = return_from_app(&app);
-        });
-        return false;
-    }
-    let _ = (webview, url);
-    true
-}
-
-/// The button back to Commitarium, laid over another page.
-#[cfg(target_os = "android")]
-const BACK_BUTTON: &str = r#"function (back) {
-  if (document.getElementById("commitarium-back")) return;
-  var leave = function () { window.location.href = back; };
-  // Small and up in the corner, where it covers least of the page's own
-  // controls; on an iPhone a swipe in from the left edge goes back too.
-  var button = document.createElement("button");
-  button.id = "commitarium-back";
-  button.setAttribute("aria-label", "Back to Commitarium");
-  button.textContent = "\u2190";
-  button.style.cssText =
-    "position:fixed;z-index:2147483647;left:8px;top:calc(8px + env(safe-area-inset-top));" +
-    "width:34px;height:34px;padding:0;border-radius:999px;border:1px solid rgba(0,0,0,.15);" +
-    "background:rgba(255,255,255,.92);color:#111;font:600 18px/1 -apple-system,system-ui,sans-serif;" +
-    "box-shadow:0 1px 6px rgba(0,0,0,.2)";
-  button.addEventListener("click", leave);
-  document.body.appendChild(button);
-  // Android has its own back gesture there.
-  if (!/iPhone|iPad/.test(navigator.userAgent)) return;
-  var start = null;
-  document.addEventListener("touchstart", function (e) {
-    var t = e.touches[0];
-    start = t && e.touches.length === 1 && t.clientX < 12 ? { x: t.clientX, y: t.clientY } : null;
-  }, { passive: true });
-  document.addEventListener("touchmove", function (e) {
-    var t = e.touches[0];
-    // A page that takes the swipe itself (a side menu, a carousel) keeps it.
-    if (e.defaultPrevented) start = null;
-    if (!start || !t) return;
-    var dx = t.clientX - start.x, dy = Math.abs(t.clientY - start.y);
-    if (dx > 80 && dx > 2 * dy) { start = null; leave(); }
-  }, { passive: true });
-}"#;
 
 /// Leaves an app's page: on a phone the main window goes back to
 /// Commitarium, which reloads with the user's drafts kept; on a computer the
