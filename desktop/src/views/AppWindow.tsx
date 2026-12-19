@@ -9,6 +9,7 @@ import {
   appChatHidden,
   appChatShown,
   onAppChatAsked,
+  onAppChatBack,
   openAppWindow,
   realApp as readRealApp,
   startPreview,
@@ -421,7 +422,7 @@ export function AppWindow({
 /** Mayka's chat about an app, filling the phone's window: where her button
  * in the bar over the deployed app leads (apps.rs).
  *
- * On an iPhone it is drawn by Commitarium's own page, which then slides in
+ * On a phone it is drawn by Commitarium's own page, which then slides in
  * over the app's layer (`layered`): closing the chat slides it away, and the
  * app under it is as the user left it. Elsewhere it is a page of its own,
  * and closing the chat opens the app again. */
@@ -453,6 +454,16 @@ export function AppChat({
     layered
       ? void closeKeyboard().then(appChatHidden).finally(layered.onClosed)
       : void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  // The phone's own back closes the chat as the row's way back does.
+  const closeOnBack = useRef(backToApp);
+  useEffect(() => {
+    closeOnBack.current = backToApp;
+  });
+  useEffect(() => {
+    if (!slides) return;
+    const listener = onAppChatBack(() => closeOnBack.current());
+    return () => void listener.then((unlisten) => unlisten());
+  }, [slides]);
   const toApps = () => void leaveAppPage().finally(() => layered?.onClosed());
   // The phone's own look and keyboard handling, as in the main window; the
   // row above the chat is the way back, since there are no tabs here.
@@ -488,7 +499,7 @@ async function closeKeyboard() {
 }
 
 /** Mayka's chat about the app in the layer over Commitarium's own page
- * (iPhone), drawn when her button in the layer's bar asks for it. Each
+ * (a phone), drawn when her button in the layer's bar asks for it. Each
  * asking counts, so a chat asked for again is drawn and slid in again even
  * for the same app. */
 export function AppChatLayer() {
