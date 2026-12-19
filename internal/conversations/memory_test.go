@@ -263,3 +263,42 @@ func TestSheLooksUpHerMemoryAndChats(t *testing.T) {
 		t.Fatalf("a turn that ended: %v", err)
 	}
 }
+
+// Two chats ready in one scope are read one after the other, the second
+// against the memory the first left.
+func TestTheLibrarianReadsOneChatOfAScopeAtATime(t *testing.T) {
+	state := "## State"
+	service, worker := newChangingService(t, &state)
+	now := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	say(t, service, worker, "Deploy only when I ask.", "msg-1")
+	other, err := service.CreateChat(t.Context(), "prj_test", "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := InChat(t.Context(), other.Chat)
+	if _, err := service.Send(ctx, "prj_test", "Also deploy only when I ask.", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Noted."})
+	if _, err := service.Get(ctx, "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(librarianIdle + time.Minute)
+	puts := len(worker.puts)
+	service.tendLibrary(t.Context(), "prj_test")
+	if len(worker.puts) != puts+1 {
+		t.Fatalf("reads started = %d, want 1", len(worker.puts)-puts)
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
+		Summary: `{"handover": "Deploys wait for the user.", "memories": [{"action": "add", "id": "", "title": "Deploy only when asked", "detail": "", "scope": "here", "about": ""}]}`,
+	})
+	service.tendLibrary(t.Context(), "prj_test")
+	if len(worker.puts) != puts+2 {
+		t.Fatalf("the second chat's read did not start after the first: %d", len(worker.puts)-puts)
+	}
+	if !strings.Contains(worker.puts[len(worker.puts)-1].Instructions, "Deploy only when asked") {
+		t.Fatal("the second read does not see the first's memory")
+	}
+}
