@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod app_bar_android;
 #[cfg(target_os = "ios")]
 mod app_bar_ios;
 mod app_pages;
@@ -62,6 +64,9 @@ pub fn run() {
     // Android keeps the device key with its Keystore (M7).
     #[cfg(target_os = "android")]
     let builder = builder.plugin(device_key_android::init());
+    // And lays its bar over an app's own page.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(app_bar_android::init());
     builder
         .manage(desktop_services::ExitCoordinator::default())
         .manage(desktop_services::NotificationCoordinator::default())
