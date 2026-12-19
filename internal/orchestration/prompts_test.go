@@ -327,6 +327,18 @@ func TestBriefsCheckWebChangesInABrowser(t *testing.T) {
 	}
 }
 
+// The builder keeps the app's sample data showing what it adds; the brief
+// names the variable the host sets on a test copy.
+func TestTheBuilderKeepsSampleDataCurrent(t *testing.T) {
+	if !strings.Contains(browserCheckImplement, SampleDataVariable+"=1") ||
+		!strings.Contains(browserCheckImplement, "the real app is never told") {
+		t.Fatal("the implementation brief does not ask for sample data")
+	}
+	if strings.Contains(browserCheckReview, SampleDataVariable) {
+		t.Fatal("the review brief asks for sample data")
+	}
+}
+
 // Agents build to the project's design brief and keep it true, and review
 // holds the screens to it (APP_DESIGN_PLAN.md).
 func TestAgentsBuildToTheDesignBrief(t *testing.T) {

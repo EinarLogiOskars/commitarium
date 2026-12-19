@@ -120,3 +120,7 @@ otherwise. Write down for each: pass or fail, and her words when it failed.
     the brief as well as the screens, so the next work order keeps to it.
 35. **Research freely.** She uses research whenever an outside look helps
     (how other apps do it, their reviews, a library), not only for facts.
+36. **She looks.** After a batch of screen work has merged, and before she
+    says a new app is ready, she sends a helper to a test copy filled with
+    sample data: every screen and state, phone width, light and dark,
+    against the brief. Breaks become work orders; a clean check is silent.

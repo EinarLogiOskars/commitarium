@@ -91,7 +91,22 @@ const browserCheckHow = "start the app's dev server inside this container bound 
 
 const browserCheckImplement = "When the change is something a user sees in a web app, look at it in a " +
 	"browser before you call it done: " + browserCheckHow + "Hold what you see to the design brief, when " +
-	"the project has one, at a phone's width as well as a computer's. Say in your summary what you checked and what you saw. "
+	"the project has one, at a phone's width as well as a computer's. Say in your summary what you checked and what you saw. " +
+	sampleDataKeep
+
+// sampleDataKeep keeps a test copy worth looking at (APP_DESIGN_PLAN.md,
+// the look check): the app's own sample data shows every state its screens
+// have, so a check of the look sees them.
+const sampleDataKeep = "A test copy of the app is told " + SampleDataVariable + "=1, and the app then fills an " +
+	"empty store with made-up sample data; the real app is never told. When the change adds a screen, or a " +
+	"state a screen can be in, make that sample data show it (add the sample data if the app has none yet), " +
+	"with dates worked out from today; in an app with sign-in it belongs to the test accounts. Set the " +
+	"variable in the command's environment when you start the app here to look, never in a compose file or " +
+	"a Dockerfile: Commitarium sets it on a test copy itself. "
+
+// SampleDataVariable is set to 1 in every container of a test copy; the
+// host sets it (preview_compose.rs).
+const SampleDataVariable = "COMMITARIUM_SAMPLE_DATA"
 
 const browserCheckReview = "When the change is something a user sees in a web app, check what the plan " +
 	"promised in a browser: " + browserCheckHow + "When the project has a design brief (" +
