@@ -190,7 +190,7 @@ func (api *API) applyDeleteWorkspace(w http.ResponseWriter, r *http.Request, sco
 // stays where it is, with the card applied: the workspace exists either way.
 func (api *API) followIntoWorkspace(ctx context.Context, action conversations.Action, groupID string) (conversations.Conversation, bool) {
 	mover, ok := api.conversations.(chatMover)
-	if !ok || action.Chat == "" {
+	if !ok || action.Chat == "" || action.Chat == conversations.OwnChat {
 		return conversations.Conversation{}, false
 	}
 	moved, err := mover.MoveChat(conversations.InChat(ctx, ""), conversations.TopLevel, action.Chat, groupID)

@@ -47,7 +47,7 @@ func (service *Service) SearchChats(ctx context.Context, query string) ([]ChatMa
 		if err != nil {
 			continue
 		}
-		for _, chat := range chats {
+		for _, chat := range listed(chats) {
 			if chat.Archived {
 				continue
 			}

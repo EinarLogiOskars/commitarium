@@ -41,6 +41,8 @@ func (api *API) registerChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+chat+"/actions/{actionID}/approve", inChat(api.approveConversationActionHandler))
 	mux.HandleFunc("POST "+chat+"/actions/{actionID}/dismiss", inChat(api.dismissConversationActionHandler))
 	mux.HandleFunc("POST "+chat+"/autopilot", inChat(api.startAutopilotHandler))
+	// The notes are the scope's; the answer is the chat they were saved from.
+	mux.HandleFunc("PUT "+chat+"/notes", inChat(api.saveConversationNotesHandler))
 	mux.HandleFunc("POST /api/v1/assistant/conversations/"+conversations.TopLevel+"/chats/{chat}/project", api.makeProjectHandler)
 }
 

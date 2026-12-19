@@ -35,6 +35,10 @@ type makeProjectRequest struct {
 // its first chat, and its planning starts from the chat's transcript.
 func (api *API) makeProjectHandler(w http.ResponseWriter, r *http.Request) {
 	chat := r.PathValue("chat")
+	if chat == conversations.OwnChat {
+		writeError(w, http.StatusConflict, "own_chat", "Mayka's own chat stays as it is; ask her for the project there")
+		return
+	}
 	var body makeProjectRequest
 	if r.ContentLength != 0 && !decodeSingleJSON(w, r, &body) {
 		return
