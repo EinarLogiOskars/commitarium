@@ -32,6 +32,8 @@ const MAYKA_TAG: isize = BAR_TAG + 2;
 /// A pill's height and least width, and its gap to the screen's edge.
 const PILL: f64 = 38.0;
 const EDGE: f64 = 12.0;
+/// How far below the bar the frost runs as it fades out, over the page.
+const FADE: f64 = 20.0;
 
 /// The app the buttons act on; they are pressed long after the bar is made.
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -263,7 +265,7 @@ unsafe fn pill(symbol: &str, says: &str, action: objc2::runtime::Sel) -> Retaine
 }
 
 /// The frost behind the pills: a thin blur of what is under it, whole at the
-/// top of the screen and gone by the bar's lower edge. `width` and `height`
+/// top of the screen and gone a little below the bar. `width` and `height`
 /// are the bar's, which a mask has to be told.
 unsafe fn frost(width: f64, height: f64) -> Retained<AnyObject> {
     // The thinnest of the system's materials; it follows light and dark.
@@ -284,7 +286,7 @@ unsafe fn frost(width: f64, height: f64) -> Retained<AnyObject> {
     let colours: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
     let stops: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
     // Whole over the status bar, thinning across the pills, gone below.
-    for (alpha, stop) in [(1.0f64, 0.0f64), (1.0, 0.45), (0.0, 1.0)] {
+    for (alpha, stop) in [(1.0f64, 0.0f64), (1.0, 0.6), (0.0, 1.0)] {
         let colour: Retained<AnyObject> =
             msg_send![class!(UIColor), colorWithWhite: 0.0f64, alpha: alpha];
         let colour: *const CgColor = msg_send![&*colour, CGColor];
@@ -320,12 +322,13 @@ unsafe fn build(root: &AnyObject) -> Retained<AnyObject> {
     // and the status bar's height with the row's.
     let bounds: Rect = msg_send![root, bounds];
     let insets: EdgeInsets = msg_send![root, safeAreaInsets];
-    let frost = frost(bounds.width, insets.top + HEIGHT);
+    let frost = frost(bounds.width, insets.top + HEIGHT + FADE);
     let _: () = msg_send![&*bar, addSubview: &*frost];
     tie(&frost, TOP, EQUAL, Some(&bar), TOP, 0.0);
     tie(&frost, LEADING, EQUAL, Some(&bar), LEADING, 0.0);
     tie(&frost, TRAILING, EQUAL, Some(&bar), TRAILING, 0.0);
-    tie(&frost, BOTTOM, EQUAL, Some(&bar), BOTTOM, 0.0);
+    // Touches pass through the frost, so its tail over the page takes none.
+    tie(&frost, BOTTOM, EQUAL, Some(&bar), BOTTOM, FADE);
 
     // Clear of a notch when the phone lies on its side.
     let sides: Retained<AnyObject> = msg_send![&*bar, safeAreaLayoutGuide];
