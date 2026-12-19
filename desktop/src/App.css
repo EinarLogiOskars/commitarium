@@ -8383,6 +8383,12 @@ button.shell-agent:hover {
     animation: none;
   }
 }
+/* Drawn by Commitarium's own page over everything in it; the whole page
+   slides in over the app, so nothing slides inside it. */
+.app-chat--layered {
+  z-index: 200;
+  animation: none;
+}
 
 /* The Work graph on a phone (M4b): the bar wraps, and two fingers zoom the
    graph, never the page. */

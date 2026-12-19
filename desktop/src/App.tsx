@@ -9,6 +9,7 @@ import { BootScreen } from "./views/BootScreen";
 import {
   backupUnderway,
   exitPromptShown,
+  onAppChatAsked,
   onExitConfirmationRequested,
   restartApp,
   type BackupUnderway,
@@ -20,6 +21,7 @@ import { Inbox } from "./views/Inbox";
 import { AssistantDrawer, OPEN_PROJECT } from "./views/AssistantDrawer";
 import { useWorkLayout } from "./views/useWorkLayout";
 import { AutopilotBanner, LaunchBanner } from "./views/AutopilotBanner";
+import { AppChat } from "./views/AppWindow";
 import { AppsView } from "./views/AppsView";
 import { MarketplaceView } from "./views/MarketplaceView";
 import { CoordinatorBanner } from "./views/CoordinatorBanner";
@@ -246,6 +248,13 @@ function App() {
   // point, including while the stack is still coming up. The app asks only
   // when agents work on this computer, and sends that list itself, read on
   // the spot from this computer's coordinator even while a server is shown.
+  // Mayka's chat about the app in the layer over this page (iPhone).
+  const [appChat, setAppChat] = useState<string | null>(null);
+  useEffect(() => {
+    const listener = onAppChatAsked(setAppChat);
+    return () => void listener.then((unlisten) => unlisten());
+  }, []);
+
   useEffect(() => {
     const listener = onExitConfirmationRequested((payload) => {
       setExitPrompt(payload);
@@ -807,6 +816,7 @@ function App() {
         )}
       </div>
       {phone && <PhoneTabs tab={tab} projects={devMode} onChoose={chooseTab} />}
+      {appChat && <AppChat projectId={appChat} layered={{ onClosed: () => setAppChat(null) }} />}
     </div>
   );
 }

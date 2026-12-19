@@ -1042,6 +1042,18 @@ export interface PreviewStatus {
  * window on a computer. */
 export const leaveAppPage = (): Promise<void> => invoke("leave_app_page");
 
+/** On an iPhone an app runs in a layer over Commitarium (app_layer_ios.rs).
+ * Mayka's button in its bar asks Commitarium's own page, under the layer, to
+ * show her chat about that app. */
+export const onAppChatAsked = (handler: (projectId: string) => void): Promise<UnlistenFn> =>
+  listen<string>("app-chat", (event) => handler(event.payload));
+
+/** The chat is drawn: Commitarium slides in over the app. */
+export const appChatShown = (): Promise<void> => invoke("app_chat_shown");
+
+/** The chat is closed: answers once Commitarium has slid away again. */
+export const appChatHidden = (): Promise<void> => invoke("app_chat_hidden");
+
 export const openAppWindow = (
   projectId: string,
   title: string,

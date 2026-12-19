@@ -201,18 +201,53 @@ fn open_in_main(app: &AppHandle, project_id: &str, shows: &str) -> Result<(), St
 /// Mayka's button.
 #[cfg(mobile)]
 fn open_live_in_main(app: &AppHandle, address: Url, project_id: &str) -> Result<(), String> {
-    let main = app
-        .get_webview_window("main")
-        .ok_or("the main window is gone")?;
-    hold_way_back(app, &main);
-    show_app(
-        app,
-        Some(ShownApp {
-            project_id: project_id.to_string(),
-            origin: address.origin().ascii_serialization(),
-        }),
-    );
-    main.navigate(address).map_err(|e| e.to_string())
+    // An iPhone keeps Commitarium where it is and lays the app over it.
+    #[cfg(target_os = "ios")]
+    {
+        crate::app_layer_ios::open(app, &address, project_id)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let main = app
+            .get_webview_window("main")
+            .ok_or("the main window is gone")?;
+        hold_way_back(app, &main);
+        show_app(
+            app,
+            Some(ShownApp {
+                project_id: project_id.to_string(),
+                origin: address.origin().ascii_serialization(),
+            }),
+        );
+        main.navigate(address).map_err(|e| e.to_string())
+    }
+}
+
+/// Tells Commitarium's own page, under an app's layer, to show Mayka's chat
+/// about that app; it answers with `app_chat_shown` once it does.
+#[cfg(target_os = "ios")]
+const APP_CHAT: &str = "app-chat";
+
+/// Commitarium shows Mayka's chat about the app in the layer over it: its
+/// web view slides in over the app.
+#[tauri::command]
+pub fn app_chat_shown(app: AppHandle) {
+    #[cfg(target_os = "ios")]
+    crate::app_layer_ios::slide_in(&app);
+    let _ = app;
+}
+
+/// The chat is closed: Commitarium's web view slides away, and the answer
+/// comes once it has, so the page under the chat is not seen leaving.
+#[tauri::command]
+pub async fn app_chat_hidden(app: AppHandle) {
+    #[cfg(target_os = "ios")]
+    {
+        crate::app_layer_ios::slide_out(&app);
+        let slide = std::time::Duration::from_secs_f64(crate::app_layer_ios::SLIDE);
+        tokio::time::sleep(slide).await;
+    }
+    let _ = app;
 }
 
 /// What a phone's main window keeps while it is away from Commitarium: the
@@ -281,6 +316,11 @@ fn shown_app(app: &AppHandle) -> Option<ShownApp> {
 /// chat opens the app again.
 #[cfg(mobile)]
 pub(crate) fn open_mayka_from_app(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    if let Some(project_id) = crate::app_layer_ios::shows() {
+        use tauri::Emitter;
+        return app.emit(APP_CHAT, project_id).map_err(|e| e.to_string());
+    }
     let shown = shown_app(app).ok_or("no app is open")?;
     open_in_main(app, &shown.project_id, "chat")
 }
@@ -295,6 +335,12 @@ fn is_app_page(app: &AppHandle, url: &Url) -> bool {
 /// was before the first app opened.
 #[cfg(mobile)]
 pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
+    // An app in a layer of its own: Commitarium is under it, as it was.
+    #[cfg(target_os = "ios")]
+    if crate::app_layer_ios::shows().is_some() {
+        crate::app_layer_ios::close(app);
+        return Ok(());
+    }
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;

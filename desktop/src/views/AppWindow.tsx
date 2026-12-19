@@ -6,6 +6,8 @@ import {
   getRealAppStatus,
   leaveAppPage,
   onPreviewStatusChanged,
+  appChatHidden,
+  appChatShown,
   openAppWindow,
   realApp as readRealApp,
   startPreview,
@@ -416,9 +418,20 @@ export function AppWindow({
 }
 
 /** Mayka's chat about an app, filling the phone's window: where her button
- * in the bar over the deployed app leads (apps.rs). Closing the chat opens
- * the app again. */
-export function AppChat({ projectId }: { projectId: string }) {
+ * in the bar over the deployed app leads (apps.rs).
+ *
+ * On an iPhone it is drawn by Commitarium's own page, which then slides in
+ * over the app's layer (`layered`): closing the chat slides it away, and the
+ * app under it is as the user left it. Elsewhere it is a page of its own,
+ * and closing the chat opens the app again. */
+export function AppChat({
+  projectId,
+  layered,
+}: {
+  projectId: string;
+  /** Called once the chat has slid away, or the app was left. */
+  layered?: { onClosed: () => void };
+}) {
   const [name, setName] = useState("");
   useEffect(() => {
     getProject(projectId)
@@ -428,21 +441,32 @@ export function AppChat({ projectId }: { projectId: string }) {
       })
       .catch(() => undefined);
   }, [projectId]);
+  // Drawn before it slides in, so the page under it is never seen moving.
+  const slides = !!layered;
+  useEffect(() => {
+    if (!slides) return;
+    const frame = requestAnimationFrame(() => void appChatShown());
+    return () => cancelAnimationFrame(frame);
+  }, [slides]);
   // An app that cannot open again (taken down meanwhile) leaves for the apps.
-  const backToApp = () => void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  const backToApp = () =>
+    layered
+      ? void appChatHidden().finally(layered.onClosed)
+      : void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  const toApps = () => void leaveAppPage().finally(() => layered?.onClosed());
   // The phone's own look and keyboard handling, as in the main window; the
   // row above the chat is the way back, since there are no tabs here.
   const keyboardUp = useKeyboardUp(true);
   return (
     <div
-      className={`app-window app-window--phone app-chat shell--phone ${keyboardUp ? "shell--keyboard" : ""}`}
+      className={`app-window app-window--phone app-chat ${layered ? "app-chat--layered" : ""} shell--phone ${keyboardUp ? "shell--keyboard" : ""}`}
     >
       <div className="preview-bar" role="note">
         <button className="preview-bar__back ghost" onClick={backToApp}>
           ← {name || "Back"}
         </button>
         {/* The way out when the app cannot be opened again. */}
-        <button className="preview-bar__back ghost" onClick={() => void leaveAppPage()}>
+        <button className="preview-bar__back ghost" onClick={toApps}>
           Apps
         </button>
       </div>
