@@ -1782,6 +1782,53 @@ textarea:hover:not(:disabled):not(:focus) {
   flex: 2 1 440px;
 }
 
+/* What Mayka remembers: one fact a row, its buttons at the end. */
+.memory__list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.memory__item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.memory__item:first-child {
+  border-top: none;
+}
+.memory__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.memory__title {
+  font-weight: 500;
+}
+.memory__detail {
+  color: var(--text-muted, inherit);
+}
+.memory__meta {
+  font-size: var(--text-sm);
+}
+.memory__buttons {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.memory__form {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.memory__form textarea {
+  resize: vertical;
+}
+
 .panel h2 {
   margin: 0 0 14px;
   font-size: var(--text-md);

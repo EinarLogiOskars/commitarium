@@ -2,13 +2,12 @@ package conversations
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,31 +66,25 @@ const (
 )
 
 // tendLibrary starts or reads the librarian for each of a scope's chats.
+// What reaches the worker or the model guide happens outside the chat's
+// lock, so the user's messages never wait on it; the chat is written only
+// when its read started or ended.
 func (service *Service) tendLibrary(ctx context.Context, scope string) {
 	chats, err := service.chatsOf(scope)
 	if err != nil {
 		return
 	}
 	for _, chat := range chats {
-		if chat.Archived || ctx.Err() != nil {
-			continue
+		if ctx.Err() != nil {
+			return
 		}
-		if chat.Librarian == nil && !service.librarianDue(chat) {
-			continue
+		switch {
+		case chat.Librarian != nil:
+			// A read in progress finishes even in an archived chat.
+			service.finishLibrarian(ctx, scope, chat.ID, *chat.Librarian)
+		case !chat.Archived && service.librarianDue(chat):
+			service.startLibrarian(ctx, scope, chat)
 		}
-		stored, done, err := service.open(scope, chat.ID)
-		if err != nil {
-			continue
-		}
-		if stored.Librarian != nil {
-			service.readLibrarian(ctx, &stored)
-		} else if service.librarianDue(chat) {
-			service.startLibrarian(ctx, &stored)
-		}
-		if err := service.write(stored); err != nil {
-			log.Printf("librarian for %s/%s: %v", scope, chat.ID, err)
-		}
-		done()
 	}
 }
 
@@ -119,17 +112,17 @@ func (service *Service) librarianDue(chat chatState) bool {
 	return unread >= 2 && chat.Status != StatusRunning && service.now().Sub(last) >= librarianIdle
 }
 
-func (service *Service) startLibrarian(ctx context.Context, stored *record) {
+func (service *Service) startLibrarian(ctx context.Context, scope string, chat chatState) {
 	settings, err := service.Readiness(ctx)
 	if err != nil || settings.Agent == "" || settings.Model == "" {
 		return
 	}
 	from := 0
 	previous := ""
-	if stored.Handover != nil {
-		from, previous = min(stored.Handover.UpTo, len(stored.Messages)), stored.Handover.Text
+	if chat.Handover != nil {
+		from, previous = min(chat.Handover.UpTo, len(chat.Messages)), chat.Handover.Text
 	}
-	talk, upTo := librarianTalk(stored.Messages, from)
+	talk, upTo := librarianTalk(chat.Messages, from)
 	if upTo <= from {
 		return
 	}
@@ -137,7 +130,10 @@ func (service *Service) startLibrarian(ctx context.Context, stored *record) {
 	if err != nil || worker == nil {
 		return
 	}
-	id := librarianID(stored.Scope, stored.Chat, upTo, stored.Handover)
+	// Each read is its own session: a chat deleted and made again under the
+	// same ID never gets an old read's answer.
+	id := "lib_" + strings.ToLower(rand.Text()[:20])
+	run := librarianRun{SessionID: id, Agent: settings.Agent, UpTo: upTo, StartedAt: service.now()}
 	if err := os.MkdirAll(filepath.Join(service.config.WorkspaceRoot, id), 0o700); err != nil {
 		return
 	}
@@ -148,18 +144,51 @@ func (service *Service) startLibrarian(ctx context.Context, stored *record) {
 	}, workerhttp.PutAttemptRequest{
 		Mode: workerhttp.AttemptModeStart,
 		Assignment: workerhttp.Assignment{
-			AgentProfileID: settings.Agent, Model: service.librarianModel(ctx, settings), ProjectID: projectIDFor(stored.Scope),
+			AgentProfileID: settings.Agent, Model: service.librarianModel(ctx, settings), ProjectID: projectIDFor(scope),
 			FeatureID: id, Role: workerhttp.RoleConsultant, WorkspaceID: id,
 		},
-		Instructions:     librarianInstructions(previous, service.memoryIndex(ctx, stored.Scope), talk, stored.Scope == TopLevel),
+		Instructions:     librarianInstructions(previous, service.memoryIndex(ctx, scope), talk, scope == TopLevel),
 		WorkspaceAccess:  workerhttp.WorkspaceAccessReadOnly,
 		NoProviderMemory: true,
 	})
 	if err != nil {
-		log.Printf("start the librarian for %s/%s: %v", stored.Scope, stored.Chat, err)
+		log.Printf("start the librarian for %s/%s: %v", scope, chat.ID, err)
+		service.dropLibrarian(&run)
 		return
 	}
-	stored.Librarian = &librarianRun{SessionID: id, Agent: settings.Agent, UpTo: upTo, StartedAt: service.now()}
+	stored, done, err := service.open(scope, chat.ID)
+	if err != nil {
+		service.dropLibrarian(&run)
+		return
+	}
+	defer done()
+	// Gone, or read meanwhile: this read is not needed.
+	if !service.chatExists(scope, chat.ID) || stored.Librarian != nil {
+		service.dropLibrarian(&run)
+		return
+	}
+	stored.Librarian = &run
+	if err := service.write(stored); err != nil {
+		log.Printf("librarian for %s/%s: %v", scope, chat.ID, err)
+	}
+}
+
+// chatExists says whether the chat is still kept: a deleted chat or scope is
+// never written again.
+func (service *Service) chatExists(scope, chat string) bool {
+	chats, err := service.chatsOf(scope)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(chats, func(c chatState) bool { return c.ID == chat })
+}
+
+// dropLibrarian forgets a read's working directory; the worker ends the
+// attempt on its own.
+func (service *Service) dropLibrarian(run *librarianRun) {
+	if run != nil && run.SessionID != "" {
+		_ = os.RemoveAll(filepath.Join(service.config.WorkspaceRoot, run.SessionID))
+	}
 }
 
 // librarianTalk is the chat's talk from message from on, as the librarian
@@ -194,36 +223,49 @@ func librarianTalk(messages []Message, from int) (string, int) {
 	return strings.TrimSpace(builder.String()), upTo
 }
 
-// readLibrarian folds in the librarian's read once it finished.
-func (service *Service) readLibrarian(ctx context.Context, stored *record) {
-	run := stored.Librarian
+// finishLibrarian folds in the librarian's read once it finished, or gives
+// it up when it never does.
+func (service *Service) finishLibrarian(ctx context.Context, scope, chatID string, run librarianRun) {
+	var read *librarianRead
+	failed := false
 	worker, err := service.config.Workers(run.Agent)
 	if err != nil || worker == nil {
-		stored.Librarian = nil
-		return
+		failed = true
+	} else {
+		attempt, err := worker.GetAttempt(ctx, workerhttp.AttemptReference{SessionID: run.SessionID, AttemptID: run.SessionID + ":turn:1"})
+		switch {
+		case err != nil || (attempt.State != workerhttp.AttemptStateTerminal && attempt.State != workerhttp.AttemptStateIndeterminate):
+			if service.now().Sub(run.StartedAt) <= librarianGiveUp {
+				return
+			}
+			failed = true
+		case attempt.Result == nil || attempt.Result.Outcome != workerhttp.OutcomeCompleted:
+			failed = true
+		default:
+			parsed, ok := parseLibrarian(attempt.Result.Summary)
+			read, failed = &parsed, !ok
+		}
 	}
-	attempt, err := worker.GetAttempt(ctx, workerhttp.AttemptReference{SessionID: run.SessionID, AttemptID: run.SessionID + ":turn:1"})
+	stored, done, err := service.open(scope, chatID)
 	if err != nil {
-		if service.now().Sub(run.StartedAt) > librarianGiveUp {
-			service.librarianFailed(stored)
-		}
 		return
 	}
-	switch {
-	case attempt.State != workerhttp.AttemptStateTerminal && attempt.State != workerhttp.AttemptStateIndeterminate:
-		if service.now().Sub(run.StartedAt) > librarianGiveUp {
-			service.librarianFailed(stored)
-		}
-		return
-	case attempt.Result == nil || attempt.Result.Outcome != workerhttp.OutcomeCompleted:
-		service.librarianFailed(stored)
+	defer done()
+	if stored.Librarian == nil || stored.Librarian.SessionID != run.SessionID || !service.chatExists(scope, chatID) {
 		return
 	}
-	read, ok := parseLibrarian(attempt.Result.Summary)
-	if !ok {
-		service.librarianFailed(stored)
-		return
+	if failed {
+		service.librarianFailed(&stored)
+	} else {
+		service.foldLibrarian(ctx, &stored, *read)
 	}
+	if err := service.write(stored); err != nil {
+		log.Printf("librarian for %s/%s: %v", scope, chatID, err)
+	}
+}
+
+func (service *Service) foldLibrarian(ctx context.Context, stored *record, read librarianRead) {
+	run := stored.Librarian
 	text := strings.TrimSpace(read.Handover)
 	if text == "" && stored.Handover != nil {
 		text = stored.Handover.Text
@@ -251,7 +293,7 @@ func (service *Service) readLibrarian(ctx context.Context, stored *record) {
 	}
 	turn.Remember = featureartifact.NormalizeMemories(turn.Remember)
 	service.keepTurnMemories(ctx, *stored, &turn, MemoryByLibrarian)
-	_ = os.RemoveAll(filepath.Join(service.config.WorkspaceRoot, run.SessionID))
+	service.dropLibrarian(run)
 }
 
 // librarianFailed ends a read that failed; after a few, the stretch counts
@@ -259,7 +301,7 @@ func (service *Service) readLibrarian(ctx context.Context, stored *record) {
 func (service *Service) librarianFailed(stored *record) {
 	run := stored.Librarian
 	stored.Librarian = nil
-	_ = os.RemoveAll(filepath.Join(service.config.WorkspaceRoot, run.SessionID))
+	service.dropLibrarian(run)
 	if stored.Handover == nil {
 		stored.Handover = &Handover{}
 	}
@@ -347,15 +389,6 @@ func (service *Service) librarianModel(ctx context.Context, settings Settings) s
 		}
 	}
 	return settings.Model
-}
-
-func librarianID(scope, chat string, upTo int, previous *Handover) string {
-	tries := 0
-	if previous != nil {
-		tries = previous.Tries
-	}
-	digest := sha256.Sum256([]byte(fmt.Sprintf("librarian\x00%s\x00%s\x00%d\x00%d", scope, chat, upTo, tries)))
-	return "lib_" + hex.EncodeToString(digest[:12])
 }
 
 func librarianInstructions(previous, memory, talk string, topLevel bool) string {

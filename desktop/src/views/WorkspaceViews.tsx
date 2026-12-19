@@ -4,6 +4,7 @@ import { renameGroup, setGroupSay, type Group } from "../api/groups";
 import type { AssistantMode, Project } from "../api/types";
 import { ASSISTANT_CHANGED } from "./chatEvents";
 import { SAY_LEVELS } from "./maykaSay";
+import { MemorySection } from "./MemorySection";
 
 // A workspace's own views in the chat shell (ONE_MAYKA_PLAN.md, Decision 3):
 // its card beside its chats, and its settings in the centre.
@@ -66,6 +67,10 @@ export function WorkspaceSettings({
           elsewhere: a rename from the sidebar, or words Mayka kept. */}
       <WorkspaceName key={group.name} group={group} onUpdated={onUpdated} />
       <WorkspaceSay key={group.say_words ?? ""} group={group} onUpdated={onUpdated} />
+      <MemorySection
+        scope={group.id}
+        intro="Facts Mayka keeps about this workspace as a whole. She reads them in its chat and its projects' chats."
+      />
       <section className="panel">
         <h2>Delete workspace</h2>
         <p className="muted">

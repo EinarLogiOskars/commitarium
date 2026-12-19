@@ -324,6 +324,7 @@ func (service *Service) memoryIndex(ctx context.Context, scope string) string {
 	builder.WriteString("Facts you kept across chats and sessions (remember to add or replace one by its ID, forget to " +
 		"drop one). Check one against the source when it matters; a memory marked to review concerns work that has closed.\n")
 	shown := false
+scopes:
 	for index, memoryScope := range service.memoryScopes(ctx, scope) {
 		memories, err := service.Memories(ctx, memoryScope)
 		if err != nil || len(memories) == 0 {
@@ -349,7 +350,7 @@ func (service *Service) memoryIndex(ctx context.Context, scope string) string {
 			line += " (" + memory.UpdatedAt.Format("2 Jan") + ")"
 			if builder.Len()+len(line) > maxMemoryIndexBytes {
 				builder.WriteString("- …older memories left out to fit\n")
-				break
+				break scopes
 			}
 			builder.WriteString(line + "\n")
 		}

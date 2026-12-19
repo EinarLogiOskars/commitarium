@@ -1,7 +1,9 @@
 // Command commitarium-act is Mayka's tool server (ONE_MAYKA_PLAN.md,
 // Decision 2). Her provider CLI starts it over stdio as an MCP server for one
-// turn. Its one tool, act, takes one of her actions and sends it to the
-// coordinator with the turn's token; the answer says what became of it.
+// turn. Its tool act takes one of her actions and sends it to the
+// coordinator with the turn's token; the answer says what became of it. Its
+// tool look_up (MAYKA_MEMORY_PLAN.md, Decision 7) searches what she
+// remembers and what was said in her chats.
 package main
 
 import (
@@ -27,9 +29,14 @@ import (
 const answerWithin = 45 * time.Second
 
 const (
-	actRoute        = "/api/v1/assistant/act"
-	protocolVersion = "2025-06-18"
-	toolName        = "act"
+	actRoute          = "/api/v1/assistant/act"
+	lookupRoute       = "/api/v1/assistant/look-up"
+	protocolVersion   = "2025-06-18"
+	toolName          = "act"
+	lookupName        = "look_up"
+	lookupDescription = "Search what you remember and what the user and you said in your chats, archived ones included, " +
+		"for what your turn does not show: an earlier decision, why something was dropped, what the user said before. " +
+		"Give a few distinctive words; it answers the best matches with their chat and date."
 	toolDescription = "Do one of your actions in Commitarium now, during this turn, and hear what became of it: " +
 		"applied (with the work order's ID), queued and why, failed and why, or waiting as a card for the user's approval. " +
 		"Takes one action, in the same shape as an item of your turn's actions list; call it once per action. " +
@@ -50,6 +57,7 @@ func main() {
 
 type server struct {
 	endpoint   string
+	lookup     string
 	credential string
 	client     *http.Client
 	within     time.Duration
@@ -66,7 +74,8 @@ func newServer(getenv func(string) string) (*server, error) {
 	if credential == "" {
 		return nil, errors.New("the worker did not provide this turn's credential")
 	}
-	return &server{endpoint: base + actRoute, credential: credential, client: &http.Client{}, within: answerWithin}, nil
+	return &server{endpoint: base + actRoute, lookup: base + lookupRoute, credential: credential, client: &http.Client{},
+		within: answerWithin}, nil
 }
 
 type rpcMessage struct {
@@ -138,17 +147,23 @@ func (server *server) handle(line []byte) (rpcReply, bool) {
 	case "ping":
 		reply.Result = map[string]any{}
 	case "tools/list":
-		reply.Result = map[string]any{"tools": []any{tool()}}
+		reply.Result = map[string]any{"tools": []any{tool(), lookupTool()}}
 	case "tools/call":
 		var params struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 		}
-		if err := json.Unmarshal(message.Params, &params); err != nil || params.Name != toolName {
+		if err := json.Unmarshal(message.Params, &params); err != nil || (params.Name != toolName && params.Name != lookupName) {
 			reply.Error = &rpcError{Code: -32602, Message: "unknown tool"}
 			break
 		}
-		text, failed := server.act(params.Arguments)
+		var text string
+		var failed bool
+		if params.Name == lookupName {
+			text, failed = server.lookUp(params.Arguments)
+		} else {
+			text, failed = server.act(params.Arguments)
+		}
 		reply.Result = map[string]any{
 			"content": []any{map[string]any{"type": "text", "text": text}},
 			"isError": failed,
@@ -173,6 +188,73 @@ func tool() map[string]any {
 		"inputSchema": schema,
 		"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
 	}
+}
+
+// lookupTool is look_up's description; it only reads.
+func lookupTool() map[string]any {
+	return map[string]any{
+		"name":        lookupName,
+		"title":       "Look up in your memory and chats",
+		"description": lookupDescription,
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string", "description": "A few distinctive words to look for."},
+			},
+			"required":             []string{"query"},
+			"additionalProperties": false,
+		},
+		"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
+	}
+}
+
+// lookUp asks the coordinator, and returns its answer and whether the call
+// failed.
+func (server *server) lookUp(arguments json.RawMessage) (string, bool) {
+	if len(bytes.TrimSpace(arguments)) == 0 {
+		return "Say what to look for.", true
+	}
+	text, status, err := server.post(server.lookup, arguments)
+	if err != nil {
+		return "Commitarium could not be reached; go on without it.", true
+	}
+	if status != http.StatusOK {
+		return text, true
+	}
+	return text, false
+}
+
+// post sends a body with the turn's token and returns the answer's result,
+// or its error message.
+func (server *server) post(endpoint string, body []byte) (string, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), server.within)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", 0, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+server.credential)
+	response, err := server.client.Do(request)
+	if err != nil {
+		return "", 0, err
+	}
+	defer response.Body.Close()
+	var answer struct {
+		Result string `json:"result"`
+		Error  struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 64*1024))
+	_ = json.Unmarshal(raw, &answer)
+	if response.StatusCode == http.StatusOK && answer.Result != "" {
+		return answer.Result, response.StatusCode, nil
+	}
+	if answer.Error.Message != "" {
+		return answer.Error.Message, response.StatusCode, nil
+	}
+	return fmt.Sprintf("Commitarium refused it (HTTP %d).", response.StatusCode), response.StatusCode, nil
 }
 
 // act sends one action to the coordinator and returns its answer, and

@@ -865,6 +865,7 @@ func (service *Service) DeleteChat(ctx context.Context, scope, chat string) erro
 	service.activityMu.Lock()
 	delete(service.activity, stored.idPart())
 	service.activityMu.Unlock()
+	service.dropLibrarian(stored.Librarian)
 	// The helpers it briefed stop keeping their directories; their files stay.
 	service.endChatTasks(ctx, scope, chat)
 	if stored.Session > 0 {
@@ -1306,6 +1307,7 @@ func (service *Service) move(stored record, to string, cut int, title string) (s
 		chat.Handover = nil
 	}
 	// A read in progress was of the chat where it was.
+	service.dropLibrarian(chat.Librarian)
 	chat.Librarian = nil
 	if chat.ID, err = service.firstLocked(to, target); err != nil {
 		return "", err

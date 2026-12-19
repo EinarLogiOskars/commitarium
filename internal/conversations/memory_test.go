@@ -230,3 +230,36 @@ func TestLibrarianTalkFitsItsBudget(t *testing.T) {
 		t.Fatalf("upTo = %d, len = %d", upTo, len(talk))
 	}
 }
+
+// During a turn she looks up what she remembers and what was said in her
+// chats, never another project's.
+func TestSheLooksUpHerMemoryAndChats(t *testing.T) {
+	state := "## State"
+	service, worker := newChangingService(t, &state)
+	say(t, service, worker, "Let's drop the barcode scanner, it is too slow.", "msg-1")
+	if _, err := service.keep("prj_test", featureartifact.MemoryNote{Title: "Barcode scanner dropped", Detail: "Too slow."}, "", MemoryByMayka); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.keep("prj_other", featureartifact.MemoryNote{Title: "Barcode labels for the shop"}, "", MemoryByMayka); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Send(t.Context(), "prj_test", "Why no scanner?", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := service.read("prj_test")
+	found, err := service.LookUp(t.Context(), stored.AttemptID, "barcode scanner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(found, "Barcode scanner dropped — Too slow.") ||
+		!strings.Contains(found, "the user said:\n  Let's drop the barcode scanner, it is too slow.") ||
+		strings.Contains(found, "shop") {
+		t.Fatalf("found = %q", found)
+	}
+	if nothing, _ := service.LookUp(t.Context(), stored.AttemptID, "kubernetes"); !strings.Contains(nothing, "Nothing") {
+		t.Fatalf("nothing = %q", nothing)
+	}
+	if _, err := service.LookUp(t.Context(), "asc_gone:turn:9", "barcode"); err != ErrNotHerTurn {
+		t.Fatalf("a turn that ended: %v", err)
+	}
+}
