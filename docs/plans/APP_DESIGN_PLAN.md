@@ -2,8 +2,9 @@
 
 **Status:** proposal written 2026-12-19, after Our Week and Grocery List
 came out plain and stayed plain through two rounds of the user's feedback.
-Approved the same day. D1–D4 built; D5 (the user's live test) and Part C
-(D6–D8) are still to do.
+Approved the same day. D1–D4 built (#339, #340) and checked live on the
+homelab by making an app. D6 done: the native bar works on iOS. Still to
+do: D5 and D8 (the user's tests), and D7's Android half.
 
 The apps Mayka makes work, but they look generic, and telling her so does
 not fix it. Nothing in Commitarium asks for an app to have a look of its
@@ -103,6 +104,14 @@ about Commitarium, and looks the same opened in a browser.
   with the web view made shorter beneath it (iOS and Android each). If
   that proves not to work, the choice comes back to the user before
   anything else is built.
+- **The trial (D6), 2026-12-19:** it works on iOS with the first approach
+  tried. The bar is a native view over the top of the screen, and the
+  view controller's safe area grows by its height, so a page starts below
+  it whether or not it handles safe areas itself
+  (`desktop/src-tauri/src/app_bar_ios.rs`). Mayka's button opens the
+  project's chat full screen; closing it reopens the app. The swipe in
+  from the left edge that the round button had is gone on iOS for now.
+  Android keeps the round button until its own bar is built.
 - **On a computer** the deployed app has a window of its own; whether
   Mayka's button is missing there too is checked in the same step.
 
