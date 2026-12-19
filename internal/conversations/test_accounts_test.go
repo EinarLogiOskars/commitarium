@@ -46,3 +46,17 @@ func TestThePromptExplainsTestAccountSeeding(t *testing.T) {
 		t.Fatal("the rules do not explain test accounts")
 	}
 }
+
+// Mayka checks the look on a test copy filled with sample data, at moments
+// she picks (APP_DESIGN_PLAN.md, Part B.7).
+func TestThePromptAsksForALookCheck(t *testing.T) {
+	text := rules("prj_test", Settings{})
+	for _, want := range []string{
+		"COMMITARIUM_SAMPLE_DATA=1", "delegate with test_app a check of the look",
+		"at a phone's width, in light and in dark", "not after every work order",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the rules do not say %q", want)
+		}
+	}
+}

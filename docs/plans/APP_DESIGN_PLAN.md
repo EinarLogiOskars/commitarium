@@ -88,6 +88,22 @@ asked.
 6. **The baseline for any phone screen**, in the brief by default: respect
    the device's safe areas, keep controls reachable with a thumb, and never
    rely on anything Commitarium lays over the page.
+7. **Mayka looks, at moments that make sense** (decided 2026-12-19, after
+   Plant Pal). Its screens held to the brief, but nine of sixteen work
+   orders had no reviewer, and the reviews that ran read code, not screens.
+   So the look is checked on the running app, not per work order: after a
+   batch of screen work has merged, and before she says a new app is ready,
+   Mayka sends a testing helper (HELPERS_PLAN H6) to a test copy, with the
+   brief's essentials in its brief. It opens every screen and state at a
+   phone's width, light and dark, and reports each break with a screenshot;
+   she turns breaks into work orders.
+8. **A test copy fills itself with sample data.** The host sets
+   `COMMITARIUM_SAMPLE_DATA=1` in every container of a test copy (the
+   development build: the preview, a test preview, a preview check), never
+   in the real app, on a server or on the user's computer. The app then
+   fills an empty store with made-up data that shows every state its
+   screens have; work orders that add a screen or a state keep it current.
+   Without it the check sees one plant that is not due.
 
 ### Part C: Commitarium's phone bar
 

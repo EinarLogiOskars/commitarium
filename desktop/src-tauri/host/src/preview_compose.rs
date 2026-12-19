@@ -125,6 +125,9 @@ const PREVIEW_DECLARATION: &str = "x-commitarium-preview";
 /// (HELPERS_PLAN.md, H3), named by `COMMITARIUM_TEST_ACCOUNTS`.
 pub(crate) const TEST_ACCOUNTS_TARGET: &str = "/run/commitarium/test-accounts.json";
 
+/// Set to 1 in every container of a test copy, and nowhere else.
+const SAMPLE_DATA: &str = "COMMITARIUM_SAMPLE_DATA";
+
 pub(crate) fn project_name(project_id: &str) -> Result<String, String> {
     if project_id.is_empty()
         || project_id.len() > 80
@@ -196,6 +199,9 @@ pub(crate) enum Build {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RunsAs {
     Preview,
+    /// A preview that is a test copy, never the real app: it is also told
+    /// `COMMITARIUM_SAMPLE_DATA=1`, to fill itself with sample data.
+    TestCopy,
     Deployment,
 }
 
@@ -243,6 +249,12 @@ pub(crate) fn normalize_and_rewrite(
     }
     let model: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("decode normalized project Compose file: {e}"))?;
+    // The development build is only ever a test copy; the real app on the
+    // user's own computer is a preview too, of the production build.
+    let runs_as = match (runs_as, build) {
+        (RunsAs::Preview, Build::Development) => RunsAs::TestCopy,
+        _ => runs_as,
+    };
     validate_and_rewrite_with(checkout, project_id, open, test_accounts, runs_as, model)
 }
 
@@ -328,8 +340,11 @@ pub(crate) fn validate_and_rewrite_with(
             rewrite_ports(ports, service_name, &mut published)?;
         }
         rewrite_labels(service, &compose_project)?;
-        if runs_as == RunsAs::Preview {
-            mark_preview_environment(service)?;
+        if runs_as != RunsAs::Deployment {
+            set_environment(service, "COMMITARIUM_PREVIEW")?;
+        }
+        if runs_as == RunsAs::TestCopy {
+            set_environment(service, SAMPLE_DATA)?;
         }
         if let Some(test_accounts) = test_accounts {
             mount_test_accounts(service, test_accounts)?;
@@ -714,7 +729,12 @@ fn parse_port(value: &Value, service: &str) -> Result<(u16, String), String> {
 /// served over plain http on 127.0.0.1 in a WebKit window, where cookies
 /// marked Secure are dropped. An app keeps its production settings and
 /// switches only on this flag, which production never sets (ADR-029).
-fn mark_preview_environment(service: &mut Map<String, Value>) -> Result<(), String> {
+///
+/// A test copy is told `COMMITARIUM_SAMPLE_DATA=1` the same way: the app
+/// fills an empty store with sample data, so there is something to look at
+/// and try. The real app never gets it, on a server or on the user's own
+/// computer.
+fn set_environment(service: &mut Map<String, Value>, name: &str) -> Result<(), String> {
     let environment = service.entry("environment").or_insert_with(|| json!({}));
     if environment.is_array() {
         let mut normalized = Map::new();
@@ -730,7 +750,7 @@ fn mark_preview_environment(service: &mut Map<String, Value>) -> Result<(), Stri
     environment
         .as_object_mut()
         .ok_or_else(|| "service environment must be an object or array".to_string())?
-        .insert("COMMITARIUM_PREVIEW".into(), Value::String("1".into()));
+        .insert(name.into(), Value::String("1".into()));
     Ok(())
 }
 
@@ -1124,6 +1144,35 @@ mod tests {
         assert!(prepared.model["networks"]["default"]
             .get("labels")
             .is_none());
+    }
+
+    #[test]
+    fn only_a_test_copy_is_told_to_fill_itself_with_sample_data() {
+        let told = |runs_as| {
+            let root = tempfile::tempdir().unwrap();
+            let open = OpenTarget {
+                service: "web".into(),
+                port: 5173,
+            };
+            let prepared = validate_and_rewrite_with(
+                root.path(),
+                "prj_test",
+                Some(&open),
+                None,
+                runs_as,
+                full_stack(root.path()),
+            )
+            .unwrap();
+            ["web", "api", "db"].map(|name| {
+                prepared.model["services"][name]["environment"]
+                    .get(SAMPLE_DATA)
+                    .cloned()
+            })
+        };
+        assert_eq!(told(RunsAs::TestCopy), [(); 3].map(|()| Some(json!("1"))));
+        // The real app on the user's own computer is a preview too.
+        assert_eq!(told(RunsAs::Preview), [None, None, None]);
+        assert_eq!(told(RunsAs::Deployment), [None, None, None]);
     }
 
     #[test]
