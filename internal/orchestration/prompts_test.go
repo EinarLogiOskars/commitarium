@@ -326,3 +326,19 @@ func TestBriefsCheckWebChangesInABrowser(t *testing.T) {
 		}
 	}
 }
+
+// Agents build to the project's design brief and keep it true, and review
+// holds the screens to it (APP_DESIGN_PLAN.md).
+func TestAgentsBuildToTheDesignBrief(t *testing.T) {
+	path := featureartifact.DesignBriefPath
+	for name, text := range map[string]string{
+		"read": decisionRecordsRead, "keep": projectDocsKeep, "implement": browserCheckImplement, "review": browserCheckReview,
+	} {
+		if !strings.Contains(text, path) && !strings.Contains(text, "design brief") {
+			t.Fatalf("%s does not name the design brief", name)
+		}
+	}
+	if !strings.Contains(browserCheckReview, "is a defect, not polish") {
+		t.Fatal("review treats a break with the brief as polish")
+	}
+}

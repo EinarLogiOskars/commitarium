@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"log"
 	"net/http"
 	"strings"
@@ -106,14 +107,14 @@ func (api *API) setUpProject(
 	if err != nil {
 		return feature.Feature{}, toolchain.Manifest{}, false, err
 	}
-	statement := ""
+	statement, design := "", ""
 	if api.visions != nil {
 		if stored, err := api.visions.Get(ctx, projectID); err == nil {
-			statement = stored.Plan.Statement
+			statement, design = stored.Plan.Statement, stored.Plan.Design
 		}
 	}
 	started, err := api.startQuickChange(ctx, projectID, projectSetupTitle,
-		projectSetupDescription(statement, strings.Join(names, " and "), frameworks), false)
+		projectSetupDescription(statement, strings.Join(names, " and "), frameworks, design), false)
 	if err != nil {
 		log.Printf("start the setup of project %q: %v", projectID, err)
 		return feature.Feature{}, manifest, false, err
@@ -148,7 +149,7 @@ func presetTools(ids []string) (map[string]string, []string, error) {
 	return tools, names, nil
 }
 
-func projectSetupDescription(statement, runtimes, frameworks string) string {
+func projectSetupDescription(statement, runtimes, frameworks, design string) string {
 	var builder strings.Builder
 	builder.WriteString("Set this new project up so work can start on it.\n\n")
 	if statement = strings.TrimSpace(statement); statement != "" {
@@ -164,5 +165,17 @@ func projectSetupDescription(statement, runtimes, frameworks string) string {
 		"- Set up the stack's usual test runner with one passing test, so later work orders have a test command.\n" +
 		"- Add a .gitignore for the stack and a README saying what the app is and that `docker compose up` runs it.\n" +
 		"- Add the compose files: compose.yaml for the deployed production build and compose.override.yaml for Commitarium's preview in development:\n\n" + previewRules)
+	path := featureartifact.DesignBriefPath
+	if design = strings.TrimSpace(design); design != "" {
+		builder.WriteString("\n\n- Write the app's design brief below to " + path + " as it is. Every later work " +
+			"order builds the app's screens to it, so set up the component library and icon set it names, and " +
+			"give the start page its direction (colours, type) instead of a bare page. The design brief:\n\n" + design)
+	} else {
+		builder.WriteString("\n\n- If the app has a screen, write its design brief to " + path + ": " +
+			featureartifact.DesignBrief + ". Take it from the written plan in the repository when there is one " +
+			"(its design notes and decisions), and otherwise choose a direction that fits what the app is. " +
+			"Every later work order builds the app's screens to it, so set up the component library and icon " +
+			"set it names, and give the start page its direction instead of a bare page.")
+	}
 	return builder.String()
 }

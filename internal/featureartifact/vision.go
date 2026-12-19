@@ -20,13 +20,34 @@ type VisionPlan struct {
 	// Stack is the assistant's recommendation for a project that has no code
 	// yet: the runtime presets to install and the frameworks to scaffold.
 	Stack *VisionStack `json:"stack,omitempty"`
+	// Design is the app's design brief in markdown, for an app with a
+	// screen: the direction its look follows. The project's setup writes it
+	// to DesignBriefPath, which is the copy agents read and keep true.
+	Design string `json:"design,omitempty"`
 }
+
+// DesignBriefPath is where a project keeps its design brief.
+const DesignBriefPath = "docs/DESIGN.md"
+
+// MaxDesignBytes bounds a design brief.
+const MaxDesignBytes = 16 * 1024
+
+// DesignBrief is what an app's design brief holds, for whoever writes one.
+const DesignBrief = "the direction in a few sentences (what the app should feel like, and why that fits " +
+	"what it is for and who uses it), so it has a character of its own instead of a generic look; the " +
+	"palette, for light and dark; type; density and spacing; the key interactions; the component library " +
+	"and the icon set it is built with, chosen from the well-known ones to fit the stack and the direction " +
+	"(outline icons, never emoji); for a phone, the device's safe areas respected and controls within a " +
+	"thumb's reach; the pitfalls to avoid; and last \"What we learned\": what apps of its kind do well and " +
+	"what their users complain about, with the sources, when research found any"
 
 // WidePlan is how a build plan orders its items so most of them can be
 // built at the same time (ADR-037): the shared foundation first, then
 // features that need only the foundation.
 const WidePlan = "Order the plan so most of it can be built at the same time. Make the first item the " +
-	"shared foundation the features build on: the app's structure and navigation, its routes, the data types " +
+	"shared foundation the features build on: for an app with a screen its look (the design system its " +
+	"design brief describes: colours, type, and the shared parts every screen uses, shown on the main page), " +
+	"the app's structure and navigation, its routes, the data types " +
 	"and API shapes the features share, and the main page with a clear place for each feature, without the " +
 	"features themselves. Then plan each feature so it needs only the foundation: filters, refreshing, and " +
 	"keyboard shortcuts each add to the page the foundation made, so none of them waits on another. An item " +
@@ -72,6 +93,9 @@ const (
 func (plan VisionPlan) Validate() error {
 	if err := validRequiredText("vision statement", plan.Statement, MaxGoalBytes); err != nil {
 		return err
+	}
+	if len(plan.Design) > MaxDesignBytes {
+		return fmt.Errorf("%w: the design brief is too long", ErrInvalidArtifact)
 	}
 	switch plan.Confidence {
 	case "high", "medium", "low":
@@ -150,6 +174,7 @@ func validateVisionItems(items []VisionItem, depth int, seen map[string]bool, co
 // derived from their titles; proposed items have no work orders yet.
 func (plan VisionPlan) NormalizeProposed() (VisionPlan, error) {
 	plan.Statement = strings.TrimSpace(plan.Statement)
+	plan.Design = strings.TrimSpace(plan.Design)
 	plan.Confidence = strings.ToLower(strings.TrimSpace(plan.Confidence))
 	plan.Guesses = trimmedVisionTexts(plan.Guesses)
 	if plan.Stack != nil {

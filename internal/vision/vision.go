@@ -640,6 +640,10 @@ func (service *Service) refresh(ctx context.Context, record sessionRecord) (sess
 		previous, readErr := service.read(record.ProjectID)
 		if readErr == nil {
 			keepWorkOrders(plan.Priorities, previous.Plan)
+			// A rewrite that says nothing of the look keeps the brief.
+			if plan.Design == "" {
+				plan.Design = previous.Plan.Design
+			}
 		} else if !errors.Is(readErr, ErrNotFound) {
 			return record, readErr
 		}
@@ -775,6 +779,11 @@ func initialInstructions(
 		"sentence description of the outcome. Prefer a small plan that ships a useful first version over an " +
 		"exhaustive one. " + featureartifact.WidePlan + " This is planning only: do not edit files or begin " +
 		"implementation.\n\n")
+	builder.WriteString("When the app has a screen, write its design brief in design, in markdown: " +
+		featureartifact.DesignBrief + ". Build it from what the user and the assistant settled about the look " +
+		"and from the research they give you; where they gave none, choose a direction that fits the app " +
+		"yourself and list it in guesses. Leave design empty for an app without a screen, and when the project " +
+		"already has a brief you are not asked to change.\n\n")
 	if !overview.HasCode() {
 		builder.WriteString("The repository has no code yet. Recommend its stack in stack: one or more of these " +
 			"runtime presets, by ID (" + presetList() + "); the frameworks to build it with, in a few words (for " +

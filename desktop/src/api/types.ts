@@ -898,6 +898,15 @@ export interface VisionPlan {
   guesses: string[];
   // The recommended stack for a project without code yet.
   stack?: VisionStack;
+  // The app's design brief as the vision holds it (markdown).
+  design?: string;
+}
+
+/** A project's design brief: its docs/DESIGN.md, or the vision's until the
+ * setup has written that file. markdown is empty when it has none. */
+export interface DesignBrief {
+  markdown: string;
+  source?: "repository" | "vision";
 }
 
 export interface VisionStack {

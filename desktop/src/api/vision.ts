@@ -1,5 +1,6 @@
 import { request } from "./client";
 import type {
+  DesignBrief,
   Feature,
   ProjectToolchain,
   Vision,
@@ -9,6 +10,10 @@ import type {
 } from "./types";
 
 const visionPath = (id: string) => `/api/v1/projects/${encodeURIComponent(id)}/vision`;
+
+/** The project's design brief; markdown is empty when it has none. */
+export const getDesignBrief = (id: string): Promise<DesignBrief> =>
+  request(`/api/v1/projects/${encodeURIComponent(id)}/design`);
 
 /** The project's vision; 404 vision_not_found until one is written. */
 export const getVision = (id: string): Promise<Vision> => request(visionPath(id));

@@ -2,7 +2,8 @@
 
 **Status:** proposal written 2026-12-19, after Our Week and Grocery List
 came out plain and stayed plain through two rounds of the user's feedback.
-Not approved, not started.
+Approved the same day. D1–D4 built; D5 (the user's live test) and Part C
+(D6–D8) are still to do.
 
 The apps Mayka makes work, but they look generic, and telling her so does
 not fix it. Nothing in Commitarium asks for an app to have a look of its
@@ -52,7 +53,9 @@ asked.
    `docs/DESIGN.md`: the direction in a few sentences (what the app should
    feel like, and why that fits its purpose), palette, type, density, the
    key interactions, icons (outline, never emoji), and the pitfalls to
-   avoid. It names the component library and the icon set the app is built
+   avoid. The vision holds it (`design`) until the setup writes the file;
+   from then on the file is the copy agents read and keep true. It names
+   the component library and the icon set the app is built
    with, chosen to fit the stack and the direction from the well-known
    ones (for a React app, the likes of shadcn/ui or Radix): well-made,
    accessible parts, without Commitarium keeping a kit of its own. It is written when the app is scaffolded, from `app_brief`.
@@ -65,10 +68,13 @@ asked.
    The Vision page shows the brief under the plan, read from the file, so
    the user sees the direction and the research without opening the
    repository.
-3. **The look is built first.** The plan's first item is "Give the app its
-   look": the design system from `docs/DESIGN.md` (colours, type, the
-   shared parts every screen uses), on the start page. Features are built
-   on it.
+3. **The look is built first.** The plan's first item, the shared
+   foundation every feature builds on, starts with the look: the design
+   system from `docs/DESIGN.md` (colours, type, the shared parts every
+   screen uses), shown on the main page. It is part of the foundation, not
+   an item before it, so the features still build side by side (ADR-037).
+   The setup already gives the start page the brief's direction and sets
+   up the library it names.
 4. **Builders follow it; review checks it.** Agents read `docs/DESIGN.md`
    as they read the ADRs. A screen that goes against it is a defect, not
    polish, and the reviewer looks at the screen in the browser to judge it.
@@ -104,7 +110,7 @@ about Commitarium, and looks the same opened in a browser.
 |---|---|---|
 | D1 | Part A: widen the research rule (`turn.go`, `planning.go`) | Small, instructions only |
 | D2 | Part B.1–B.2: UX research on new apps; `app_brief` carries the design direction; the scaffold writes `docs/DESIGN.md` | Small to medium |
-| D3 | Part B.3: the vision writer puts "Give the app its look" first | Small |
+| D3 | Part B.3: the plan's foundation item starts with the look | Small |
 | D4 | Part B.4–B.6: builders read `docs/DESIGN.md`; review treats a break with it as a defect; feedback on the look updates it | Small |
 | D5 | Live test: make one new app, and ask for a look change on Our Week | The user |
 | D6 | Part C trial: a native bar over a shortened web view, on iOS first | Half a day; report back |
@@ -123,9 +129,10 @@ each other.
 2. **Existing apps.** Our Week and Grocery List have no `docs/DESIGN.md`.
    Proposed: no automatic change; the next time the user asks Mayka for a
    look change, that work order writes the file.
-3. **Pictures the user sends.** Whether an attached picture reaches the
-   agent that builds is not checked yet. D4 checks it, and if it does not,
-   Mayka describes the picture in the brief in words.
+3. **Pictures the user sends.** Answered: a picture named in a work order's
+   goal is copied into the agents' checkout and shown to them
+   (`internal/orchestration/attachments.go`). Mayka is told to name the
+   pictures in the work order.
 4. **The bar's height.** A bar takes about 44 points from every app screen.
    Proposed: accept it; it is what makes the app safe from being covered.
 
