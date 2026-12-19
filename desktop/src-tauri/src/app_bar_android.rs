@@ -1,21 +1,24 @@
 //! The bar over an app's own page on Android: native pills laid over the web
 //! view, back to Commitarium and to Mayka's chat about the app. The Kotlin
-//! side is `AppBarPlugin` in the app's own Android project; a pill sends the
-//! page to an address that never loads, taken in `apps::navigating`.
+//! side is `AppBarPlugin` in the app's own Android project; a tap on a pill
+//! comes back here over a channel, past the page, which cannot stop it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
-use tauri::Wry;
+use tauri::{AppHandle, Wry};
 
 static HANDLE: OnceLock<PluginHandle<Wry>> = OnceLock::new();
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 pub(crate) fn init() -> TauriPlugin<Wry> {
     Builder::new("app-bar")
-        .setup(|_app, api| {
+        .setup(|app, api| {
             let handle =
                 api.register_android_plugin("com.einarlogi.commitarium", "AppBarPlugin")?;
             let _ = HANDLE.set(handle);
+            let _ = APP.set(app.clone());
             Ok(())
         })
         .build()
@@ -24,8 +27,33 @@ pub(crate) fn init() -> TauriPlugin<Wry> {
 #[derive(Serialize)]
 struct Show {
     mayka: bool,
-    back: &'static str,
-    chat: &'static str,
+    taps: Channel,
+}
+
+#[derive(Deserialize)]
+struct Tap {
+    pill: String,
+}
+
+/// A tap on a pill. It arrives on Android's own thread, where the window
+/// cannot be asked to go anywhere: the way out is taken on another.
+fn tapped(body: InvokeResponseBody) -> tauri::Result<()> {
+    let (Ok(tap), Some(app)) = (body.deserialize::<Tap>(), APP.get()) else {
+        return Ok(());
+    };
+    tauri::async_runtime::spawn(async move {
+        let _ = match tap.pill.as_str() {
+            "mayka" => crate::apps::open_mayka_from_app(app),
+            _ => crate::apps::return_from_app(app),
+        };
+    });
+    Ok(())
+}
+
+/// One channel for every bar: Tauri keeps each channel made for a plugin.
+fn taps() -> Channel {
+    static TAPS: OnceLock<Channel> = OnceLock::new();
+    TAPS.get_or_init(|| Channel::new(tapped)).clone()
 }
 
 /// Shows the bar, with Mayka's pill over one of the user's apps.
@@ -35,8 +63,7 @@ pub(crate) fn show(mayka: bool) {
             "show",
             Show {
                 mayka,
-                back: crate::apps::WAY_BACK,
-                chat: crate::apps::TO_MAYKA,
+                taps: taps(),
             },
         );
     });

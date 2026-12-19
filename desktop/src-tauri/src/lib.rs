@@ -90,14 +90,9 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // A phone's main window shows other pages too (apps, Forgejo); those
         // get a way back (apps.rs).
-        .plugin(
-            tauri::plugin::Builder::<tauri::Wry>::new("way-back")
-                .on_navigation(apps::navigating)
-                .build(),
-        )
         .on_page_load(|webview, payload| {
             #[cfg(mobile)]
-            apps::page_loaded(webview, payload.url(), payload.event());
+            apps::page_loaded(webview, payload.url());
             #[cfg(desktop)]
             let _ = (webview, payload);
         })

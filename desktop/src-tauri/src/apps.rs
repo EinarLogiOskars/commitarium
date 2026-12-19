@@ -379,20 +379,15 @@ fn way_back(app: &AppHandle) -> Result<Url, String> {
 /// On an iPhone that is Commitarium's own bar above the page, with Mayka's
 /// button when the page is an app of the user's (app_bar_ios.rs). It is
 /// decided as the page starts to show, so the bar comes and goes with the
-/// page, and the page gets nothing. Android still lays a button over the
-/// loaded page; the button only navigates.
+/// page, and the page gets nothing. Android lays the same two pills over
+/// the page, without the bar behind them (app_bar_android.rs).
 #[cfg(mobile)]
-pub(crate) fn page_loaded(
-    webview: &tauri::Webview,
-    url: &Url,
-    event: tauri::webview::PageLoadEvent,
-) {
+pub(crate) fn page_loaded(webview: &tauri::Webview, url: &Url) {
     if webview.label() != "main" {
         return;
     }
     let app = webview.app_handle();
     let away = !is_commitarium(url) && !is_app_page(app, url);
-    let _ = event;
     // Mayka's button only over the app itself: a page it led to elsewhere
     // gets the plain bar.
     let mayka = away
@@ -409,36 +404,6 @@ pub(crate) fn page_loaded(
     } else {
         crate::app_bar_android::hide();
     }
-}
-
-/// Where Android's back pill sends the page: a web page may not open
-/// Commitarium's own address, so it asks for this one, which never loads
-/// (`navigating`).
-#[cfg(target_os = "android")]
-pub(crate) const WAY_BACK: &str = "https://way-back.commitarium.invalid/";
-
-/// The same for Mayka's pill.
-#[cfg(target_os = "android")]
-pub(crate) const TO_MAYKA: &str = "https://mayka.commitarium.invalid/";
-
-/// Whether the main window may go where it is going: a phone's way back is
-/// taken here instead.
-pub(crate) fn navigating(webview: &tauri::Webview, url: &Url) -> bool {
-    #[cfg(target_os = "android")]
-    if webview.label() == "main" && [WAY_BACK, TO_MAYKA].contains(&url.as_str()) {
-        let app = webview.app_handle().clone();
-        let mayka = url.as_str() == TO_MAYKA;
-        tauri::async_runtime::spawn(async move {
-            let _ = if mayka {
-                open_mayka_from_app(&app)
-            } else {
-                return_from_app(&app)
-            };
-        });
-        return false;
-    }
-    let _ = (webview, url);
-    true
 }
 
 /// Leaves an app's page: on a phone the main window goes back to
