@@ -53,8 +53,15 @@ asked.
    feel like, and why that fits its purpose), palette, type, density, the
    key interactions, icons (outline, never emoji), and the pitfalls to
    avoid. It is written when the app is scaffolded, from `app_brief`.
-   Mayka lists the direction among her assumptions, so the user can correct
-   it before anything is built.
+   Mayka lists the direction among her assumptions, where the user can
+   correct it. Nothing waits on that: an app the user asked for is made and
+   built at once, as today, and a correction later is a work order that
+   changes the brief and the screens.
+   The brief ends with "What we learned": the research in a few lines (what
+   similar apps do well, what their users complain about) with its sources.
+   The Vision page shows the brief under the plan, read from the file, so
+   the user sees the direction and the research without opening the
+   repository.
 3. **The look is built first.** The plan's first item is "Give the app its
    look": the design system from `docs/DESIGN.md` (colours, type, the
    shared parts every screen uses), on the start page. Features are built
