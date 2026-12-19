@@ -36,15 +36,10 @@ func (checkouts *checkoutsAt) Ensure(_ context.Context, spec workspace.CheckoutS
 	return nil
 }
 
-func (checkouts *checkoutsAt) Contains(_ context.Context, workspaceID, commitID string) (bool, error) {
-	at, ok := checkouts.at[workspaceID]
-	if !ok {
-		return false, workspace.ErrCheckoutConflict
-	}
-	return at == commitID, nil
-}
-
 func (checkouts *checkoutsAt) Advance(_ context.Context, spec workspace.CheckoutSpec) error {
+	if checkouts.at[spec.WorkspaceID] == spec.BaseCommitID {
+		return nil
+	}
 	checkouts.advanced++
 	checkouts.at[spec.WorkspaceID] = spec.BaseCommitID
 	return nil

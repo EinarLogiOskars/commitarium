@@ -525,9 +525,13 @@ func TestManagerReportsWhetherACheckoutContainsACommit(t *testing.T) {
 	}
 }
 
-// The assistant's read-only checkout moves forward in place: a newer commit
-// of its branch arrives and files beside the work tree stay.
-func TestManagerAdvancesAReadOnlyCheckoutInPlace(t *testing.T) {
+// The assistant's read-only checkout moves to a newer commit of its branch
+// without Git running in it: what the turns kept under .commitarium stays,
+// and a hook the checkout holds never runs.
+func TestManagerAdvancesAReadOnlyCheckoutWithoutRunningGitInIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
 	manager, root := newTestManager(t, nil)
 	spec := initializeCheckout(t, root)
 	if err := manager.Ensure(t.Context(), spec); err != nil {
@@ -547,9 +551,21 @@ func TestManagerAdvancesAReadOnlyCheckoutInPlace(t *testing.T) {
 	testGit(t, work, "commit", "-q", "-m", "merged work")
 	testGit(t, work, "push", "-q", "origin", "HEAD:"+spec.Branch)
 	latest := testGit(t, work, "rev-parse", "HEAD")
-	testGit(t, target, "config", "url."+bare+".insteadOf",
-		repositoryURL(testInternalURL, spec.RepositoryOwner, spec.RepositoryName))
-	if err := os.WriteFile(filepath.Join(target, "attached.pdf"), []byte("attachment\n"), 0o644); err != nil {
+	gitconfig := "[url \"" + bare + "\"]\n\tinsteadOf = " +
+		repositoryURL(testInternalURL, spec.RepositoryOwner, spec.RepositoryName) + "\n"
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(gitconfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	attached := filepath.Join(target, ".commitarium", "documents", "spec.pdf")
+	if err := os.MkdirAll(filepath.Dir(attached), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(attached, []byte("attachment\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "hook-ran")
+	hook := filepath.Join(target, ".git", "hooks", "reference-transaction")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+ran+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -561,10 +577,23 @@ func TestManagerAdvancesAReadOnlyCheckoutInPlace(t *testing.T) {
 	if head := testGit(t, target, "rev-parse", "HEAD"); head != latest {
 		t.Fatalf("HEAD = %s, want %s", head, latest)
 	}
-	for _, name := range []string{"merged.txt", "attached.pdf"} {
-		if _, err := os.Stat(filepath.Join(target, name)); err != nil {
-			t.Fatalf("%s: %v", name, err)
+	for _, path := range []string{filepath.Join(target, "merged.txt"), attached} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s: %v", path, err)
 		}
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("a hook in the checkout ran")
+	}
+	if _, err := os.Stat(target + ".old"); !os.IsNotExist(err) {
+		t.Fatalf("the former checkout is left: %v", err)
+	}
+	// At that commit already: nothing to do, even with the remote gone.
+	if err := os.RemoveAll(bare); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Advance(t.Context(), moved); err != nil {
+		t.Fatalf("advance again: %v", err)
 	}
 	missing := spec
 	missing.WorkspaceID = "wsp_missing"

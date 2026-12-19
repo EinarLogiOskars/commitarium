@@ -488,7 +488,6 @@ func (service *Service) prepareWorkspace(ctx context.Context, scope, workspaceID
 // freshCheckouts is what refreshCheckout needs of the checkouts
 // (gitworkspace.Manager).
 type freshCheckouts interface {
-	Contains(ctx context.Context, workspaceID, commitID string) (bool, error)
 	Advance(ctx context.Context, spec workspace.CheckoutSpec) error
 }
 
@@ -498,9 +497,8 @@ const refreshWithin = 45 * time.Second
 
 // refreshCheckout brings a session's read-only checkout of the project
 // forward to its default branch when work merged since the turn before, so
-// she never reads code a few merges old. It moves in place, keeping the
-// turn's attachments and sibling checkouts; on any failure the turn reads
-// what it has.
+// she never reads code a few merges old. Attachments and sibling checkouts
+// stay; on any failure the turn reads what it has.
 func (service *Service) refreshCheckout(ctx context.Context, scope, workspaceID string) {
 	checkouts, ok := service.config.Checkouts.(freshCheckouts)
 	if !ok || !inProject(scope) || service.config.Branches == nil {
@@ -515,9 +513,6 @@ func (service *Service) refreshCheckout(ctx context.Context, scope, workspaceID 
 	repository := stored.ForgejoRepository
 	latest, err := service.config.Branches.GetBranch(ctx, repository.Owner, repository.Name, repository.DefaultBranch)
 	if err != nil {
-		return
-	}
-	if current, err := checkouts.Contains(ctx, workspaceID, latest.CommitID); err != nil || current {
 		return
 	}
 	if err := checkouts.Advance(ctx, workspace.CheckoutSpec{

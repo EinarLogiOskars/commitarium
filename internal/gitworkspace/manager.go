@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
@@ -54,6 +55,8 @@ type Manager struct {
 	runner          CommandRunner
 	ready           func(ctx context.Context, spec workspace.CheckoutSpec, directory string) error
 	siblingGitRoot  string
+	// advanced is the commit Advance last put each read-only checkout at.
+	advanced sync.Map
 }
 
 func NewManager(config Config) (*Manager, error) {
@@ -137,11 +140,12 @@ func (manager *Manager) Ensure(ctx context.Context, spec workspace.CheckoutSpec)
 	return nil
 }
 
-// Advance moves a read-only checkout, the assistant's, forward to a newer
-// commit of its branch in place: it fetches the branch and resets to the
-// commit, so files beside the work tree (attachments, sibling checkouts)
-// stay. Only for checkouts nobody writes: it discards changes to tracked
-// files.
+// Advance brings a read-only checkout, the assistant's, to a newer commit of
+// its branch. Git never runs in the checkout, whose config and hooks its
+// reader could have written: a new one is cloned beside it, what the turns
+// kept in its .commitarium directory (documents, attachments, sibling
+// copies) moves across, and the two are swapped. On any failure the
+// checkout stays as it was. A checkout already at the commit is left alone.
 func (manager *Manager) Advance(ctx context.Context, spec workspace.CheckoutSpec) error {
 	if err := spec.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", workspace.ErrCheckoutConflict, err)
@@ -150,28 +154,45 @@ func (manager *Manager) Advance(ctx context.Context, spec workspace.CheckoutSpec
 		strings.Contains(spec.RepositoryOwner, "/") || strings.Contains(spec.RepositoryName, "/") {
 		return fmt.Errorf("%w: workspace or repository identity is unsafe", workspace.ErrCheckoutConflict)
 	}
+	if at, ok := manager.advanced.Load(spec.WorkspaceID); ok && at == spec.BaseCommitID {
+		return nil
+	}
 	target := filepath.Join(manager.root, spec.WorkspaceID)
 	if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("%w: checkout directory is missing", workspace.ErrCheckoutConflict)
 	}
-	token, err := manager.token()
-	if err != nil {
+	next, old := target+".next", target+".old"
+	_ = os.RemoveAll(next)
+	_ = os.RemoveAll(old)
+	if err := manager.clone(ctx, spec, next); err != nil {
+		_ = os.RemoveAll(next)
 		return err
 	}
-	url := repositoryURL(manager.internalBaseURL, spec.RepositoryOwner, spec.RepositoryName)
-	if _, err := manager.runner.Run(ctx, target, gitEnvironment(token),
-		"fetch", "--no-tags", "--", url, "refs/heads/"+spec.Branch); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+	if err := manager.reconcile(ctx, spec, next); err != nil {
+		_ = os.RemoveAll(next)
+		return err
+	}
+	kept := filepath.Join(target, ".commitarium")
+	if info, err := os.Lstat(kept); err == nil && info.IsDir() {
+		_ = os.RemoveAll(filepath.Join(next, ".commitarium"))
+		if err := os.Rename(kept, filepath.Join(next, ".commitarium")); err != nil {
+			_ = os.RemoveAll(next)
+			return fmt.Errorf("%w: the checkout's own files cannot be moved", workspace.ErrCheckoutUnavailable)
 		}
-		return fmt.Errorf("%w: Git could not fetch the branch", workspace.ErrCheckoutUnavailable)
 	}
-	if _, err := manager.runner.Run(ctx, target, gitEnvironment(""), "cat-file", "-e", spec.BaseCommitID+"^{commit}"); err != nil {
-		return fmt.Errorf("%w: the branch's commit was not fetched", workspace.ErrCheckoutUnavailable)
+	if err := os.Rename(target, old); err != nil {
+		_ = os.Rename(filepath.Join(next, ".commitarium"), kept)
+		_ = os.RemoveAll(next)
+		return fmt.Errorf("%w: the checkout cannot be replaced", workspace.ErrCheckoutUnavailable)
 	}
-	if _, err := manager.runner.Run(ctx, target, gitEnvironment(""), "reset", "--hard", "--quiet", spec.BaseCommitID); err != nil {
-		return fmt.Errorf("%w: Git could not move the checkout", workspace.ErrCheckoutUnavailable)
+	if err := os.Rename(next, target); err != nil {
+		_ = os.Rename(old, target)
+		_ = os.Rename(filepath.Join(next, ".commitarium"), kept)
+		_ = os.RemoveAll(next)
+		return fmt.Errorf("%w: the checkout cannot be replaced", workspace.ErrCheckoutUnavailable)
 	}
+	_ = os.RemoveAll(old)
+	manager.advanced.Store(spec.WorkspaceID, spec.BaseCommitID)
 	if manager.ready != nil {
 		if err := manager.ready(ctx, spec, target); err != nil {
 			log.Printf("prepare checkout %s: %v", spec.WorkspaceID, err)
