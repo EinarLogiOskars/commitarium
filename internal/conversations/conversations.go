@@ -347,6 +347,10 @@ type record struct {
 	// running turn shows, seen once it completes (state_changes.go).
 	StateSeen    *stateSeen `json:"state_seen,omitempty"`
 	StatePending *stateSeen `json:"state_pending,omitempty"`
+	// Handover is the chat's note for a new session, and Librarian the
+	// librarian's read in progress (librarian.go).
+	Handover  *Handover     `json:"handover,omitempty"`
+	Librarian *librarianRun `json:"librarian,omitempty"`
 	// Archived, CreatedAt, and UsedAt are the chat's place in the scope's
 	// list (chats.go).
 	Archived  bool      `json:"-"`

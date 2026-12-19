@@ -72,8 +72,11 @@ func (callers Callers) turnAttempt(token string) (string, bool) {
 	return attemptID, true
 }
 
-// actRoute is the one route a turn token opens.
-const actRoute = "/api/v1/assistant/act"
+// actRoute and lookupRoute are the routes a turn token opens.
+const (
+	actRoute    = "/api/v1/assistant/act"
+	lookupRoute = "/api/v1/assistant/look-up"
+)
 
 type turnAttemptKey struct{}
 
@@ -100,7 +103,7 @@ func (callers Callers) Guard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodPost && r.URL.Path == actRoute && r.URL.RawPath == "" {
+		if r.Method == http.MethodPost && (r.URL.Path == actRoute || r.URL.Path == lookupRoute) && r.URL.RawPath == "" {
 			if attemptID, ok := callers.turnAttempt(token); ok {
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), turnAttemptKey{}, attemptID)))
 				return

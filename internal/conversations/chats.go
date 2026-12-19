@@ -120,6 +120,8 @@ type chatState struct {
 	Acted             *actedTurn        `json:"acted,omitempty"`
 	StateSeen         *stateSeen        `json:"state_seen,omitempty"`
 	StatePending      *stateSeen        `json:"state_pending,omitempty"`
+	Handover          *Handover         `json:"handover,omitempty"`
+	Librarian         *librarianRun     `json:"librarian,omitempty"`
 }
 
 func (chat chatState) summary() Chat {
@@ -146,7 +148,7 @@ func join(shared sharedState, chat chatState) record {
 		PendingEvents: shared.PendingEvents[chat.ID], AutoContinues: shared.AutoContinues,
 		Refusals: shared.Refusals, BuildEverythingSince: shared.BuildEverythingSince, IdleLook: shared.IdleLook,
 		PreviewFailedAt: shared.PreviewFailedAt, Helpers: shared.Helpers, Retry: chat.Retry, Acted: chat.Acted,
-		StateSeen: chat.StateSeen, StatePending: chat.StatePending,
+		StateSeen: chat.StateSeen, StatePending: chat.StatePending, Handover: chat.Handover, Librarian: chat.Librarian,
 		Archived: chat.Archived, CreatedAt: chat.CreatedAt, UsedAt: chat.UsedAt, TitleBy: chat.TitleBy,
 	}
 	if stored.Status == "" {
@@ -178,7 +180,8 @@ func (stored record) split() (sharedState, chatState) {
 		SessionTurns: stored.SessionTurns, Turn: stored.Turn, AttemptID: stored.AttemptID,
 		SessionAgent: stored.SessionAgent, SessionModel: stored.SessionModel, Keys: stored.Keys,
 		LastTurn: stored.LastTurn, Retry: stored.Retry, Acted: stored.Acted,
-		StateSeen: stored.StateSeen, StatePending: stored.StatePending,
+		StateSeen: stored.StateSeen, StatePending: stored.StatePending, Handover: stored.Handover,
+		Librarian: stored.Librarian,
 	}
 }
 
@@ -862,6 +865,7 @@ func (service *Service) DeleteChat(ctx context.Context, scope, chat string) erro
 	service.activityMu.Lock()
 	delete(service.activity, stored.idPart())
 	service.activityMu.Unlock()
+	service.dropLibrarian(stored.Librarian)
 	// The helpers it briefed stop keeping their directories; their files stay.
 	service.endChatTasks(ctx, scope, chat)
 	if stored.Session > 0 {
@@ -1298,7 +1302,13 @@ func (service *Service) move(stored record, to string, cut int, title string) (s
 		if title = strings.TrimSpace(title); title != "" {
 			chat.Title, chat.TitleBy = title, titleByAssistant
 		}
+		// The note read the talk that is deleted: the librarian reads the
+		// kept part afresh, and nothing from the rest is remembered.
+		chat.Handover = nil
 	}
+	// A read in progress was of the chat where it was.
+	service.dropLibrarian(chat.Librarian)
+	chat.Librarian = nil
 	if chat.ID, err = service.firstLocked(to, target); err != nil {
 		return "", err
 	}

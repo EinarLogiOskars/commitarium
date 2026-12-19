@@ -589,6 +589,7 @@ func newAPI(
 		mux.HandleFunc("DELETE /api/v1/assistant/conversations/{scope}/focus", api.setConversationFocusHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/actions/{actionID}/approve", api.approveConversationActionHandler)
 		mux.HandleFunc("POST "+actRoute, api.actHandler)
+		mux.HandleFunc("POST "+lookupRoute, api.lookUpHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/actions/{actionID}/dismiss", api.dismissConversationActionHandler)
 		mux.HandleFunc("GET /api/v1/assistant/autopilot", api.listAutopilotHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/launch", api.startLaunchHandler)
@@ -599,6 +600,7 @@ func newAPI(
 			api.registerServerActionRoutes(mux, actions)
 		}
 		api.registerChatRoutes(mux)
+		api.registerMemoryRoutes(mux)
 	}
 	if toolchainService != nil && projects != nil && features != nil {
 		mux.HandleFunc("POST /api/v1/projects/{id}/setup", api.setUpProjectHandler)

@@ -17,6 +17,7 @@ import { ASSISTANT_CHANGED } from "./AssistantDrawer";
 import { WORK_CHANGED } from "./chatEvents";
 import { SAY_LEVELS, ownSayChoice, sayLevel, sayLevelInWords } from "./maykaSay";
 import { TestAccounts } from "./TestAccounts";
+import { MemorySection } from "./MemorySection";
 
 // Project preferences. Agents and models are not among them (ADR-027): each
 // work order's are chosen when it starts. Each section maps to its own PUT endpoint and saves
@@ -36,6 +37,11 @@ export function ProjectSettings({
       <InWorkspace project={project} onUpdated={onUpdated} />
       <UseAsApp project={project} onUpdated={onUpdated} />
       <HowTheAssistantWorks project={project} onUpdated={onUpdated} />
+      <MemorySection
+        key={project.id}
+        scope={project.id}
+        intro="Facts Mayka keeps about this project: decisions and why, the direction, what was tried and dropped. She reads them in every chat here."
+      />
       <Autonomy project={project} onUpdated={onUpdated} />
       <Merge project={project} onUpdated={onUpdated} />
       <Validation project={project} />

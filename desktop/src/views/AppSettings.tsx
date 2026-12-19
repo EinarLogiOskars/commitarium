@@ -18,6 +18,8 @@ import type { DesktopSettingsState } from "../settings/useDesktopSettings";
 import type { RunningWorkOrder } from "../api/types";
 import type { DesktopUpdate } from "../update/useDesktopUpdate";
 import { MarketplaceAccountSection } from "./MarketplaceAccount";
+import { YOU } from "../api/memory";
+import { MemorySection } from "./MemorySection";
 
 function gigabytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -298,6 +300,12 @@ export function AppSettings({
         )}
       </section>
     ),
+    memory: (
+      <MemorySection
+        scope={YOU}
+        intro="What Mayka keeps about you: your preferences and how you work. It holds in every project and chat. Each project's and workspace's own memory is in its settings."
+      />
+    ),
   };
 
   return (
@@ -362,7 +370,15 @@ export function AppSettings({
   );
 }
 
-type Tab = "general" | "server" | "homelab" | "notifications" | "marketplace" | "backup" | "about";
+type Tab =
+  | "general"
+  | "server"
+  | "homelab"
+  | "notifications"
+  | "memory"
+  | "marketplace"
+  | "backup"
+  | "about";
 
 const TABS: { id: Tab; label: string; sub?: boolean }[] = [
   { id: "general", label: "General" },
@@ -370,6 +386,7 @@ const TABS: { id: Tab; label: string; sub?: boolean }[] = [
   // A server's own setting: shown under Server while one is connected.
   { id: "homelab", label: "Homelab", sub: true },
   { id: "notifications", label: "Notifications" },
+  { id: "memory", label: "Memory" },
   { id: "marketplace", label: "Marketplace" },
   { id: "backup", label: "Backup" },
   { id: "about", label: "About" },

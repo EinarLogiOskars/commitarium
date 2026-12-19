@@ -150,6 +150,7 @@ func (watcher Watcher) Tick(ctx context.Context) {
 		watcher.releaseHeld(ctx, scope)
 		watcher.autopilot(ctx, scope)
 		watcher.idleLook(ctx, scope)
+		watcher.Service.tendLibrary(ctx, scope)
 	}
 	// A workspace's chats have no project's work of their own, but like the
 	// top level's they hear their helpers and queued messages, and what they
@@ -167,6 +168,7 @@ func (watcher Watcher) Tick(ctx context.Context) {
 		if err := watcher.Service.wakeChats(ctx, scope); err != nil {
 			log.Printf("assistant events for %s: %v", scope, err)
 		}
+		watcher.Service.tendLibrary(ctx, scope)
 	}
 	// The top level has no project's work, but research it started comes
 	// back to it, and is sent without a card (research.go).
@@ -175,6 +177,7 @@ func (watcher Watcher) Tick(ctx context.Context) {
 	if err := watcher.Service.wakeChats(ctx, TopLevel); err != nil {
 		log.Printf("assistant events for %s: %v", TopLevel, err)
 	}
+	watcher.Service.tendLibrary(ctx, TopLevel)
 }
 
 // wakeChats folds in each of a scope's chats' finished turns, and starts
@@ -664,6 +667,7 @@ func (service *Service) observe(
 	// before keeps the signatures the events replaced, so a chat that could
 	// not be told hears of them on the next look instead of never.
 	before := map[string]string{}
+	closed := map[string]bool{}
 	err = service.updateShared(scope, func(shared *sharedState) bool {
 		events := changes(shared.Watched, current)
 		for _, event := range events {
@@ -675,6 +679,11 @@ func (service *Service) observe(
 		}
 		changed := !sameSignatures(shared.Watched, watched)
 		changed = noteMerged(shared, events, current, service.now()) || changed
+		for _, event := range events {
+			if state := current[event.WorkOrderID].State; state == feature.StateCompleted || state == feature.StateCancelled {
+				closed[event.WorkOrderID] = true
+			}
+		}
 		shared.Watched = watched
 		chats, err := service.chatsLocked(scope)
 		if err != nil {
@@ -706,6 +715,10 @@ func (service *Service) observe(
 	})
 	if err != nil {
 		return err
+	}
+	// Memories about closed work are marked to review (memory.go).
+	for _, memoryScope := range service.memoryScopes(ctx, scope) {
+		service.reviewClosed(memoryScope, closed)
 	}
 	wheres := make([]route, 0, len(routed))
 	for where := range routed {

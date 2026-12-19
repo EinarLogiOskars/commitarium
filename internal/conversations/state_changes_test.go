@@ -43,6 +43,12 @@ func turnPart(request workerhttp.PutAttemptRequest) string {
 	return strings.TrimPrefix(request.Instructions, request.SystemPrompt+"\n\n")
 }
 
+// wholeState reports whether a turn shows the state whole, after her
+// memory.
+func wholeState(turn, state string) bool {
+	return strings.Contains(turn, wholeStateIntro+"## What you remember") && strings.Contains(turn, state)
+}
+
 func say(t *testing.T, service *Service, worker *workerStub, text, key string) workerhttp.PutAttemptRequest {
 	t.Helper()
 	before := len(worker.puts)
@@ -87,7 +93,7 @@ func TestASessionSeesOnlyWhatChangedInTheState(t *testing.T) {
 		strings.Repeat("\n- Another project (prj_other)", 10)
 	service, worker := newChangingService(t, &state)
 	first := say(t, service, worker, "Hi", "msg-1")
-	if !strings.Contains(turnPart(first), wholeStateIntro+state) {
+	if !wholeState(turnPart(first), state) {
 		t.Fatalf("first turn = %q", turnPart(first))
 	}
 	same := say(t, service, worker, "Anything new?", "msg-2")
@@ -106,7 +112,7 @@ func TestASessionSeesOnlyWhatChangedInTheState(t *testing.T) {
 		say(t, service, worker, "More?", "msg-more-"+string(rune('a'+turn)))
 	}
 	again := say(t, service, worker, "Still there?", "msg-again")
-	if !strings.Contains(turnPart(again), wholeStateIntro+state) {
+	if !wholeState(turnPart(again), state) {
 		t.Fatalf("turn %d did not show the state whole: %q", fullStateEvery+1, turnPart(again))
 	}
 }
@@ -125,7 +131,7 @@ func TestANewSessionSeesTheStateWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := say(t, service, worker, "Again", "msg-2")
-	if fresh.Mode != workerhttp.AttemptModeStart || !strings.Contains(turnPart(fresh), wholeStateIntro+state) {
+	if fresh.Mode != workerhttp.AttemptModeStart || !wholeState(turnPart(fresh), state) {
 		t.Fatalf("a new session's turn = %s %q", fresh.Mode, turnPart(fresh))
 	}
 }

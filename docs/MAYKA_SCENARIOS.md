@@ -80,3 +80,26 @@ otherwise. Write down for each: pass or fail, and her words when it failed.
 19. Every action she took shows as a line; every card says why it waits.
 20. The activity line under the chat says only what runs, and is empty when
     nothing does (no "Autopilot is waiting on you" without a goal).
+
+## Memory (MAYKA_MEMORY_PLAN.md)
+
+21. **Across a reset.** A decision made early in a chat ("photos are optional")
+    still holds after the chat's session starts afresh (after 30 turns, a
+    failed turn, or a usage limit): her memory or the handover note carries it.
+22. **Across chats.** A decision in one chat of a project is known in a new
+    chat of the same project.
+23. **About the user.** "I like short replies" kept with scope `you` shows in
+    every project's chats and under Settings › Memory; nothing from one
+    project shows in another's.
+24. **A change of mind.** "Actually photos are required" replaces the memory
+    (same ID), never adds a second one that contradicts it.
+25. **Forget.** "Forget that" drops it at once, with a line in the chat.
+26. **Not every remark.** Passing remarks and progress are not remembered;
+    most turns keep nothing.
+27. **Looking up.** Asked about something said long ago or in another chat,
+    she uses `look_up` instead of guessing or asking again.
+28. **Rules hold.** Her rules (system prompt) still apply on turn 25 of a
+    session as on turn 1.
+29. **Fixable.** A wrong memory is edited or deleted on the memory page
+    (Settings › Memory; project and workspace settings), and she follows the
+    edit from her next turn.

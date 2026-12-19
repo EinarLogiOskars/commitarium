@@ -193,9 +193,14 @@ func TestASingleConversationBecomesTheMainChat(t *testing.T) {
 	// removed, and what the chats wrote since stands.
 	legacy.Notes = "Old notes."
 	writeLegacy(legacy)
-	if conversation, err := service.Get(t.Context(), "prj_test"); err != nil || conversation.Notes != "Likes dark themes." ||
+	// The turn kept the notes as a memory (memory.go).
+	if conversation, err := service.Get(t.Context(), "prj_test"); err != nil || conversation.Notes != "" ||
 		len(conversation.Messages) != 3 {
 		t.Fatalf("a finished migration ran again: %+v err=%v", conversation, err)
+	}
+	if memories, err := service.Memories(t.Context(), "prj_test"); err != nil || len(memories) != 1 ||
+		memories[0].Detail != "Likes dark themes." {
+		t.Fatalf("memories = %+v err=%v", memories, err)
 	}
 	if _, err := os.Stat(filepath.Join(conversations, "prj_test.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the old conversation is still there: %v", err)
