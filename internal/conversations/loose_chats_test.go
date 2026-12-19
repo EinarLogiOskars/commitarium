@@ -265,6 +265,14 @@ func TestMaykasOwnChatIsNoChatOfTheList(t *testing.T) {
 	if err != nil || len(kept.Messages) != 2 {
 		t.Fatalf("her chat after = %+v err=%v", kept, err)
 	}
+	// Notes saved from it answer it, and make no listed chat.
+	noted, err := service.SaveNotes(InChat(t.Context(), OwnChat), TopLevel, "Prefers short answers.")
+	if err != nil || noted.Chat != OwnChat || len(noted.Messages) != 2 {
+		t.Fatalf("notes answered %+v err=%v", noted, err)
+	}
+	if chats, err := service.Chats(t.Context(), TopLevel, true); err != nil || len(chats) != 0 {
+		t.Fatalf("saving notes listed %+v err=%v", chats, err)
+	}
 	// Only the top level has one.
 	if _, err := service.Get(InChat(t.Context(), OwnChat), "prj_bank"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a project's: %v", err)

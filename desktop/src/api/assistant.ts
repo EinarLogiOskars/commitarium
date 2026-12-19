@@ -349,7 +349,7 @@ export const setAssistantFocus = (
     ? request(`${conversationPath(scope)}/focus`, { method: "PUT", body: focus })
     : request(`${conversationPath(scope)}/focus`, { method: "DELETE" });
 
-export const saveAssistantNotes = (scope: string, notes: string): Promise<Conversation> =>
+export const saveAssistantNotes = (scope: ChatTarget, notes: string): Promise<Conversation> =>
   request(`${conversationPath(scope)}/notes`, { method: "PUT", body: { notes } });
 
 /** What approving delete_workspace in that workspace's own chat answers:

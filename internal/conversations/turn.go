@@ -591,9 +591,10 @@ func buildTurnInstructions(
 	if stored.Chat == OwnChat {
 		builder.WriteString("\n\nThis is your own chat with the user: the one always behind your button, outside " +
 			"any project and not among their chats, where they talk with you about anything across their apps. " +
-			"Unlike the loose chats your rules describe, it never moves and keeps its history: an app or a " +
-			"project made from it starts with a chat of its own, so leave topic_start empty, and tell the user " +
-			"the new work has its own chat.")
+			"Unlike the loose chats your rules describe, it never moves and keeps its history. An app, a " +
+			"project, or a workspace made from it starts with a chat of its own, and nothing said here goes " +
+			"with it: put everything settled into app_brief, leave topic_start empty, propose a new " +
+			"workspace's projects from here, and tell the user the new work has its own chat.")
 	}
 	if stored.untitled() {
 		builder.WriteString("\n\nThis chat has no name yet: set chat_title to a few words saying what it is about " +

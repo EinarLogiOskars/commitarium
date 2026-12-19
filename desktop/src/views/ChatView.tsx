@@ -1181,7 +1181,7 @@ export function ChatView({
       <p className="muted">Loading…</p>
     )
   ) : notesOpen ? (
-    <Notes scope={scope} notes={conversation.notes} onSaved={setConversation} />
+    <Notes scope={target} notes={conversation.notes} onSaved={setConversation} />
   ) : (
     <>
       <div className={`chat ${page ? "chat-view__chat" : "assistant-drawer__chat"}`} ref={chatRef}>
@@ -2053,7 +2053,8 @@ function Notes({
   notes,
   onSaved,
 }: {
-  scope: string;
+  /** The chat the notes are saved from, which the answer shows. */
+  scope: ChatTarget;
   notes: string;
   onSaved: (conversation: Conversation) => void;
 }) {
