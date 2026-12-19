@@ -206,6 +206,7 @@ fn open_live_in_main(
         Some(ShownApp {
             project_id: project_id.to_string(),
             title: title.to_string(),
+            origin: address.origin().ascii_serialization(),
         }),
     );
     main.navigate(address).map_err(|e| e.to_string())
@@ -230,6 +231,8 @@ struct Away {
 struct ShownApp {
     project_id: String,
     title: String,
+    /// The app's own origin: a page anywhere else is not the app.
+    origin: String,
 }
 
 #[cfg(mobile)]
@@ -270,6 +273,7 @@ pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
+    show_app(app, None);
     main.navigate(way_back(app)?).map_err(|e| e.to_string())
 }
 
@@ -367,7 +371,10 @@ pub(crate) fn page_loaded(
     {
         let _ = event;
         if away {
-            let shown = shown_app(app);
+            // The app's name and Mayka's button only over the app itself:
+            // a page it led to elsewhere gets the plain bar.
+            let shown =
+                shown_app(app).filter(|shown| shown.origin == url.origin().ascii_serialization());
             let mayka = shown.is_some();
             crate::app_bar_ios::show(webview, shown.map(|shown| shown.title), mayka);
         } else {

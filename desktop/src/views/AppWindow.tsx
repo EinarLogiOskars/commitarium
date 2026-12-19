@@ -431,6 +431,12 @@ export function AppChat({ projectId }: { projectId: string }) {
   const backToApp = () => void openAppWindow(projectId, name).catch(() => leaveAppPage());
   return (
     <div className="app-window app-window--phone">
+      {/* The way out when the app cannot be opened again. */}
+      <div className="preview-bar" role="note">
+        <button className="preview-bar__back ghost" onClick={() => void leaveAppPage()}>
+          ← Apps
+        </button>
+      </div>
       <AssistantDrawer
         scope={projectId}
         scopeLabel={name}

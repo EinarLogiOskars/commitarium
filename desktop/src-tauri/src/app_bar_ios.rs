@@ -128,6 +128,9 @@ pub fn hide(webview: &tauri::Webview) {
         // SAFETY: as in `show`.
         unsafe {
             let root: *mut AnyObject = msg_send![web_view, superview];
+            if root.is_null() {
+                return;
+            }
             let bar: *mut AnyObject = msg_send![root, viewWithTag: BAR_TAG];
             if bar.is_null() {
                 return;
