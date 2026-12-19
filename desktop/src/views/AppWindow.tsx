@@ -6,6 +6,9 @@ import {
   getRealAppStatus,
   leaveAppPage,
   onPreviewStatusChanged,
+  appChatHidden,
+  appChatShown,
+  onAppChatAsked,
   openAppWindow,
   realApp as readRealApp,
   startPreview,
@@ -416,9 +419,20 @@ export function AppWindow({
 }
 
 /** Mayka's chat about an app, filling the phone's window: where her button
- * in the bar over the deployed app leads (apps.rs). Closing the chat opens
- * the app again. */
-export function AppChat({ projectId }: { projectId: string }) {
+ * in the bar over the deployed app leads (apps.rs).
+ *
+ * On an iPhone it is drawn by Commitarium's own page, which then slides in
+ * over the app's layer (`layered`): closing the chat slides it away, and the
+ * app under it is as the user left it. Elsewhere it is a page of its own,
+ * and closing the chat opens the app again. */
+export function AppChat({
+  projectId,
+  layered,
+}: {
+  projectId: string;
+  /** Called once the chat has slid away, or the app was left. */
+  layered?: { onClosed: () => void };
+}) {
   const [name, setName] = useState("");
   useEffect(() => {
     getProject(projectId)
@@ -428,21 +442,31 @@ export function AppChat({ projectId }: { projectId: string }) {
       })
       .catch(() => undefined);
   }, [projectId]);
+  // Drawn before it slides in, so the page under it is never seen moving.
+  // Not on an animation frame: a page covered by the app gets none.
+  const slides = !!layered;
+  useEffect(() => {
+    if (slides) void appChatShown();
+  }, [slides]);
   // An app that cannot open again (taken down meanwhile) leaves for the apps.
-  const backToApp = () => void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  const backToApp = () =>
+    layered
+      ? void closeKeyboard().then(appChatHidden).finally(layered.onClosed)
+      : void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  const toApps = () => void leaveAppPage().finally(() => layered?.onClosed());
   // The phone's own look and keyboard handling, as in the main window; the
   // row above the chat is the way back, since there are no tabs here.
   const keyboardUp = useKeyboardUp(true);
   return (
     <div
-      className={`app-window app-window--phone app-chat shell--phone ${keyboardUp ? "shell--keyboard" : ""}`}
+      className={`app-window app-window--phone app-chat ${layered ? "app-chat--layered" : ""} shell--phone ${keyboardUp ? "shell--keyboard" : ""}`}
     >
       <div className="preview-bar" role="note">
         <button className="preview-bar__back ghost" onClick={backToApp}>
           ← {name || "Back"}
         </button>
         {/* The way out when the app cannot be opened again. */}
-        <button className="preview-bar__back ghost" onClick={() => void leaveAppPage()}>
+        <button className="preview-bar__back ghost" onClick={toApps}>
           Apps
         </button>
       </div>
@@ -454,6 +478,35 @@ export function AppChat({ projectId }: { projectId: string }) {
         docked={false}
       />
     </div>
+  );
+}
+
+/** Lets go of the box being typed in, so the keyboard is down before the
+ * chat slides away and never hangs over the app. */
+async function closeKeyboard() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+/** Mayka's chat about the app in the layer over Commitarium's own page
+ * (iPhone), drawn when her button in the layer's bar asks for it. Each
+ * asking counts, so a chat asked for again is drawn and slid in again even
+ * for the same app. */
+export function AppChatLayer() {
+  const [chat, setChat] = useState<{ project: string; asked: number } | null>(null);
+  useEffect(() => {
+    // No project: the app was left, and a chat still drawn goes with it.
+    const listener = onAppChatAsked((project) =>
+      setChat((was) => (project ? { project, asked: (was?.asked ?? 0) + 1 } : null)),
+    );
+    return () => void listener.then((unlisten) => unlisten());
+  }, []);
+  if (!chat) return null;
+  return (
+    <AppChat
+      key={chat.asked}
+      projectId={chat.project}
+      layered={{ onClosed: () => setChat(null) }}
+    />
   );
 }
 

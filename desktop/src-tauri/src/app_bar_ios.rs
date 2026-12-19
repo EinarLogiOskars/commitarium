@@ -26,11 +26,12 @@ use objc2::{class, define_class, msg_send, sel, ClassType};
 use tauri::{AppHandle, Manager};
 
 /// The row with the buttons, in points: a navigation bar's height.
-const HEIGHT: f64 = 44.0;
+pub(crate) const HEIGHT: f64 = 44.0;
 
 // How the bar and its parts are found again in the view tree.
 const BAR_TAG: isize = 0x43_4d_42_31;
 const MAYKA_TAG: isize = BAR_TAG + 2;
+const LAYER_BAR_TAG: isize = BAR_TAG + 3;
 
 /// A pill's height and least width, and its gap to the screen's edge.
 const PILL: f64 = 38.0;
@@ -52,20 +53,20 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct EdgeInsets {
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
+pub(crate) struct EdgeInsets {
+    pub(crate) top: f64,
+    pub(crate) left: f64,
+    pub(crate) bottom: f64,
+    pub(crate) right: f64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+pub(crate) struct Rect {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 // SAFETY: CoreGraphics' CGRect is a CGPoint and a CGSize, two CGFloats each.
@@ -167,6 +168,19 @@ pub fn show(webview: &tauri::Webview, mayka: bool) {
             let _: () = msg_send![button, setHidden: !mayka];
         }
     });
+}
+
+/// Lays the bar over a view of its own (the layer an app runs in,
+/// app_layer_ios.rs), whose safe area already has room for it.
+pub(crate) unsafe fn attach(app: &tauri::AppHandle, root: &AnyObject, mayka: bool) {
+    // What the buttons act on.
+    let _ = APP.set(app.clone());
+    let bar = build(root);
+    // A tag of its own: `show` and `hide` look for the main window's bar
+    // through every view under the root, this one's view included.
+    let _: () = msg_send![&*bar, setTag: LAYER_BAR_TAG];
+    let button: *mut AnyObject = msg_send![&*bar, viewWithTag: MAYKA_TAG];
+    let _: () = msg_send![button, setHidden: !mayka];
 }
 
 /// Takes the bar away and gives the page the whole screen again.
@@ -280,7 +294,7 @@ unsafe fn pill(symbol: &str, says: &str, action: objc2::runtime::Sel) -> Retaine
 
 /// Lets go of what held the last frost thin. A paused animator has to be
 /// stopped before it is released.
-unsafe fn release_thinning() {
+pub(crate) unsafe fn release_thinning() {
     let held = THINNING.swap(0, Ordering::Relaxed) as *mut AnyObject;
     if let Some(animator) = Retained::from_raw(held) {
         let _: () = msg_send![&*animator, stopAnimation: true];

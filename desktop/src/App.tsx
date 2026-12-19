@@ -246,6 +246,7 @@ function App() {
   // point, including while the stack is still coming up. The app asks only
   // when agents work on this computer, and sends that list itself, read on
   // the spot from this computer's coordinator even while a server is shown.
+
   useEffect(() => {
     const listener = onExitConfirmationRequested((payload) => {
       setExitPrompt(payload);

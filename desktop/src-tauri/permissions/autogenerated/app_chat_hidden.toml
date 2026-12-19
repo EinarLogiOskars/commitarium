@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-chat-hidden"
+description = "Enables the app_chat_hidden command without any pre-configured scope."
+commands.allow = ["app_chat_hidden"]
+
+[[permission]]
+identifier = "deny-app-chat-hidden"
+description = "Denies the app_chat_hidden command without any pre-configured scope."
+commands.deny = ["app_chat_hidden"]

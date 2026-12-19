@@ -2,6 +2,8 @@
 mod app_bar_android;
 #[cfg(target_os = "ios")]
 mod app_bar_ios;
+#[cfg(target_os = "ios")]
+mod app_layer_ios;
 mod app_pages;
 mod apps;
 mod bootstrap;
@@ -125,6 +127,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             apps::open_app_window,
             apps::leave_app_page,
+            apps::app_chat_shown,
+            apps::app_chat_hidden,
             apps::open_in_app,
             apps::real_app,
             apps::open_real_app_in_browser,

@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { AppChat, AppWindow } from "./views/AppWindow";
+import { AppChat, AppChatLayer, AppWindow } from "./views/AppWindow";
 import { PhonePairing, StartChoice } from "./views/StartChoice";
 import { askCoordinatorToken, connectBridge } from "./api/client";
 import { setPhone, setServer } from "./connection";
@@ -46,6 +46,15 @@ const appChat = !!fromQuery && query.get("preview") === "chat";
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 const show = (page: React.ReactNode) => root.render(<React.StrictMode>{page}</React.StrictMode>);
 
+// Beside the app rather than in it, so Mayka's button over an app's layer is
+// answered whatever screen the app itself is on.
+const main = (
+  <>
+    <App />
+    <AppChatLayer />
+  </>
+);
+
 async function start() {
   // On this computer the coordinator's token is read once the stack has made
   // it; on a server the bridge's token is set below.
@@ -81,7 +90,7 @@ async function start() {
   }
   if (mode === null) {
     askCoordinatorToken(localToken);
-    show(<StartChoice onLocal={() => show(<App />)} />);
+    show(<StartChoice onLocal={() => show(main)} />);
     return;
   }
   if (mode === "remote") {
@@ -94,7 +103,7 @@ async function start() {
   } else {
     askCoordinatorToken(localToken);
   }
-  show(<App />);
+  show(main);
 }
 
 void start();
