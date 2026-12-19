@@ -41,8 +41,14 @@ Steps are in order of impact for effort. Each is its own PR.
    memory and without user or project `CLAUDE.md` files. How is settled in
    PR A by trying it on a worker: the setting or flag must keep sign-in, the
    environment and any auth helper working; `--bare` is not an option, as
-   it changes sign-in. Codex likewise skips `AGENTS.md` and its own memory
-   if it loads them. Agents on work orders are unchanged: there the project's own
+   it changes sign-in. Codex has the same two: a memories feature (off by
+   default, but a user's own config can turn it on, and its app server has
+   a per-thread memory mode) and `AGENTS.md` files. Mayka's Codex threads
+   turn both off in the thread config Commitarium already sends (memories
+   disabled, project docs read up to zero bytes); the exact keys are checked
+   against the Codex version in the worker image in PR A. She can still read
+   a project's `AGENTS.md` or `CLAUDE.md` as a file when it matters; it just
+   isn't loaded as her instructions. Agents on work orders are unchanged: there the project's own
    files are meant to be read.
 
 3. **Only changes per turn.** A session's first turn sends the full state.
