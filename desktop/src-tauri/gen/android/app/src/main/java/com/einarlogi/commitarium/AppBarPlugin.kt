@@ -73,6 +73,7 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
     private var layer: FrameLayout? = null
     private var page: WebView? = null
     private var chatOver = false
+    private var keyboard = 0
     private var files: ValueCallback<Array<Uri>>? = null
     private var chooser: ActivityResultLauncher<Intent>? = null
 
@@ -106,6 +107,22 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
         var view: View = webView
         while (view.parent != null && view.parent !== root) view = view.parent as? View ?: break
         main = view
+        // The window runs edge to edge, so the keyboard comes up over it
+        // and nothing is resized. Commitarium's page is told the keyboard's
+        // height and makes room itself (usePhone.ts); an app in the layer
+        // is given less room, as a browser would give it.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            this.keyboard = if (keyboard > bars) keyboard else 0
+            layer?.setPadding(0, 0, 0, this.keyboard)
+            val height = (this.keyboard / activity.resources.displayMetrics.density).toInt()
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('commitarium-keyboard',{detail:$height}))",
+                null,
+            )
+            insets
+        }
         (activity as? ComponentActivity)?.let { owner ->
             owner.onBackPressedDispatcher.addCallback(back)
             // The last one added is asked first, and Tauri adds its own
@@ -199,6 +216,7 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+            layer.setPadding(0, 0, 0, keyboard)
             this.layer = layer
             page = web
             val bar = ShowArgs()
