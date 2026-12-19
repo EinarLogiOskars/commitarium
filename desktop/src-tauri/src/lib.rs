@@ -119,6 +119,7 @@ pub fn run() {
             app_pages::start(app.handle());
             #[cfg(mobile)]
             app.manage(apps::BackFromApp::default());
+            app.manage(apps::HeldTheme::default());
             Ok(())
         })
         // The renderer can invoke ONLY the commands listed here. This explicit

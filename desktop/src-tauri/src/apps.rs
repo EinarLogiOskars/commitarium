@@ -89,10 +89,6 @@ fn open_link(app: &AppHandle, url: &Url) {
     }
 }
 
-/// Opens an app's window, or brings it to the front when it is open: the
-/// real app's, or with `preview` its preview's. On a server it is always the
-/// preview, since the real app there is the deployment.
-///
 /// An app's own address with Commitarium's theme as a hint, as the test
 /// copy's address carries it (AppWindow.tsx): an app built here starts from
 /// it, then keeps a setting of its own. A theme that follows the system is
@@ -105,6 +101,10 @@ fn with_theme(mut address: Url, theme: Option<&str>) -> Url {
     address
 }
 
+/// Opens an app's window, or brings it to the front when it is open: the
+/// real app's, or with `preview` its preview's. On a server it is always the
+/// preview, since the real app there is the deployment.
+///
 /// It must be async: a synchronous command runs on the main thread, and on
 /// Windows creating a window there deadlocks the event loop (Tauri's
 /// documented WebView2 limitation), leaving a blank window that cannot be
@@ -117,11 +117,9 @@ pub async fn open_app_window(
     preview: Option<bool>,
     theme: Option<String>,
 ) -> Result<(), String> {
-    // A phone's app page has no way to read Commitarium's theme itself.
-    #[cfg(mobile)]
+    // An app's page at its own address has no way to read Commitarium's
+    // theme itself, and says nothing: the theme held from before stands.
     hold_theme(&app, theme.clone());
-    // One of those pages says nothing: the theme held from before stands.
-    #[cfg(mobile)]
     let theme = theme.or_else(|| held_theme(&app));
     let mut preview = preview.unwrap_or(false);
     // Waiting: the window shows how far along the app is and opens the real
@@ -285,30 +283,30 @@ pub(crate) struct BackFromApp(Mutex<Away>);
 struct Away {
     back: Option<Url>,
     app: Option<ShownApp>,
-    /// Commitarium's theme as the user set it, for its pages at the app
-    /// page's own address, which cannot read it.
-    theme: Option<String>,
 }
+
+/// Commitarium's theme as the user set it, for its pages at the app page's
+/// own address, which cannot read it.
+#[derive(Default)]
+pub(crate) struct HeldTheme(Mutex<Option<String>>);
 
 /// Keeps the theme the last app was opened with; one that says nothing, or
 /// nothing known, leaves it as it was.
-#[cfg(mobile)]
 fn hold_theme(app: &AppHandle, theme: Option<String>) {
     let Some(theme) = theme.filter(|theme| matches!(theme.as_str(), "light" | "dark" | "system"))
     else {
         return;
     };
-    if let Some(away) = app.try_state::<BackFromApp>() {
-        if let Ok(mut away) = away.0.lock() {
-            away.theme = Some(theme);
+    if let Some(held) = app.try_state::<HeldTheme>() {
+        if let Ok(mut held) = held.0.lock() {
+            *held = Some(theme);
         }
     }
 }
 
-#[cfg(mobile)]
 fn held_theme(app: &AppHandle) -> Option<String> {
-    app.try_state::<BackFromApp>()
-        .and_then(|away| away.0.lock().ok().and_then(|away| away.theme.clone()))
+    app.try_state::<HeldTheme>()
+        .and_then(|held| held.0.lock().ok().and_then(|held| held.clone()))
 }
 
 #[cfg(mobile)]
@@ -532,10 +530,14 @@ fn open_desktop_window(
         "window.__COMMITARIUM_APP__ = \"{project_id}\"; window.__COMMITARIUM_PREVIEW__ = {preview}; \
          window.__COMMITARIUM_WAITING__ = {waiting};"
     );
-    let page = app
+    let mut page = app
         .try_state::<AppPages>()
         .ok_or("app windows are unavailable; see the desktop's log")?
         .page()?;
+    // The window's own page follows Commitarium's theme (main.tsx).
+    if let Some(theme) = held_theme(&app) {
+        page.query_pairs_mut().append_pair("theme", &theme);
+    }
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(page))
         .title(title)
         .inner_size(1100.0, 780.0)
