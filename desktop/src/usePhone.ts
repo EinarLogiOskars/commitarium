@@ -35,7 +35,7 @@ export function useKeyboardUp(enabled: boolean): boolean {
     const root = document.documentElement;
     // Android's window runs edge to edge and its keyboard shrinks nothing:
     // the app tells the page the keyboard's height (AppBarPlugin.kt).
-    let told = 0;
+    let told = Number((window as { __commitariumKeyboard?: number }).__commitariumKeyboard) || 0;
     const update = () => {
       // A pinch zoom shrinks the visual viewport too; only an unzoomed one
       // that shrank is the keyboard.
