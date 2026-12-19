@@ -2,9 +2,9 @@
 //! (APP_DESIGN_PLAN.md, Part C): the way back to the apps and Mayka's
 //! button, drawn by the app above the web view, never by the page.
 //!
-//! The bar is frosted glass that fades out downwards, with the two buttons
-//! as pills on it: what the page scrolls under it shows through, blurred, so
-//! the bar takes the page's own colour.
+//! The bar is a blur that fades out downwards, with the two buttons as
+//! pills on it: what the page scrolls under it shows through, blurred, so
+//! the bar takes the page's own colour and none of the phone's.
 //!
 //! The page starts below the bar. The bar's height is added to the view
 //! controller's safe area, which the web view follows: a plain page is laid
@@ -14,10 +14,13 @@
 //! safe area's edge, so turning the phone needs nothing from here.
 
 use std::ffi::CString;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+use block2::RcBlock;
+
 use objc2::encode::{Encode, Encoding, RefEncode};
-use objc2::rc::Retained;
+use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, sel, ClassType};
 use tauri::{AppHandle, Manager};
@@ -35,7 +38,14 @@ const EDGE: f64 = 12.0;
 /// The frost's mask is this wide: more than any screen.
 const MASK_WIDTH: f64 = 4096.0;
 /// How far below the bar the frost runs as it fades out, over the page.
-const FADE: f64 = 20.0;
+const FADE: f64 = 32.0;
+/// How much of the system's material the frost takes: enough to blur what
+/// is under it, too little to grey it.
+const THIN: f64 = 0.3;
+
+/// What holds the frost at `THIN`, kept for as long as the bar is up (main
+/// thread only).
+static THINNING: AtomicUsize = AtomicUsize::new(0);
 
 /// The app the buttons act on; they are pressed long after the bar is made.
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -175,6 +185,7 @@ pub fn hide(webview: &tauri::Webview) {
                 return;
             }
             let _: () = msg_send![bar, removeFromSuperview];
+            release_thinning();
             let none = EdgeInsets {
                 top: 0.0,
                 left: 0.0,
@@ -266,16 +277,48 @@ unsafe fn pill(symbol: &str, says: &str, action: objc2::runtime::Sel) -> Retaine
     button
 }
 
+/// Lets go of what held the last frost thin. A paused animator has to be
+/// stopped before it is released.
+unsafe fn release_thinning() {
+    let held = THINNING.swap(0, Ordering::Relaxed) as *mut AnyObject;
+    if let Some(animator) = Retained::from_raw(held) {
+        let _: () = msg_send![&*animator, stopAnimation: true];
+    }
+}
+
 /// The frost behind the pills: a thin blur of what is under it, whole at the
 /// top of the screen and gone a little below the bar. `width` and `height`
 /// are the bar's, which a mask has to be told.
 unsafe fn frost(width: f64, height: f64) -> Retained<AnyObject> {
-    // The thinnest of the system's materials; it follows light and dark.
-    let material: Retained<AnyObject> = msg_send![class!(UIBlurEffect), effectWithStyle: 6isize];
     let frost: Retained<AnyObject> = msg_send![class!(UIVisualEffectView), new];
-    let _: () = msg_send![&*frost, setEffect: &*material];
     let _: () = msg_send![&*frost, setUserInteractionEnabled: false];
     let _: () = msg_send![&*frost, setTranslatesAutoresizingMaskIntoConstraints: false];
+
+    // A system material blurs and also tints with the phone's light or dark,
+    // which greys an app in the other. The only open way to less of one is
+    // to stop its arrival part of the way: the blur is then soft and the
+    // tint next to nothing.
+    let material: Retained<AnyObject> = msg_send![class!(UIBlurEffect), effectWithStyle: 6isize];
+    // The view outlives the one run of this, which is at the pause below.
+    let view = Retained::as_ptr(&frost) as usize;
+    let arrive = RcBlock::new(move || {
+        let view = view as *mut AnyObject;
+        let _: () = msg_send![view, setEffect: &*material];
+    });
+    let animator: Allocated<AnyObject> = msg_send![class!(UIViewPropertyAnimator), alloc];
+    // One second, linear: the fraction below is then the share itself.
+    let animator: Retained<AnyObject> = msg_send![
+        animator,
+        initWithDuration: 1.0f64,
+        curve: 3isize,
+        animations: &*arrive,
+    ];
+    // Without this the material arrives whole when the app comes back.
+    let _: () = msg_send![&*animator, setPausesOnCompletion: true];
+    let _: () = msg_send![&*animator, pauseAnimation];
+    let _: () = msg_send![&*animator, setFractionComplete: THIN];
+    release_thinning();
+    THINNING.store(Retained::into_raw(animator) as usize, Ordering::Relaxed);
 
     let frame = Rect {
         x: 0.0,
@@ -287,8 +330,15 @@ unsafe fn frost(width: f64, height: f64) -> Retained<AnyObject> {
     let _: () = msg_send![&*fade, setFrame: frame];
     let colours: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
     let stops: Retained<AnyObject> = msg_send![class!(NSMutableArray), new];
-    // Whole over the status bar, thinning across the pills, gone below.
-    for (alpha, stop) in [(1.0f64, 0.0f64), (1.0, 0.6), (0.0, 1.0)] {
+    // Whole over the status bar, then eased out across the pills and below.
+    for (alpha, stop) in [
+        (1.0f64, 0.0f64),
+        (1.0, 0.35),
+        (0.8, 0.52),
+        (0.5, 0.68),
+        (0.2, 0.84),
+        (0.0, 1.0),
+    ] {
         let colour: Retained<AnyObject> =
             msg_send![class!(UIColor), colorWithWhite: 0.0f64, alpha: alpha];
         let colour: *const CgColor = msg_send![&*colour, CGColor];
