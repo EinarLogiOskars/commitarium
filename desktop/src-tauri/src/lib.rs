@@ -1,3 +1,5 @@
+#[cfg(target_os = "ios")]
+mod app_bar_ios;
 mod app_pages;
 mod apps;
 mod bootstrap;
@@ -90,9 +92,7 @@ pub fn run() {
         )
         .on_page_load(|webview, payload| {
             #[cfg(mobile)]
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                apps::page_loaded(webview, payload.url());
-            }
+            apps::page_loaded(webview, payload.url(), payload.event());
             #[cfg(desktop)]
             let _ = (webview, payload);
         })

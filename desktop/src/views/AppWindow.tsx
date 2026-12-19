@@ -414,6 +414,40 @@ export function AppWindow({
   );
 }
 
+/** Mayka's chat about an app, filling the phone's window: where her button
+ * in the bar over the deployed app leads (apps.rs). Closing the chat opens
+ * the app again. */
+export function AppChat({ projectId }: { projectId: string }) {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    getProject(projectId)
+      .then((p) => {
+        setName(p.name);
+        document.title = p.name;
+      })
+      .catch(() => undefined);
+  }, [projectId]);
+  // An app that cannot open again (taken down meanwhile) leaves for the apps.
+  const backToApp = () => void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  return (
+    <div className="app-window app-window--phone">
+      {/* The way out when the app cannot be opened again. */}
+      <div className="preview-bar" role="note">
+        <button className="preview-bar__back ghost" onClick={() => void leaveAppPage()}>
+          ← Apps
+        </button>
+      </div>
+      <AssistantDrawer
+        scope={projectId}
+        scopeLabel={name}
+        open
+        onOpenChange={(open) => !open && backToApp()}
+        docked={false}
+      />
+    </div>
+  );
+}
+
 /** The app's address with Commitarium's theme as a hint: an app built here
  * starts from it, then keeps a setting of its own. */
 function withTheme(url: string): string {

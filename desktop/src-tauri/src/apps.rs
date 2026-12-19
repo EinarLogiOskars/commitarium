@@ -123,8 +123,8 @@ pub async fn open_app_window(
                 let label = app_window_label(&project_id, false)?;
                 #[cfg(mobile)]
                 let opened = {
-                    let _ = (label, &title);
-                    open_live_in_main(&app, address)
+                    let _ = label;
+                    open_live_in_main(&app, address, &project_id, &title)
                 };
                 #[cfg(desktop)]
                 let opened = open_live_window(&app, &label, &title, address);
@@ -150,7 +150,12 @@ pub async fn open_app_window(
     #[cfg(mobile)]
     let opened = {
         let _ = (label, title);
-        open_in_main(&app, &project_id, preview, waiting)
+        let shows = match (waiting, preview) {
+            (true, _) => "wait",
+            (false, true) => "1",
+            (false, false) => "0",
+        };
+        open_in_main(&app, &project_id, shows)
     };
     #[cfg(desktop)]
     let opened = open_desktop_window(&app, &project_id, &label, &title, preview, waiting);
@@ -159,15 +164,11 @@ pub async fn open_app_window(
 
 /// A phone has one window, and the app page refuses to be framed, so the
 /// main webview itself goes to the page, told which app by its query
-/// (MOBILE_APP_PLAN.md, M5). Its "← Apps" bar comes back with
-/// `leave_app_page`.
+/// (MOBILE_APP_PLAN.md, M5) and what of it to show: the app ("0"), its test
+/// copy ("1"), the wait for it to go live ("wait"), or Mayka's chat about
+/// it ("chat"). Its "← Apps" bar comes back with `leave_app_page`.
 #[cfg(mobile)]
-fn open_in_main(
-    app: &AppHandle,
-    project_id: &str,
-    preview: bool,
-    waiting: bool,
-) -> Result<(), String> {
+fn open_in_main(app: &AppHandle, project_id: &str, shows: &str) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
@@ -178,14 +179,7 @@ fn open_in_main(
     // The ID is validated by the caller, so it goes in the query as it is.
     page.query_pairs_mut()
         .append_pair("app", project_id)
-        .append_pair(
-            "preview",
-            match (waiting, preview) {
-                (true, _) => "wait",
-                (false, true) => "1",
-                (false, false) => "0",
-            },
-        );
+        .append_pair("preview", shows);
     // Where "← Apps" returns: Commitarium's own page, kept the first time,
     // since the app page opening another app must not overwrite it.
     hold_way_back(app, &main);
@@ -193,20 +187,78 @@ fn open_in_main(
 }
 
 /// A deployed app at its own address, in the phone's main window, with the
-/// button back to Commitarium that any other page gets (`page_loaded`).
+/// way back to Commitarium that any other page gets (`page_loaded`). Which
+/// app it is stays known while the window is away, for the bar's name and
+/// Mayka's button.
 #[cfg(mobile)]
-fn open_live_in_main(app: &AppHandle, address: Url) -> Result<(), String> {
+fn open_live_in_main(
+    app: &AppHandle,
+    address: Url,
+    project_id: &str,
+    title: &str,
+) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
     hold_way_back(app, &main);
+    show_app(
+        app,
+        Some(ShownApp {
+            project_id: project_id.to_string(),
+            title: title.to_string(),
+            origin: address.origin().ascii_serialization(),
+        }),
+    );
     main.navigate(address).map_err(|e| e.to_string())
 }
 
-/// The page the main window returns to from an app, on a phone.
+/// What a phone's main window keeps while it is away from Commitarium: the
+/// page it returns to, and the app it shows, when it is one of the user's.
 #[cfg(mobile)]
 #[derive(Default)]
-pub(crate) struct BackFromApp(Mutex<Option<Url>>);
+pub(crate) struct BackFromApp(Mutex<Away>);
+
+#[cfg(mobile)]
+#[derive(Default)]
+struct Away {
+    back: Option<Url>,
+    app: Option<ShownApp>,
+}
+
+#[cfg(mobile)]
+#[derive(Clone)]
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+struct ShownApp {
+    project_id: String,
+    title: String,
+    /// The app's own origin: a page anywhere else is not the app.
+    origin: String,
+}
+
+#[cfg(mobile)]
+fn show_app(app: &AppHandle, shown: Option<ShownApp>) {
+    if let Some(away) = app.try_state::<BackFromApp>() {
+        if let Ok(mut away) = away.0.lock() {
+            away.app = shown;
+        }
+    }
+}
+
+/// The app the main window shows at its own address, if any.
+#[cfg(target_os = "ios")]
+fn shown_app(app: &AppHandle) -> Option<ShownApp> {
+    app.try_state::<BackFromApp>()
+        .and_then(|away| away.0.lock().ok().and_then(|away| away.app.clone()))
+}
+
+/// Mayka's button in the bar over a deployed app: the main window goes to
+/// Commitarium's page for that app, showing her chat about it. Closing the
+/// chat opens the app again.
+#[cfg(target_os = "ios")]
+pub(crate) fn open_mayka_from_app(app: &AppHandle) -> Result<(), String> {
+    let shown = shown_app(app).ok_or("no app is open")?;
+    open_in_main(app, &shown.project_id, "chat")
+}
 
 #[cfg(mobile)]
 fn is_app_page(app: &AppHandle, url: &Url) -> bool {
@@ -221,6 +273,7 @@ pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
+    show_app(app, None);
     main.navigate(way_back(app)?).map_err(|e| e.to_string())
 }
 
@@ -244,6 +297,7 @@ pub async fn open_in_app(app: AppHandle, url: String) -> Result<(), String> {
             .get_webview_window("main")
             .ok_or("the main window is gone")?;
         hold_way_back(&app, &main);
+        show_app(&app, None);
         main.navigate(url).map_err(|e| e.to_string())
     }
     #[cfg(desktop)]
@@ -263,9 +317,9 @@ fn hold_way_back(app: &AppHandle, main: &tauri::WebviewWindow) {
     if !is_commitarium(&current) {
         return;
     }
-    if let Some(back) = app.try_state::<BackFromApp>() {
-        if let Ok(mut held) = back.0.lock() {
-            *held = Some(current);
+    if let Some(away) = app.try_state::<BackFromApp>() {
+        if let Ok(mut away) = away.0.lock() {
+            away.back = Some(current);
         }
     }
 }
@@ -281,7 +335,7 @@ fn is_commitarium(url: &Url) -> bool {
 fn way_back(app: &AppHandle) -> Result<Url, String> {
     let held = app
         .try_state::<BackFromApp>()
-        .and_then(|back| back.0.lock().ok().and_then(|mut held| held.take()));
+        .and_then(|away| away.0.lock().ok().and_then(|mut away| away.back.take()));
     match held {
         Some(url) => Ok(url),
         None => Url::parse(if cfg!(target_os = "android") {
@@ -294,30 +348,60 @@ fn way_back(app: &AppHandle) -> Result<Url, String> {
 }
 
 /// A page other than Commitarium's own, and other than an app's (which has
-/// its own bar), loaded in the phone's main window: it gets a button back,
-/// since a phone app has no address bar or back button of its own. The
-/// button only navigates; the page gets nothing else.
+/// its own bar), in the phone's main window: it gets a way back, since a
+/// phone app has no address bar or back button of its own.
+///
+/// On an iPhone that is Commitarium's own bar above the page, with Mayka's
+/// button when the page is an app of the user's (app_bar_ios.rs). It is
+/// decided as the page starts to show, so the bar comes and goes with the
+/// page, and the page gets nothing. Android still lays a button over the
+/// loaded page; the button only navigates.
 #[cfg(mobile)]
-pub(crate) fn page_loaded(webview: &tauri::Webview, url: &Url) {
-    let app = webview.app_handle();
-    if webview.label() != "main" || is_commitarium(url) || is_app_page(app, url) {
+pub(crate) fn page_loaded(
+    webview: &tauri::Webview,
+    url: &Url,
+    event: tauri::webview::PageLoadEvent,
+) {
+    if webview.label() != "main" {
         return;
     }
-    let Ok(back) = serde_json::to_string(WAY_BACK) else {
-        return;
-    };
-    let _ = webview.eval(format!("({BACK_BUTTON})({back});"));
+    let app = webview.app_handle();
+    let away = !is_commitarium(url) && !is_app_page(app, url);
+    #[cfg(target_os = "ios")]
+    {
+        let _ = event;
+        if away {
+            // The app's name and Mayka's button only over the app itself:
+            // a page it led to elsewhere gets the plain bar.
+            let shown =
+                shown_app(app).filter(|shown| shown.origin == url.origin().ascii_serialization());
+            let mayka = shown.is_some();
+            crate::app_bar_ios::show(webview, shown.map(|shown| shown.title), mayka);
+        } else {
+            crate::app_bar_ios::hide(webview);
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        if !away || !matches!(event, tauri::webview::PageLoadEvent::Finished) {
+            return;
+        }
+        let Ok(back) = serde_json::to_string(WAY_BACK) else {
+            return;
+        };
+        let _ = webview.eval(format!("({BACK_BUTTON})({back});"));
+    }
 }
 
 /// Where the button goes: a web page may not open Commitarium's own
 /// address, so it asks for this one, which never loads (`navigating`).
-#[cfg(mobile)]
+#[cfg(target_os = "android")]
 const WAY_BACK: &str = "https://way-back.commitarium.invalid/";
 
 /// Whether the main window may go where it is going: a phone's way back is
 /// taken here instead.
 pub(crate) fn navigating(webview: &tauri::Webview, url: &Url) -> bool {
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
     if webview.label() == "main" && url.as_str() == WAY_BACK {
         let app = webview.app_handle().clone();
         tauri::async_runtime::spawn(async move {
@@ -330,7 +414,7 @@ pub(crate) fn navigating(webview: &tauri::Webview, url: &Url) -> bool {
 }
 
 /// The button back to Commitarium, laid over another page.
-#[cfg(mobile)]
+#[cfg(target_os = "android")]
 const BACK_BUTTON: &str = r#"function (back) {
   if (document.getElementById("commitarium-back")) return;
   var leave = function () { window.location.href = back; };

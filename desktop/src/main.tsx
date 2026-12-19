@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { AppWindow } from "./views/AppWindow";
+import { AppChat, AppWindow } from "./views/AppWindow";
 import { PhonePairing, StartChoice } from "./views/StartChoice";
 import { askCoordinatorToken, connectBridge } from "./api/client";
 import { setPhone, setServer } from "./connection";
@@ -29,6 +29,8 @@ const appWaiting = fromQuery
 const appPreview =
   !appWaiting && (fromQuery ? query.get("preview") === "1" : told.__COMMITARIUM_PREVIEW__ === true);
 const appOnPhone = !told.__COMMITARIUM_APP__ && !!fromQuery;
+// Mayka's chat about the app, from the phone's bar over the deployed app.
+const appChat = !!fromQuery && query.get("preview") === "chat";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 const show = (page: React.ReactNode) => root.render(<React.StrictMode>{page}</React.StrictMode>);
@@ -42,6 +44,10 @@ async function start() {
     if (connection) connectBridge(connection.coordinator_url, connection.token);
     else askCoordinatorToken(localToken);
     if (appOnPhone) setPhone(true);
+    if (appChat) {
+      show(<AppChat projectId={appProject} />);
+      return;
+    }
     show(
       <AppWindow
         projectId={appProject}
