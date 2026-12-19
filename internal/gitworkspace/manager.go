@@ -158,10 +158,11 @@ func (manager *Manager) Advance(ctx context.Context, spec workspace.CheckoutSpec
 		return nil
 	}
 	target := filepath.Join(manager.root, spec.WorkspaceID)
+	next, old := target+".next", target+".old"
+	restoreSwap(target, next, old)
 	if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("%w: checkout directory is missing", workspace.ErrCheckoutConflict)
 	}
-	next, old := target+".next", target+".old"
 	_ = os.RemoveAll(next)
 	_ = os.RemoveAll(old)
 	if err := manager.clone(ctx, spec, next); err != nil {
@@ -186,9 +187,8 @@ func (manager *Manager) Advance(ctx context.Context, spec workspace.CheckoutSpec
 		return fmt.Errorf("%w: the checkout cannot be replaced", workspace.ErrCheckoutUnavailable)
 	}
 	if err := os.Rename(next, target); err != nil {
-		_ = os.Rename(old, target)
-		_ = os.Rename(filepath.Join(next, ".commitarium"), kept)
-		_ = os.RemoveAll(next)
+		// Left as it is when this fails too: the next Advance puts it back.
+		restoreSwap(target, next, old)
 		return fmt.Errorf("%w: the checkout cannot be replaced", workspace.ErrCheckoutUnavailable)
 	}
 	_ = os.RemoveAll(old)
@@ -199,6 +199,27 @@ func (manager *Manager) Advance(ctx context.Context, spec workspace.CheckoutSpec
 		}
 	}
 	return nil
+}
+
+// restoreSwap puts back a checkout an interrupted Advance left in its .old
+// directory, with what the turns kept, which may be in .next.
+func restoreSwap(target, next, old string) {
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if info, err := os.Lstat(old); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return
+	}
+	if os.Rename(old, target) != nil {
+		return
+	}
+	kept := filepath.Join(next, ".commitarium")
+	if info, err := os.Lstat(kept); err == nil && info.IsDir() {
+		if _, err := os.Lstat(filepath.Join(target, ".commitarium")); errors.Is(err, os.ErrNotExist) {
+			_ = os.Rename(kept, filepath.Join(target, ".commitarium"))
+		}
+	}
+	_ = os.RemoveAll(next)
 }
 
 // Contains reports whether a checkout's HEAD already contains a commit. A

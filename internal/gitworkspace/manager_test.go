@@ -601,3 +601,34 @@ func TestManagerAdvancesAReadOnlyCheckoutWithoutRunningGitInIt(t *testing.T) {
 		t.Fatal("advanced a checkout that is not there")
 	}
 }
+
+// A swap cut off between its two renames is put back by the next Advance.
+func TestManagerRestoresAnInterruptedSwap(t *testing.T) {
+	manager, root := newTestManager(t, nil)
+	spec := initializeCheckout(t, root)
+	if err := manager.Ensure(t.Context(), spec); err != nil {
+		t.Fatalf("ensure new checkout: %v", err)
+	}
+	target := filepath.Join(root, spec.WorkspaceID)
+	if err := os.MkdirAll(filepath.Join(target+".next", ".commitarium", "documents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target+".next", ".commitarium", "documents", "spec.pdf"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(target, target+".old"); err != nil {
+		t.Fatal(err)
+	}
+	restoreSwap(target, target+".next", target+".old")
+	if head := testGit(t, target, "rev-parse", "HEAD"); head != spec.BaseCommitID {
+		t.Fatalf("HEAD = %s", head)
+	}
+	if _, err := os.Stat(filepath.Join(target, ".commitarium", "documents", "spec.pdf")); err != nil {
+		t.Fatalf("kept files: %v", err)
+	}
+	for _, left := range []string{target + ".next", target + ".old"} {
+		if _, err := os.Lstat(left); !os.IsNotExist(err) {
+			t.Fatalf("%s is left: %v", left, err)
+		}
+	}
+}

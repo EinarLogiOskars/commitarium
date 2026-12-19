@@ -493,7 +493,7 @@ type freshCheckouts interface {
 
 // refreshWithin bounds bringing a checkout up to date, so a Forgejo that
 // hangs never holds a turn up: it then reads what it has.
-const refreshWithin = 45 * time.Second
+const refreshWithin = 2 * time.Minute
 
 // refreshCheckout brings a session's read-only checkout of the project
 // forward to its default branch when work merged since the turn before, so
