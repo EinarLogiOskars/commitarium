@@ -135,14 +135,16 @@ each other.
   "Give the app its look" item and the look check in review go to a
   designer role with a model of its own in the model guide. Nothing in
   this plan has to change for it.
-- **The user's own kit.** A freelancer reuses what worked. The light form
-  comes with this plan: Mayka remembers what the user likes and dislikes
-  in a look (her memory, scope "you") and the next brief starts from it.
-  A real kit of the user's own components, shared by their apps, is a
-  larger step, worth it only if their apps keep rebuilding the same parts.
+- **What the user likes carries over.** This comes with the plan, not
+  later: Mayka remembers what the user likes and dislikes in a look (her
+  memory, scope "you") and the next brief starts from it.
+- **Start from a Marketplace app.** Once the Marketplace holds more apps,
+  a new app could start from one that already does the same job, then be
+  restyled to the user's direction and changed to what they need. Not
+  planned here; it waits for a fuller Marketplace.
 
 ## Out of scope
 
-- A component kit that Commitarium keeps and every app starts from. Each
-  app gets a direction of its own, built from an existing library.
+- A component kit, Commitarium's or the user's own, that apps start from.
+  Each app gets a direction of its own, built from an existing library.
 - Redesigning Our Week and Grocery List as part of this work.
