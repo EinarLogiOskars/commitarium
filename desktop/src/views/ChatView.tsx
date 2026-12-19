@@ -1,6 +1,7 @@
 import { SCREENSHOT_PROMPT, captureScreenshot, nextPaint } from "./screenshot";
 import { createPortal } from "react-dom";
 import { usePhone } from "../usePhone";
+import { onPhone } from "../connection";
 import { PHONE_TITLE } from "./phoneTitle";
 import { WorkingList } from "./WorkingList";
 import { workingOn } from "./workingOn";
@@ -383,7 +384,7 @@ export function ChatView({
       .then(setCaptureSupported)
       .catch(() => setCaptureSupported(false));
   }, []);
-  const phoneShot = usePhone();
+  const phoneShot = onPhone();
   const takeScreenshot = async () => {
     setError(null);
     try {

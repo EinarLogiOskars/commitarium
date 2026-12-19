@@ -460,12 +460,12 @@ pub(crate) fn snapshot(
                 };
                 let png = match data.as_ref() {
                     Some(data) => {
-                        let bytes: *const u8 = msg_send![data, bytes];
+                        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
                         let length: usize = msg_send![data, length];
                         if bytes.is_null() {
                             Err("the app could not be captured".to_string())
                         } else {
-                            Ok(std::slice::from_raw_parts(bytes, length).to_vec())
+                            Ok(std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
                         }
                     }
                     None => Err("the app could not be captured".to_string()),
