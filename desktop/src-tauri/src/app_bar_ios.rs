@@ -32,6 +32,8 @@ const MAYKA_TAG: isize = BAR_TAG + 2;
 /// A pill's height and least width, and its gap to the screen's edge.
 const PILL: f64 = 38.0;
 const EDGE: f64 = 12.0;
+/// The frost's mask is this wide: more than any screen.
+const MASK_WIDTH: f64 = 4096.0;
 /// How far below the bar the frost runs as it fades out, over the page.
 const FADE: f64 = 20.0;
 
@@ -318,11 +320,16 @@ unsafe fn build(root: &AnyObject) -> Retained<AnyObject> {
     tie(&bar, TRAILING, EQUAL, Some(root), TRAILING, 0.0);
     tie(&bar, BOTTOM, EQUAL, Some(&safe), TOP, 0.0);
 
-    // The bar's size once the safe area has moved down: the screen's width,
-    // and the status bar's height with the row's.
-    let bounds: Rect = msg_send![root, bounds];
-    let insets: EdgeInsets = msg_send![root, safeAreaInsets];
-    let frost = frost(bounds.width, insets.top + HEIGHT + FADE);
+    // A mask is not laid out with its view, so it is made wider than any
+    // screen, turned either way, and as tall as the status bar with the row
+    // and the fade. The window's safe area is asked, since the root's also
+    // counts the row once the bar is up.
+    let window: *mut AnyObject = msg_send![root, window];
+    let insets: EdgeInsets = match window.as_ref() {
+        Some(window) => msg_send![window, safeAreaInsets],
+        None => msg_send![root, safeAreaInsets],
+    };
+    let frost = frost(MASK_WIDTH, insets.top + HEIGHT + FADE);
     let _: () = msg_send![&*bar, addSubview: &*frost];
     tie(&frost, TOP, EQUAL, Some(&bar), TOP, 0.0);
     tie(&frost, LEADING, EQUAL, Some(&bar), LEADING, 0.0);

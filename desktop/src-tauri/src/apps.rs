@@ -124,7 +124,6 @@ pub async fn open_app_window(
                 #[cfg(mobile)]
                 let opened = {
                     let _ = label;
-                    let _ = &title;
                     open_live_in_main(&app, address, &project_id)
                 };
                 #[cfg(desktop)]
