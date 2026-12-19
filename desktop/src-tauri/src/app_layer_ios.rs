@@ -41,6 +41,9 @@ static SHOWS: Mutex<Option<String>> = Mutex::new(None);
 /// (main thread only).
 static CHAT_OVER: AtomicBool = AtomicBool::new(false);
 
+/// Marks the app's web view in the layer, to find it again.
+const PAGE_TAG: isize = 0x436f_6d50;
+
 /// How long Commitarium's web view takes to slide over the app or away.
 pub(crate) const SLIDE: f64 = 0.32;
 
@@ -232,6 +235,7 @@ pub(crate) fn open(app: &AppHandle, address: &Url, project_id: &str) -> Result<(
                 initWithFrame: bounds,
                 configuration: &*configuration,
             ];
+            let _: () = msg_send![&*page, setTag: PAGE_TAG];
             let _: () = msg_send![&*page, setAutoresizingMask: FILLS];
             let _: () = msg_send![&*page, setUIDelegate: opens()];
             let _: () = msg_send![&*page, setNavigationDelegate: opens()];
@@ -410,6 +414,70 @@ pub(crate) fn settle(app: &AppHandle) {
             if !view.is_null() {
                 let _: () = msg_send![root, bringSubviewToFront: view];
             }
+        }
+    });
+}
+
+#[link(name = "UIKit", kind = "framework")]
+extern "C" {
+    fn UIImagePNGRepresentation(image: *mut AnyObject) -> *mut AnyObject;
+}
+
+/// The app's page as it is drawn, as a PNG: taken by its own web view, so
+/// it is the page alone, whatever lies over it.
+pub(crate) fn snapshot(
+    app: &AppHandle,
+    sender: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
+) {
+    // The block may in principle run more than once, or never be reached:
+    // only the first answer counts, and a sender dropped is an answer too.
+    let sender = Mutex::new(Some(sender));
+    on_main(app, move |_, _, _| {
+        let answer = move |png: Result<Vec<u8>, String>| {
+            if let Some(sender) = sender.lock().ok().and_then(|mut sender| sender.take()) {
+                let _ = sender.send(png);
+            }
+        };
+        // SAFETY: on the main thread, with live UIKit objects.
+        unsafe {
+            let layer = LAYER.load(Ordering::Relaxed) as *mut AnyObject;
+            let page: *mut AnyObject = match layer.as_ref() {
+                Some(layer) => {
+                    let view: *mut AnyObject = msg_send![layer, view];
+                    msg_send![view, viewWithTag: PAGE_TAG]
+                }
+                None => std::ptr::null_mut(),
+            };
+            let Some(page) = page.as_ref() else {
+                answer(Err("no app is open to take a screenshot of".to_string()));
+                return;
+            };
+            let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
+                let data = if image.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    UIImagePNGRepresentation(image)
+                };
+                let png = match data.as_ref() {
+                    Some(data) => {
+                        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
+                        let length: usize = msg_send![data, length];
+                        if bytes.is_null() {
+                            Err("the app could not be captured".to_string())
+                        } else {
+                            Ok(std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec())
+                        }
+                    }
+                    None => Err("the app could not be captured".to_string()),
+                };
+                answer(png);
+            });
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![
+                page,
+                takeSnapshotWithConfiguration: none,
+                completionHandler: &*done,
+            ];
         }
     });
 }

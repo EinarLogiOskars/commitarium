@@ -2,13 +2,24 @@
 //! draws it, framed apps included, as a PNG. It is the webview's own
 //! snapshot, so it needs no screen-recording permission and saves no file.
 //! Only macOS takes one for now; elsewhere the desktop hides the button.
+//!
+//! On a phone the snapshot is of the app in the layer over Commitarium
+//! (app_layer_ios.rs, app_bar_android.rs), taken from Mayka's chat over it:
+//! what the user was looking at when they opened the chat.
 
 use tauri::ipc::Response;
 
 /// Whether this platform can take a window's snapshot.
 #[tauri::command]
 pub fn webview_snapshot_supported() -> bool {
-    cfg!(target_os = "macos")
+    #[cfg(mobile)]
+    {
+        crate::apps::app_layer::shows().is_some()
+    }
+    #[cfg(not(mobile))]
+    {
+        cfg!(target_os = "macos")
+    }
 }
 
 /// The calling window's page as a PNG.
@@ -61,7 +72,17 @@ fn capture(
         .map_err(|e| e.to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(mobile)]
+fn capture(
+    webview: &tauri::Webview,
+    sender: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    crate::apps::app_layer::snapshot(webview.app_handle(), sender);
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", mobile)))]
 fn capture(
     _webview: &tauri::Webview,
     _sender: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,

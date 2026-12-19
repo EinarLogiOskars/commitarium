@@ -1,6 +1,7 @@
 import { SCREENSHOT_PROMPT, captureScreenshot, nextPaint } from "./screenshot";
 import { createPortal } from "react-dom";
 import { usePhone } from "../usePhone";
+import { onPhone } from "../connection";
 import { PHONE_TITLE } from "./phoneTitle";
 import { WorkingList } from "./WorkingList";
 import { workingOn } from "./workingOn";
@@ -383,11 +384,14 @@ export function ChatView({
       .then(setCaptureSupported)
       .catch(() => setCaptureSupported(false));
   }, []);
+  const phoneShot = onPhone();
   const takeScreenshot = async () => {
     setError(null);
     try {
       const shot = await captureScreenshot({
-        hide: setCapturing,
+        // On a phone the picture is of the app under the chat: nothing of
+        // the chat is in it, so nothing needs to step aside.
+        hide: phoneShot ? () => undefined : setCapturing,
         painted: nextPaint,
         snapshot: webviewSnapshot,
       });

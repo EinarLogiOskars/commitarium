@@ -124,6 +124,31 @@ pub(crate) fn slide_out(_app: &AppHandle) {
     layer("slideOut");
 }
 
+#[derive(Deserialize)]
+struct Snapshot {
+    path: String,
+}
+
+/// The app's page as it is drawn, as a PNG. The plugin writes it to a file
+/// of the app's own, read and removed here: a picture is too large to pass
+/// as JSON.
+pub(crate) fn snapshot(
+    _app: &AppHandle,
+    sender: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
+) {
+    run(move |handle| {
+        let png = handle
+            .run_mobile_plugin::<Snapshot>("snapshot", ())
+            .map_err(|_| "the app could not be captured".to_string())
+            .and_then(|shot| {
+                let png = std::fs::read(&shot.path).map_err(|e| e.to_string());
+                let _ = std::fs::remove_file(&shot.path);
+                png
+            });
+        let _ = sender.send(png);
+    });
+}
+
 fn layer(command: &'static str) {
     run(move |handle| {
         let _ = handle.run_mobile_plugin::<serde_json::Value>(command, ());

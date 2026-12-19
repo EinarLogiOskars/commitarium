@@ -487,6 +487,8 @@ export function AppChat({
         open
         onOpenChange={(open) => !open && backToApp()}
         docked={false}
+        // Of the app under the chat, as the user left it.
+        screenshot={slides}
       />
     </div>
   );

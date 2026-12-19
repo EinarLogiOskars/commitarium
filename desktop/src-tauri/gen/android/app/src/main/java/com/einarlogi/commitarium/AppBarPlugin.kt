@@ -1,6 +1,9 @@
 package com.einarlogi.commitarium
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import java.io.File
 import android.net.Uri
 import android.view.View
 import android.webkit.ValueCallback
@@ -213,6 +216,34 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
     fun closeLayer(invoke: Invoke) {
         activity.runOnUiThread { takeLayerAway() }
         invoke.resolve()
+    }
+
+    /** The app's page as it is drawn, as a PNG file of the app's own. */
+    @Command
+    fun snapshot(invoke: Invoke) {
+        activity.runOnUiThread {
+            val page = page
+            if (page == null || page.width == 0 || page.height == 0) {
+                invoke.reject("no app is open to take a screenshot of")
+                return@runOnUiThread
+            }
+            var file: File? = null
+            try {
+                val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
+                try {
+                    page.draw(Canvas(bitmap))
+                    val shot = File.createTempFile("app-shot", ".png", activity.cacheDir)
+                    file = shot
+                    shot.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                } finally {
+                    bitmap.recycle()
+                }
+                invoke.resolve(JSObject().put("path", file?.absolutePath))
+            } catch (error: Exception) {
+                file?.delete()
+                invoke.reject(error.message ?: "the app could not be captured")
+            }
+        }
     }
 
     /** Commitarium's own view slides in over the app: it shows Mayka's chat. */
