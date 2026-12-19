@@ -47,8 +47,10 @@ asked.
 
 1. **UX research when an app starts.** For a new app with a screen, Mayka
    researches apps of its kind: what the good ones do, what their users
-   complain about in reviews, and the patterns people expect. For a quick
-   app this runs alongside making it, and does not add a round of questions.
+   complain about in reviews, and the patterns people expect. It adds no
+   round of questions: she starts it when she knows what the app is, says
+   so in a line, and proposes the app when it is back, a few minutes later.
+   "Just build it" skips the wait.
 2. **A design brief, kept in the repository.** The findings become
    `docs/DESIGN.md`: the direction in a few sentences (what the app should
    feel like, and why that fits its purpose), palette, type, density, the
@@ -128,7 +130,9 @@ each other.
    costs one research run, a few minutes and some usage, per new app.
 2. **Existing apps.** Our Week and Grocery List have no `docs/DESIGN.md`.
    Proposed: no automatic change; the next time the user asks Mayka for a
-   look change, that work order writes the file.
+   look change, that work order writes the file. Built so: agents write a brief
+   only when the goal is about the look, and review holds screens to a
+   brief only where the project has one.
 3. **Pictures the user sends.** Answered: a picture named in a work order's
    goal is copied into the agents' checkout and shown to them
    (`internal/orchestration/attachments.go`). Mayka is told to name the

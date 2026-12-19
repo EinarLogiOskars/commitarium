@@ -160,7 +160,7 @@ func projectSetupDescription(statement, runtimes, frameworks, design string) str
 		builder.WriteString(", built with " + frameworks)
 	}
 	builder.WriteString(".\n\n" +
-		"- Scaffold a minimal app on this stack that starts and shows a simple start page. Build none of the " +
+		"- Scaffold a minimal app on this stack that starts and shows a start page. Build none of the " +
 		"app's features yet; later work orders do that.\n" +
 		"- Set up the stack's usual test runner with one passing test, so later work orders have a test command.\n" +
 		"- Add a .gitignore for the stack and a README saying what the app is and that `docker compose up` runs it.\n" +

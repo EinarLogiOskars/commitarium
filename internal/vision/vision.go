@@ -779,19 +779,19 @@ func initialInstructions(
 		"sentence description of the outcome. Prefer a small plan that ships a useful first version over an " +
 		"exhaustive one. " + featureartifact.WidePlan + " This is planning only: do not edit files or begin " +
 		"implementation.\n\n")
-	builder.WriteString("When the app has a screen, write its design brief in design, in markdown: " +
-		featureartifact.DesignBrief + ". Build it from what the user and the assistant settled about the look " +
-		"and from the research they give you; where they gave none, choose a direction that fits the app " +
-		"yourself and list it in guesses. Leave design empty for an app without a screen, and when the project " +
-		"already has a brief you are not asked to change.\n\n")
 	if !overview.HasCode() {
 		builder.WriteString("The repository has no code yet. Recommend its stack in stack: one or more of these " +
 			"runtime presets, by ID (" + presetList() + "); the frameworks to build it with, in a few words (for " +
 			"example \"React with Vite; FastAPI with SQLite\"); and one sentence on why. Prefer the simplest stack " +
 			"that fits. Commitarium scaffolds the app on that stack and sets up its preview before any item is " +
 			"built, so leave scaffolding and project setup out of the plan.\n\n")
+		builder.WriteString("When the app has a screen, write its design brief in design, in markdown: " +
+			featureartifact.DesignBrief + ". Build it from what the user and the assistant settled about the look " +
+			"and from the research they give you; where they gave none, choose a direction that fits the app " +
+			"yourself and list it in guesses. Leave design empty for an app without a screen.\n\n")
 	} else {
-		builder.WriteString("The repository already has code, so leave stack.presets empty.\n\n")
+		builder.WriteString("The repository already has code, so leave stack.presets empty, and leave design " +
+			"empty: a project with code keeps its design brief in " + featureartifact.DesignBriefPath + ".\n\n")
 	}
 	if checkedOut {
 		builder.WriteString("The project's repository is checked out read-only in your working directory. Before " +

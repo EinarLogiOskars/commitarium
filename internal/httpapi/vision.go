@@ -59,6 +59,8 @@ func (api *API) getDesignBriefHandler(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, project.ErrNotFound):
 			writeError(w, http.StatusNotFound, "project_not_found", "project not found")
 			return
+		case !errors.Is(err, project.ErrRepositoryFileNotFound) && !errors.Is(err, project.ErrForgejoRepositoryNotReady):
+			log.Printf("read %s of project %q: %v", featureartifact.DesignBriefPath, projectID, err)
 		}
 	}
 	if brief.Markdown == "" {

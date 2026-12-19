@@ -41,14 +41,13 @@ const decisionRecordsRead = "The project keeps decision records for its lasting 
 
 // The design brief (APP_DESIGN_PLAN.md): a project with a screen keeps the
 // direction of its look in its repository, and every agent builds to it.
-const designBriefRead = "A project with a screen keeps its design brief in " + featureartifact.DesignBriefPath +
-	" (its direction, palette, type, component library and icons, and what to avoid). When the goal touches " +
-	"anything the user sees, read it first and build to it: use the library and icons it names, and give " +
+const designBriefRead = "A project with a screen may keep its design brief in " + featureartifact.DesignBriefPath +
+	". When the goal touches anything the user sees, read it first and build to it: use the library and icons it names, and give " +
 	"new screens its character instead of a generic look. "
 
 const designBriefKeep = "When the goal changes how the app looks (a direction the user asked for, a new " +
 	"shared part), change " + featureartifact.DesignBriefPath + " in the same work so later work keeps to " +
-	"it, and write it when the project has a screen and no brief yet. "
+	"it, and write it when the goal is about the look and the project has no brief yet. "
 
 const decisionRecordsPlan = "When the plan makes a lasting choice (a new dependency or service, the data " +
 	"model, auth, the deploy shape, or an API contract other code relies on), writing its record belongs " +
@@ -91,12 +90,13 @@ const browserCheckHow = "start the app's dev server inside this container bound 
 	"say so and judge from the code; never point the browser at a preview or a deployed app. "
 
 const browserCheckImplement = "When the change is something a user sees in a web app, look at it in a " +
-	"browser before you call it done: " + browserCheckHow + "Hold what you see to the design brief, at " +
-	"a phone's width as well as a computer's. Say in your summary what you checked and what you saw. "
+	"browser before you call it done: " + browserCheckHow + "Hold what you see to the design brief, when " +
+	"the project has one, at a phone's width as well as a computer's. Say in your summary what you checked and what you saw. "
 
 const browserCheckReview = "When the change is something a user sees in a web app, check what the plan " +
-	"promised in a browser: " + browserCheckHow + "Hold the screens the change touches to the project's " +
-	"design brief (" + featureartifact.DesignBriefPath + "), at a phone's width as well as a computer's: a " +
+	"promised in a browser: " + browserCheckHow + "When the project has a design brief (" +
+	featureartifact.DesignBriefPath + "), hold the screens the change touches to it, at a phone's width as " +
+	"well as a computer's: a " +
 	"screen that goes against the brief (another palette or type, emoji where it names an icon set, parts " +
 	"that overlap or are cut off) is a defect, not polish. Say in the review what you checked; a check that " +
 	"could not run is a non-blocking note, never a reason to withhold approval. "

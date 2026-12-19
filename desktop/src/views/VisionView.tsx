@@ -73,7 +73,8 @@ export function VisionView({
   const [features, setFeatures] = useState<Map<string, Feature>>(new Map());
   // The design brief (docs/DESIGN.md), read apart from the vision: it is
   // the repository's, and the page does without it when it cannot be read.
-  const [design, setDesign] = useState("");
+  const [brief, setBrief] = useState({ projectId: "", markdown: "" });
+  const design = brief.projectId === projectId ? brief.markdown : "";
   const [session, setSession] = useState<VisionSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<VisionPlan | null>(null);
@@ -121,8 +122,10 @@ export function VisionView({
     let current = true;
     const load = () =>
       getDesignBrief(projectId)
-        .then((brief) => current && setDesign(brief.markdown))
-        .catch(() => current && setDesign(""));
+        .then((read) => current && setBrief({ projectId, markdown: read.markdown }))
+        .catch(() => current && setBrief({ projectId, markdown: "" }));
+    // A project without a vision has no page to show it on.
+    if (revision === undefined) return;
     load();
     window.addEventListener(WORK_CHANGED, load);
     return () => {
