@@ -33,10 +33,13 @@ export function useKeyboardUp(enabled: boolean): boolean {
     const viewport = window.visualViewport;
     if (!enabled || !viewport) return;
     const root = document.documentElement;
+    // Android's window runs edge to edge and its keyboard shrinks nothing:
+    // the app tells the page the keyboard's height (AppBarPlugin.kt).
+    let told = Number((window as { __commitariumKeyboard?: number }).__commitariumKeyboard) || 0;
     const update = () => {
       // A pinch zoom shrinks the visual viewport too; only an unzoomed one
       // that shrank is the keyboard.
-      const covered = root.clientHeight - viewport.height;
+      const covered = Math.max(root.clientHeight - viewport.height, told);
       const keyboard = viewport.scale <= 1.01 && covered > 150;
       setUp(keyboard);
       if (keyboard) {
@@ -46,10 +49,16 @@ export function useKeyboardUp(enabled: boolean): boolean {
         root.style.removeProperty("--keyboard-height");
       }
     };
+    const onTold = (event: Event) => {
+      told = Number((event as CustomEvent<number>).detail) || 0;
+      update();
+    };
     update();
+    window.addEventListener("commitarium-keyboard", onTold);
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);
     return () => {
+      window.removeEventListener("commitarium-keyboard", onTold);
       viewport.removeEventListener("resize", update);
       viewport.removeEventListener("scroll", update);
       root.style.removeProperty("--keyboard-height");

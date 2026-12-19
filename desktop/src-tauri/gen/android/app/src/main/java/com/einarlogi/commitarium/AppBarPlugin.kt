@@ -14,7 +14,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
 import android.content.Intent
+import android.view.inputmethod.InputMethodManager
 import android.webkit.GeolocationPermissions
 import android.webkit.MimeTypeMap
 import android.webkit.WebResourceRequest
@@ -73,6 +75,7 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
     private var layer: FrameLayout? = null
     private var page: WebView? = null
     private var chatOver = false
+    private var keyboard = 0
     private var files: ValueCallback<Array<Uri>>? = null
     private var chooser: ActivityResultLauncher<Intent>? = null
 
@@ -106,6 +109,25 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
         var view: View = webView
         while (view.parent != null && view.parent !== root) view = view.parent as? View ?: break
         main = view
+        // The window runs edge to edge, so the keyboard comes up over it
+        // and nothing is resized. Commitarium's page is told the keyboard's
+        // height and makes room itself (usePhone.ts); an app in the layer
+        // is given less room, as a browser would give it.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            this.keyboard = if (keyboard > bars) keyboard else 0
+            padLayer()
+            // Kept on the page too, for a part of it drawn with the
+            // keyboard already up.
+            val height = (this.keyboard / activity.resources.displayMetrics.density).toInt()
+            webView.evaluateJavascript(
+                "window.__commitariumKeyboard=$height;" +
+                    "window.dispatchEvent(new CustomEvent('commitarium-keyboard',{detail:$height}))",
+                null,
+            )
+            insets
+        }
         (activity as? ComponentActivity)?.let { owner ->
             owner.onBackPressedDispatcher.addCallback(back)
             // The last one added is asked first, and Tauri adds its own
@@ -201,6 +223,7 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
             )
             this.layer = layer
             page = web
+            padLayer()
             val bar = ShowArgs()
             bar.mayka = true
             bar.taps = args.taps
@@ -253,6 +276,12 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
             val main = main
             if (layer != null && main != null && !chatOver) {
                 chatOver = true
+                // A keyboard up for the app goes down: the chat's own comes
+                // up when its box is tapped.
+                page?.clearFocus()
+                (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                    ?.hideSoftInputFromWindow(main.windowToken, 0)
+                padLayer()
                 main.animate().cancel()
                 main.translationX = main.width.toFloat()
                 main.bringToFront()
@@ -282,9 +311,16 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
         main.animate().cancel()
         main.translationX = 0f
         chatOver = false
+        padLayer()
         back.isEnabled = layer != null
         layer?.bringToFront()
         bar?.bringToFront()
+    }
+
+    /** The app makes room for a keyboard it is typed into with, not for one
+     * under Mayka's chat over it: there it stays as the user left it. */
+    private fun padLayer() {
+        layer?.setPadding(0, 0, 0, if (chatOver) 0 else keyboard)
     }
 
     private fun takeLayerAway() {
