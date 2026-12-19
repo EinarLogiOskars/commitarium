@@ -52,7 +52,10 @@ asked.
    `docs/DESIGN.md`: the direction in a few sentences (what the app should
    feel like, and why that fits its purpose), palette, type, density, the
    key interactions, icons (outline, never emoji), and the pitfalls to
-   avoid. It is written when the app is scaffolded, from `app_brief`.
+   avoid. It names the component library and the icon set the app is built
+   with, chosen to fit the stack and the direction from the well-known
+   ones (for a React app, the likes of shadcn/ui or Radix): well-made,
+   accessible parts, without Commitarium keeping a kit of its own. It is written when the app is scaffolded, from `app_brief`.
    Mayka lists the direction among her assumptions, where the user can
    correct it. Nothing waits on that: an app the user asked for is made and
    built at once, as today, and a correction later is a work order that
@@ -126,10 +129,20 @@ each other.
 4. **The bar's height.** A bar takes about 44 points from every app screen.
    Proposed: accept it; it is what makes the app safe from being covered.
 
+## Later, decided after D5
+
+- **A design agent.** If a builder following the brief is not enough, the
+  "Give the app its look" item and the look check in review go to a
+  designer role with a model of its own in the model guide. Nothing in
+  this plan has to change for it.
+- **The user's own kit.** A freelancer reuses what worked. The light form
+  comes with this plan: Mayka remembers what the user likes and dislikes
+  in a look (her memory, scope "you") and the next brief starts from it.
+  A real kit of the user's own components, shared by their apps, is a
+  larger step, worth it only if their apps keep rebuilding the same parts.
+
 ## Out of scope
 
-- A shared component library or template that every app starts from. Each
-  app gets a direction of its own; a shared kit would make them look alike.
-- A separate design agent with its own model setting. Research and the
-  brief use the helpers that exist.
+- A component kit that Commitarium keeps and every app starts from. Each
+  app gets a direction of its own, built from an existing library.
 - Redesigning Our Week and Grocery List as part of this work.
