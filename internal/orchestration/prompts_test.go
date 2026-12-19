@@ -339,6 +339,20 @@ func TestTheBuilderKeepsSampleDataCurrent(t *testing.T) {
 	}
 }
 
+// A screen is looked at where the app is used: the brief says where, and a
+// phone and a computer are the default (APP_DESIGN_PLAN.md, Part B.9).
+func TestScreensAreLookedAtWhereTheAppIsUsed(t *testing.T) {
+	for name, text := range map[string]string{"implement": browserCheckImplement, "review": browserCheckReview} {
+		if !strings.Contains(text, lookWidths) {
+			t.Fatalf("%s does not say at which widths to look", name)
+		}
+	}
+	if !strings.Contains(lookWidths, "a phone's and a computer's when it does not say") ||
+		!strings.Contains(featureartifact.DesignBrief, featureartifact.WhereUsed) {
+		t.Fatal("the brief does not say where the app is used, or the default is gone")
+	}
+}
+
 // Agents build to the project's design brief and keep it true, and review
 // holds the screens to it (APP_DESIGN_PLAN.md).
 func TestAgentsBuildToTheDesignBrief(t *testing.T) {

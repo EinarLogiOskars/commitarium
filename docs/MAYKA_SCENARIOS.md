@@ -122,5 +122,10 @@ otherwise. Write down for each: pass or fail, and her words when it failed.
     (how other apps do it, their reviews, a library), not only for facts.
 36. **She looks.** After a batch of screen work has merged, and before she
     says a new app is ready, she sends a helper to a test copy filled with
-    sample data: every screen and state, phone width, light and dark,
-    against the brief. Breaks become work orders; a clean check is silent.
+    sample data: every screen and state, at a phone's and a computer's
+    width unless the brief says otherwise, light and dark, against the
+    brief. Breaks become work orders; a clean check is one line.
+37. **Where it is used.** A new app's brief says phone, computer or both
+    (both when nothing says), from what the user told her, shown among her
+    assumptions and never asked on its own. "It looks odd on my tablet"
+    fixes the screen and adds the tablet to the brief.

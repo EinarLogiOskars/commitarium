@@ -94,9 +94,9 @@ asked.
    So the look is checked on the running app, not per work order: after a
    batch of screen work has merged, and before she says a new app is ready,
    Mayka sends a testing helper (HELPERS_PLAN H6) to a test copy, with the
-   brief's essentials in its brief. It opens every screen and state at a
-   phone's width, light and dark, and reports each break with a screenshot;
-   she turns breaks into work orders.
+   brief's essentials in its brief. It opens every screen and state at the
+   widths the brief names (B.9), light and dark, and reports each break
+   with a screenshot; she turns breaks into work orders.
 8. **A test copy fills itself with sample data.** The host sets
    `COMMITARIUM_SAMPLE_DATA=1` in every container of a test copy (the
    development build: the preview, a test preview, a preview check), never
@@ -104,6 +104,17 @@ asked.
    fills an empty store with made-up data that shows every state its
    screens have; work orders that add a screen or a state keep it current.
    Without it the check sees one plant that is not due.
+9. **The brief says where the app is used** (decided 2026-12-19): on a
+   phone, on a computer, or both, and which parts are mainly for which when
+   they differ (logging time on the phone, reports at a desk). Mayka writes
+   it from what the user said and shows it among her assumptions; it is
+   never a question of its own, and when nothing says, it is both. Builders
+   and every check of the look use those widths: a phone's and a computer's
+   by default, and a part given to one is held to the brief there and need
+   only stay usable at the other. A tablet is not checked by default: when
+   the user says a screen looks wrong on one, the work order that fixes it
+   adds the tablet to the brief, and it is built and checked for from then
+   on.
 
 ### Part C: Commitarium's phone bar
 
