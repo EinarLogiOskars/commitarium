@@ -563,6 +563,7 @@ func newAPI(
 	if visions != nil && projects != nil && features != nil {
 		mux.HandleFunc("GET /api/v1/projects/{id}/vision", api.getVisionHandler)
 		mux.HandleFunc("PUT /api/v1/projects/{id}/vision", api.saveVisionHandler)
+		mux.HandleFunc("GET /api/v1/projects/{id}/design", api.getDesignBriefHandler)
 		mux.HandleFunc("POST /api/v1/projects/{id}/vision/assistant", api.startVisionHandler)
 		mux.HandleFunc("GET /api/v1/projects/{id}/vision/assistant", api.openVisionSessionHandler)
 		mux.HandleFunc("GET /api/v1/projects/{id}/vision/assistant/{sessionID}", api.getVisionSessionHandler)

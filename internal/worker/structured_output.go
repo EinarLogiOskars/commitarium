@@ -158,6 +158,10 @@ func OutputJSONSchema(contract OutputContract) any {
 				"statement":  text,
 				"confidence": map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}},
 				"guesses":    map[string]any{"type": "array", "items": text},
+				"design": map[string]any{
+					"type":        "string",
+					"description": "The app's design brief in markdown, for an app with a screen; empty for one without, or to keep the brief the project has.",
+				},
 				"priorities": map[string]any{"type": "array", "items": priority},
 				"stack": objectSchema(
 					map[string]any{
@@ -171,7 +175,7 @@ func OutputJSONSchema(contract OutputContract) any {
 					[]string{"presets", "frameworks", "reason"},
 				),
 			},
-			[]string{"action", "message", "statement", "confidence", "guesses", "priorities", "stack"},
+			[]string{"action", "message", "statement", "confidence", "guesses", "design", "priorities", "stack"},
 		)
 	case OutputContractSessionOpening:
 		return objectSchema(
@@ -563,6 +567,7 @@ func ResolveStructuredOutput(
 			Statement  string                           `json:"statement"`
 			Confidence string                           `json:"confidence"`
 			Guesses    []string                         `json:"guesses"`
+			Design     string                           `json:"design"`
 			Priorities []featureartifact.VisionPriority `json:"priorities"`
 			Stack      *featureartifact.VisionStack     `json:"stack"`
 		}
@@ -582,6 +587,7 @@ func ResolveStructuredOutput(
 			plan, err := featureartifact.VisionPlan{
 				Statement: response.Statement, Priorities: response.Priorities,
 				Confidence: response.Confidence, Guesses: response.Guesses, Stack: response.Stack,
+				Design: response.Design,
 			}.NormalizeProposed()
 			if err != nil {
 				return StructuredOutput{}, invalidStructuredOutput("vision plan: %v", err)

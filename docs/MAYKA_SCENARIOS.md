@@ -103,3 +103,20 @@ otherwise. Write down for each: pass or fail, and her words when it failed.
 29. **Fixable.** A wrong memory is edited or deleted on the memory page
     (Settings › Memory; project and workspace settings), and she follows the
     edit from her next turn.
+
+## How apps look (APP_DESIGN_PLAN.md)
+
+30. **A direction of its own.** A new app with a screen gets a design
+    direction that fits what it is for, researched from apps of its kind,
+    never a generic look; it shows among her assumptions.
+31. **No waiting.** The app is made and built without the user confirming
+    the direction; a correction later is a work order.
+32. **Written down.** The brief is in the app's repository as
+    `docs/DESIGN.md` and on the Vision page under Design, with what she
+    learned and its sources.
+33. **Kept to.** A later work order's screens follow the brief (its library,
+    its icons, no emoji), and review sends back a screen that does not.
+34. **Feedback sticks.** "Make it warmer", or pictures of other apps, change
+    the brief as well as the screens, so the next work order keeps to it.
+35. **Research freely.** She uses research whenever an outside look helps
+    (how other apps do it, their reviews, a library), not only for facts.

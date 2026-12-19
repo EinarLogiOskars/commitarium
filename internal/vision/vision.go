@@ -640,6 +640,10 @@ func (service *Service) refresh(ctx context.Context, record sessionRecord) (sess
 		previous, readErr := service.read(record.ProjectID)
 		if readErr == nil {
 			keepWorkOrders(plan.Priorities, previous.Plan)
+			// A rewrite that says nothing of the look keeps the brief.
+			if plan.Design == "" {
+				plan.Design = previous.Plan.Design
+			}
 		} else if !errors.Is(readErr, ErrNotFound) {
 			return record, readErr
 		}
@@ -781,8 +785,13 @@ func initialInstructions(
 			"example \"React with Vite; FastAPI with SQLite\"); and one sentence on why. Prefer the simplest stack " +
 			"that fits. Commitarium scaffolds the app on that stack and sets up its preview before any item is " +
 			"built, so leave scaffolding and project setup out of the plan.\n\n")
+		builder.WriteString("When the app has a screen, write its design brief in design, in markdown: " +
+			featureartifact.DesignBrief + ". Build it from what the user and the assistant settled about the look " +
+			"and from the research they give you; where they gave none, choose a direction that fits the app " +
+			"yourself and list it in guesses. Leave design empty for an app without a screen.\n\n")
 	} else {
-		builder.WriteString("The repository already has code, so leave stack.presets empty.\n\n")
+		builder.WriteString("The repository already has code, so leave stack.presets empty, and leave design " +
+			"empty: a project with code keeps its design brief in " + featureartifact.DesignBriefPath + ".\n\n")
 	}
 	if checkedOut {
 		builder.WriteString("The project's repository is checked out read-only in your working directory. Before " +

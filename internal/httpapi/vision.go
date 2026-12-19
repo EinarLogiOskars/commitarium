@@ -36,6 +36,42 @@ func (api *API) getVisionHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stored, "vision")
 }
 
+// repositoryFiles reads a file from a project's default branch.
+type repositoryFiles interface {
+	ReadRepositoryFile(ctx context.Context, projectID, filePath string, maxBytes int64) ([]byte, error)
+}
+
+// getDesignBriefHandler gives the project's design brief for the Vision
+// page: the file its agents keep in the repository, or, until the setup has
+// written it, the brief as the vision holds it. Empty when it has none.
+func (api *API) getDesignBriefHandler(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("id")
+	brief := struct {
+		Markdown string `json:"markdown"`
+		// Source is where it was read: "repository" or "vision".
+		Source string `json:"source,omitempty"`
+	}{}
+	if files, ok := api.projects.(repositoryFiles); ok {
+		contents, err := files.ReadRepositoryFile(r.Context(), projectID, featureartifact.DesignBriefPath, featureartifact.MaxDesignBytes*4)
+		switch {
+		case err == nil:
+			brief.Markdown, brief.Source = strings.TrimSpace(string(contents)), "repository"
+		case errors.Is(err, project.ErrNotFound):
+			writeError(w, http.StatusNotFound, "project_not_found", "project not found")
+			return
+		case !errors.Is(err, project.ErrRepositoryFileNotFound) && !errors.Is(err, project.ErrForgejoRepositoryNotReady):
+			log.Printf("read %s of project %q: %v", featureartifact.DesignBriefPath, projectID, err)
+		}
+	}
+	if brief.Markdown == "" {
+		brief.Source = ""
+		if stored, err := api.visions.Get(r.Context(), projectID); err == nil && stored.Plan.Design != "" {
+			brief.Markdown, brief.Source = stored.Plan.Design, "vision"
+		}
+	}
+	writeJSON(w, http.StatusOK, brief, "design brief")
+}
+
 type saveVisionRequest struct {
 	ExpectedRevision int                        `json:"expected_revision"`
 	Plan             featureartifact.VisionPlan `json:"plan"`

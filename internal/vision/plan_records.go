@@ -154,7 +154,7 @@ func (service *Service) DiscardPlanning(ctx context.Context, projectID string) (
 		// Only the built work stays, under the goal it was built for.
 		restored = featureartifact.VisionPlan{
 			Statement: current.Plan.Statement, Confidence: "medium", Guesses: []string{},
-			Priorities: builtItems(current.Plan), Stack: current.Plan.Stack,
+			Priorities: builtItems(current.Plan), Stack: current.Plan.Stack, Design: current.Plan.Design,
 		}
 	}
 	current.Plan, current.Planning = restored, before.Planning

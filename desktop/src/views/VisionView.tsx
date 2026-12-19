@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  getDesignBrief,
   getVision,
   getOpenVisionSession,
   getVisionSession,
@@ -70,6 +71,10 @@ export function VisionView({
   const [vision, setVision] = useState<Vision | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [features, setFeatures] = useState<Map<string, Feature>>(new Map());
+  // The design brief (docs/DESIGN.md), read apart from the vision: it is
+  // the repository's, and the page does without it when it cannot be read.
+  const [brief, setBrief] = useState({ projectId: "", markdown: "" });
+  const design = brief.projectId === projectId ? brief.markdown : "";
   const [session, setSession] = useState<VisionSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<VisionPlan | null>(null);
@@ -109,6 +114,25 @@ export function VisionView({
       .then(setSession)
       .catch(() => undefined);
   }, [projectId, loadVision]);
+
+  // The brief changes when work merges or the vision is rewritten, so it is
+  // read then, not with every refresh: reading it asks the repository.
+  const revision = vision?.revision;
+  useEffect(() => {
+    let current = true;
+    const load = () =>
+      getDesignBrief(projectId)
+        .then((read) => current && setBrief({ projectId, markdown: read.markdown }))
+        .catch(() => current && setBrief({ projectId, markdown: "" }));
+    // A project without a vision has no page to show it on.
+    if (revision === undefined) return;
+    load();
+    window.addEventListener(WORK_CHANGED, load);
+    return () => {
+      current = false;
+      window.removeEventListener(WORK_CHANGED, load);
+    };
+  }, [projectId, revision]);
 
   // Work orders move on by themselves (agents, autopilot), and items join
   // the vision from the assistant: the page follows, as the rail does.
@@ -321,6 +345,22 @@ export function VisionView({
                   Answer these
                 </button>
               </div>
+            )}
+            {design && (
+              <section className="panel">
+                <details className="planning__fold">
+                  <summary>
+                    <strong>Design</strong>
+                    <span className="muted">
+                      {" "}
+                      · how the app looks and feels, and what Mayka learned
+                    </span>
+                  </summary>
+                  <article className="plan-page__document">
+                    <Markdown text={design} />
+                  </article>
+                </details>
+              </section>
             )}
             {from.decisions.length > 0 && (
               <section className="panel">
