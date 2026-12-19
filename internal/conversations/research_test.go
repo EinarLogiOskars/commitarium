@@ -108,7 +108,9 @@ func TestANewAppIsSettledBeforeItIsBuilt(t *testing.T) {
 	for _, want := range []string{"first judge its scope", "Every third round, step back",
 		"Never ask what you asked before", "When the user says go", "does not use Developer mode", "app_brief",
 		"never propose plan_project", "Start research on apps of its kind", "at every level", "never wait for them to confirm it",
-		"whenever an outside look would make the work better", featureartifact.DesignBriefPath} {
+		"whenever an outside look would make the work better", featureartifact.DesignBriefPath,
+		"never a question of its own", "its design direction and where it is used",
+		"a device the brief does not name"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("the top level's turn lacks %q", want)
 		}

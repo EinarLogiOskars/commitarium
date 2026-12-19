@@ -89,9 +89,15 @@ const browserCheckHow = "start the app's dev server inside this container bound 
 	"check. If the app cannot run here (it needs a database or another service this container lacks), " +
 	"say so and judge from the code; never point the browser at a preview or a deployed app. "
 
+// lookWidths are the widths a screen is looked at: the ones its design
+// brief says the app is used at, a phone's and a computer's by default.
+const lookWidths = "at the widths its brief says the app is used at, a phone's and a computer's when " +
+	"it does not say; a part the brief gives to one of them is held to the brief there and need only " +
+	"stay usable at the other"
+
 const browserCheckImplement = "When the change is something a user sees in a web app, look at it in a " +
 	"browser before you call it done: " + browserCheckHow + "Hold what you see to the design brief, when " +
-	"the project has one, at a phone's width as well as a computer's. Say in your summary what you checked and what you saw. " +
+	"the project has one, " + lookWidths + ". Say in your summary what you checked and what you saw. " +
 	sampleDataKeep
 
 // sampleDataKeep keeps a test copy worth looking at (APP_DESIGN_PLAN.md,
@@ -110,8 +116,7 @@ const SampleDataVariable = "COMMITARIUM_SAMPLE_DATA"
 
 const browserCheckReview = "When the change is something a user sees in a web app, check what the plan " +
 	"promised in a browser: " + browserCheckHow + "When the project has a design brief (" +
-	featureartifact.DesignBriefPath + "), hold the screens the change touches to it, at a phone's width as " +
-	"well as a computer's: a " +
+	featureartifact.DesignBriefPath + "), hold the screens the change touches to it, " + lookWidths + ". A " +
 	"screen that goes against the brief (another palette or type, emoji where it names an icon set, parts " +
 	"that overlap or are cut off) is a defect, not polish. Say in the review what you checked; a check that " +
 	"could not run is a non-blocking note, never a reason to withhold approval. "

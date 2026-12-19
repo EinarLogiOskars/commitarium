@@ -34,12 +34,20 @@ const MaxDesignBytes = 16 * 1024
 
 // DesignBrief is what an app's design brief holds, for whoever writes one.
 const DesignBrief = "the direction in a few sentences (what the app should feel like, and why that fits " +
-	"what it is for and who uses it), so it has a character of its own instead of a generic look; the " +
+	"what it is for and who uses it), so it has a character of its own instead of a generic look; " +
+	WhereUsed + "; the " +
 	"palette, for light and dark; type; density and spacing; the key interactions; the component library " +
 	"and the icon set it is built with, chosen from the well-known ones to fit the stack and the direction " +
-	"(outline icons, never emoji); for a phone, the device's safe areas respected and controls within a " +
+	"(outline icons, never emoji); where it is used on a phone, the device's safe areas respected and controls within a " +
 	"thumb's reach; the pitfalls to avoid; and last \"What we learned\": what apps of its kind do well and " +
 	"what their users complain about, with the sources, when research found any"
+
+// WhereUsed is the part of a design brief that says which screens the app
+// is for. Builders lay it out for them and the checks of its look open it
+// at them (APP_DESIGN_PLAN.md, Part B.9).
+const WhereUsed = "where it is used: on a phone, on a computer, or both, which is the answer when " +
+	"nothing says otherwise, and which parts are mainly for which when they differ (logging on the phone, " +
+	"reports at a desk), with a tablet or another screen only once the user has named it"
 
 // WidePlan is how a build plan orders its items so most of them can be
 // built at the same time (ADR-037): the shared foundation first, then

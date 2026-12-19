@@ -53,7 +53,7 @@ func TestThePromptAsksForALookCheck(t *testing.T) {
 	text := rules("prj_test", Settings{})
 	for _, want := range []string{
 		"COMMITARIUM_SAMPLE_DATA=1", "delegate with test_app a check of the look",
-		"at a phone's width, in light and in dark", "not after every work order",
+		"a phone's and a computer's when it does not say", "in light and in dark", "not after every work order",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the rules do not say %q", want)
