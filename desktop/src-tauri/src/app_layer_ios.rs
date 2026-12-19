@@ -204,6 +204,7 @@ pub(crate) fn open(app: &AppHandle, address: &Url, project_id: &str) -> Result<(
     if let Ok(mut shows) = SHOWS.lock() {
         *shows = Some(project_id.to_string());
     }
+    let handle = app.clone();
     on_main(app, move |root, web_view, controller| {
         // SAFETY: on the main thread, with live UIKit objects.
         unsafe {
@@ -259,7 +260,7 @@ pub(crate) fn open(app: &AppHandle, address: &Url, project_id: &str) -> Result<(
                 right: 0.0,
             };
             let _: () = msg_send![&*child, setAdditionalSafeAreaInsets: insets];
-            crate::app_bar_ios::attach(view, true);
+            crate::app_bar_ios::attach(&handle, view, true);
 
             let text: Retained<AnyObject> =
                 msg_send![class!(NSString), stringWithUTF8String: address.as_ptr()];

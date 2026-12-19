@@ -172,7 +172,9 @@ pub fn show(webview: &tauri::Webview, mayka: bool) {
 
 /// Lays the bar over a view of its own (the layer an app runs in,
 /// app_layer_ios.rs), whose safe area already has room for it.
-pub(crate) unsafe fn attach(root: &AnyObject, mayka: bool) {
+pub(crate) unsafe fn attach(app: &tauri::AppHandle, root: &AnyObject, mayka: bool) {
+    // What the buttons act on.
+    let _ = APP.set(app.clone());
     let bar = build(root);
     // A tag of its own: `show` and `hide` look for the main window's bar
     // through every view under the root, this one's view included.
