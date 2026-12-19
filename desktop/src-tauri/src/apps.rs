@@ -103,7 +103,13 @@ pub async fn open_app_window(
     project_id: String,
     title: String,
     preview: Option<bool>,
+    theme: Option<String>,
 ) -> Result<(), String> {
+    // A phone's app page has no way to read Commitarium's theme itself.
+    #[cfg(mobile)]
+    hold_theme(&app, theme);
+    #[cfg(desktop)]
+    let _ = theme;
     let mut preview = preview.unwrap_or(false);
     // Waiting: the window shows how far along the app is and opens the real
     // app once it is live, never the preview's test copy in its place.
@@ -180,6 +186,9 @@ fn open_in_main(app: &AppHandle, project_id: &str, shows: &str) -> Result<(), St
     page.query_pairs_mut()
         .append_pair("app", project_id)
         .append_pair("preview", shows);
+    if let Some(theme) = held_theme(app) {
+        page.query_pairs_mut().append_pair("theme", &theme);
+    }
     // Where "← Apps" returns: Commitarium's own page, kept the first time,
     // since the app page opening another app must not overwrite it.
     hold_way_back(app, &main);
@@ -217,6 +226,30 @@ pub(crate) struct BackFromApp(Mutex<Away>);
 struct Away {
     back: Option<Url>,
     app: Option<ShownApp>,
+    /// Commitarium's theme as the user set it, for its pages at the app
+    /// page's own address, which cannot read it.
+    theme: Option<String>,
+}
+
+/// Keeps the theme the last app was opened with; one that says nothing, or
+/// nothing known, leaves it as it was.
+#[cfg(mobile)]
+fn hold_theme(app: &AppHandle, theme: Option<String>) {
+    let Some(theme) = theme.filter(|theme| matches!(theme.as_str(), "light" | "dark" | "system"))
+    else {
+        return;
+    };
+    if let Some(away) = app.try_state::<BackFromApp>() {
+        if let Ok(mut away) = away.0.lock() {
+            away.theme = Some(theme);
+        }
+    }
+}
+
+#[cfg(mobile)]
+fn held_theme(app: &AppHandle) -> Option<String> {
+    app.try_state::<BackFromApp>()
+        .and_then(|away| away.0.lock().ok().and_then(|away| away.theme.clone()))
 }
 
 #[cfg(mobile)]

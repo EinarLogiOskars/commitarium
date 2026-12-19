@@ -6,9 +6,20 @@ import { PhonePairing, StartChoice } from "./views/StartChoice";
 import { askCoordinatorToken, connectBridge } from "./api/client";
 import { setPhone, setServer } from "./connection";
 import { bridgeConnection, connectionMode, coordinatorConnection } from "./ipc";
-import { applyTheme, readTheme } from "./settings/theme";
+import { applyTheme, readTheme, saveTheme } from "./settings/theme";
 
-applyTheme(readTheme());
+// A phone's app page is served from another origin than Commitarium's own,
+// with a storage of its own: the theme comes in its address and is kept
+// there, for the page to open the next one with.
+const askedTheme = new URLSearchParams(window.location.search).get("theme");
+if (
+  window.location.hostname === "127.0.0.1" &&
+  (askedTheme === "light" || askedTheme === "dark" || askedTheme === "system")
+) {
+  saveTheme(askedTheme);
+} else {
+  applyTheme(readTheme());
+}
 
 // An app's own window (APPS_PLAN.md) is told which app it shows, and whether
 // it shows the app's preview rather than the real app (HELPERS_PLAN.md H5).
