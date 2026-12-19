@@ -6,6 +6,8 @@ description = "Every command: the main window is Commitarium's trusted UI, loade
 permissions = [
   "allow-open-app-window",
   "allow-leave-app-page",
+  "allow-app-chat-shown",
+  "allow-app-chat-hidden",
   "allow-open-in-app",
   "allow-real-app",
   "allow-open-real-app-in-browser",
