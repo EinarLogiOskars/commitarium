@@ -2,12 +2,16 @@
 //! view, back to Commitarium and to Mayka's chat about the app. The Kotlin
 //! side is `AppBarPlugin` in the app's own Android project; a tap on a pill
 //! comes back here over a channel, past the page, which cannot stop it.
+//!
+//! The same plugin holds the layer an app at its own address runs in, as
+//! app_layer_ios.rs describes for the iPhone: a web view of its own over
+//! Commitarium's, which slides in over it for Mayka's chat about the app.
 
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
-use tauri::{AppHandle, Wry};
+use tauri::{AppHandle, Url, Wry};
 
 static HANDLE: OnceLock<PluginHandle<Wry>> = OnceLock::new();
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -66,6 +70,61 @@ pub(crate) fn show(mayka: bool) {
                 taps: taps(),
             },
         );
+    });
+}
+
+/// The project whose app the layer shows.
+static SHOWS: Mutex<Option<String>> = Mutex::new(None);
+
+/// How long Commitarium's web view takes to slide over the app or away,
+/// as `AppBarPlugin` has it.
+pub(crate) const SLIDE: f64 = 0.32;
+
+#[derive(Serialize)]
+struct Open {
+    url: String,
+    taps: Channel,
+}
+
+/// The project whose app is open in the layer, if one is.
+pub(crate) fn shows() -> Option<String> {
+    SHOWS.lock().ok().and_then(|shows| shows.clone())
+}
+
+/// Opens an app at its own address in the layer, over Commitarium.
+pub(crate) fn open(_app: &AppHandle, address: &Url, project_id: &str) -> Result<(), String> {
+    if let Ok(mut shows) = SHOWS.lock() {
+        *shows = Some(project_id.to_string());
+    }
+    let url = address.to_string();
+    run(move |handle| {
+        let _ =
+            handle.run_mobile_plugin::<serde_json::Value>("openLayer", Open { url, taps: taps() });
+    });
+    Ok(())
+}
+
+/// Takes the layer away: Commitarium is under it, where the user left it.
+pub(crate) fn close(_app: &AppHandle) {
+    if let Ok(mut shows) = SHOWS.lock() {
+        *shows = None;
+    }
+    layer("closeLayer");
+}
+
+/// Slides Commitarium's web view in over the app: it shows Mayka's chat.
+pub(crate) fn slide_in(_app: &AppHandle) {
+    layer("slideIn");
+}
+
+/// Slides it away again; the app is under it as the user left it.
+pub(crate) fn slide_out(_app: &AppHandle) {
+    layer("slideOut");
+}
+
+fn layer(command: &'static str) {
+    run(move |handle| {
+        let _ = handle.run_mobile_plugin::<serde_json::Value>(command, ());
     });
 }
 
