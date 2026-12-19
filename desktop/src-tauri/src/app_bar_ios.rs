@@ -184,8 +184,9 @@ pub fn hide(webview: &tauri::Webview) {
             if bar.is_null() {
                 return;
             }
-            let _: () = msg_send![bar, removeFromSuperview];
+            // While the frost it holds is still there.
             release_thinning();
+            let _: () = msg_send![bar, removeFromSuperview];
             let none = EdgeInsets {
                 top: 0.0,
                 left: 0.0,
