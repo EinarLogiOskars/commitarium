@@ -1297,7 +1297,9 @@ export function ChatView({
         <ComposerBox
           textareaRef={composerRef}
           value={draft}
-          autoFocus
+          // A phone's keyboard comes up with the focus, shifting the page:
+          // there the user taps the box when they want to write.
+          autoFocus={!phone}
           placeholder={
             askChange
               ? SCREENSHOT_PROMPT

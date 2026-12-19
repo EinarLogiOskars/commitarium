@@ -8076,6 +8076,11 @@ button.shell-agent:hover {
   border-radius: 0;
   padding: 16px;
 }
+/* Settings and Agents are as tall as the room between the bar and the tabs,
+   not a share of the screen, which ran their last rows under the tabs. */
+.shell--phone .modal__card.settings {
+  height: auto;
+}
 .shell--phone .main {
   padding: 16px 12px;
 }
@@ -8352,6 +8357,22 @@ button.shell-agent:hover {
   bottom: auto;
   width: 40px;
   height: 40px;
+}
+
+/* Mayka's chat from the bar over a deployed app: the phone's look, under a
+   row with the way back where the main window has its bar and tabs. */
+.app-chat {
+  --phonetabs: env(safe-area-inset-bottom);
+}
+.app-chat.shell--keyboard {
+  --phonetabs: var(--keyboard-height, 0px);
+}
+.app-chat .preview-bar {
+  justify-content: space-between;
+}
+.app-chat .assistant-drawer {
+  top: calc(env(safe-area-inset-top) + 44px);
+  bottom: var(--phonetabs);
 }
 
 /* The Work graph on a phone (M4b): the bar wraps, and two fingers zoom the

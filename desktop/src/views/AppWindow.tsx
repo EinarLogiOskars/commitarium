@@ -16,6 +16,7 @@ import { isStopped, primaryUrl } from "./usePreview";
 import { AssistantDrawer, SignInNotice } from "./AssistantDrawer";
 import { RippleField } from "./RippleField";
 import { shownTheme } from "../settings/theme";
+import { useKeyboardUp } from "../usePhone";
 import { agentName, useAgents } from "./useAgents";
 import { getConversation, type AutopilotGoal, type Conversation } from "../api/assistant";
 import type { AgentAtWork, Feature, Project } from "../api/types";
@@ -429,12 +430,20 @@ export function AppChat({ projectId }: { projectId: string }) {
   }, [projectId]);
   // An app that cannot open again (taken down meanwhile) leaves for the apps.
   const backToApp = () => void openAppWindow(projectId, name).catch(() => leaveAppPage());
+  // The phone's own look and keyboard handling, as in the main window; the
+  // row above the chat is the way back, since there are no tabs here.
+  const keyboardUp = useKeyboardUp(true);
   return (
-    <div className="app-window app-window--phone">
-      {/* The way out when the app cannot be opened again. */}
+    <div
+      className={`app-window app-window--phone app-chat shell--phone ${keyboardUp ? "shell--keyboard" : ""}`}
+    >
       <div className="preview-bar" role="note">
+        <button className="preview-bar__back ghost" onClick={backToApp}>
+          ← {name || "Back"}
+        </button>
+        {/* The way out when the app cannot be opened again. */}
         <button className="preview-bar__back ghost" onClick={() => void leaveAppPage()}>
-          ← Apps
+          Apps
         </button>
       </div>
       <AssistantDrawer

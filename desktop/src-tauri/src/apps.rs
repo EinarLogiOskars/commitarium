@@ -124,7 +124,7 @@ pub async fn open_app_window(
                 #[cfg(mobile)]
                 let opened = {
                     let _ = label;
-                    open_live_in_main(&app, address, &project_id, &title)
+                    open_live_in_main(&app, address, &project_id)
                 };
                 #[cfg(desktop)]
                 let opened = open_live_window(&app, &label, &title, address);
@@ -188,15 +188,10 @@ fn open_in_main(app: &AppHandle, project_id: &str, shows: &str) -> Result<(), St
 
 /// A deployed app at its own address, in the phone's main window, with the
 /// way back to Commitarium that any other page gets (`page_loaded`). Which
-/// app it is stays known while the window is away, for the bar's name and
+/// app it is stays known while the window is away, for
 /// Mayka's button.
 #[cfg(mobile)]
-fn open_live_in_main(
-    app: &AppHandle,
-    address: Url,
-    project_id: &str,
-    title: &str,
-) -> Result<(), String> {
+fn open_live_in_main(app: &AppHandle, address: Url, project_id: &str) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or("the main window is gone")?;
@@ -205,7 +200,6 @@ fn open_live_in_main(
         app,
         Some(ShownApp {
             project_id: project_id.to_string(),
-            title: title.to_string(),
             origin: address.origin().ascii_serialization(),
         }),
     );
@@ -230,7 +224,6 @@ struct Away {
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 struct ShownApp {
     project_id: String,
-    title: String,
     /// The app's own origin: a page anywhere else is not the app.
     origin: String,
 }
@@ -371,12 +364,12 @@ pub(crate) fn page_loaded(
     {
         let _ = event;
         if away {
-            // The app's name and Mayka's button only over the app itself:
+            // Mayka's button only over the app itself:
             // a page it led to elsewhere gets the plain bar.
             let shown =
                 shown_app(app).filter(|shown| shown.origin == url.origin().ascii_serialization());
             let mayka = shown.is_some();
-            crate::app_bar_ios::show(webview, shown.map(|shown| shown.title), mayka);
+            crate::app_bar_ios::show(webview, mayka);
         } else {
             crate::app_bar_ios::hide(webview);
         }
