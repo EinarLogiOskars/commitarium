@@ -83,16 +83,28 @@ func (service *Service) tendLibrary(ctx context.Context, scope string) {
 	if err != nil {
 		return
 	}
+	// One read at a time in a scope: each decides against the memory the
+	// one before it left, so two chats never keep the same fact twice.
+	reading := false
 	for _, chat := range chats {
 		if ctx.Err() != nil {
 			return
 		}
-		switch {
-		case chat.Librarian != nil:
+		if chat.Librarian != nil {
 			// A read in progress finishes even in an archived chat.
-			service.finishLibrarian(ctx, scope, chat.ID, *chat.Librarian)
-		case !chat.Archived && service.librarianDue(chat):
-			service.startLibrarian(ctx, scope, chat)
+			if !service.finishLibrarian(ctx, scope, chat.ID, *chat.Librarian) {
+				reading = true
+			}
+		}
+	}
+	if reading {
+		return
+	}
+	for _, chat := range chats {
+		if chat.Librarian == nil && !chat.Archived && service.librarianDue(chat) {
+			if service.startLibrarian(ctx, scope, chat) {
+				return
+			}
 		}
 	}
 }
@@ -121,10 +133,11 @@ func (service *Service) librarianDue(chat chatState) bool {
 	return unread >= 2 && chat.Status != StatusRunning && service.now().Sub(last) >= librarianIdle
 }
 
-func (service *Service) startLibrarian(ctx context.Context, scope string, chat chatState) {
+// startLibrarian starts a read of the chat, and says whether it did.
+func (service *Service) startLibrarian(ctx context.Context, scope string, chat chatState) bool {
 	settings, err := service.Readiness(ctx)
 	if err != nil || settings.Agent == "" || settings.Model == "" {
-		return
+		return false
 	}
 	from := 0
 	previous := ""
@@ -133,18 +146,18 @@ func (service *Service) startLibrarian(ctx context.Context, scope string, chat c
 	}
 	talk, upTo := librarianTalk(chat.Messages, from)
 	if upTo <= from {
-		return
+		return false
 	}
 	worker, err := service.config.Workers(settings.Agent)
 	if err != nil || worker == nil {
-		return
+		return false
 	}
 	// Each read is its own session: a chat deleted and made again under the
 	// same ID never gets an old read's answer.
 	id := "lib_" + strings.ToLower(rand.Text()[:20])
 	run := librarianRun{SessionID: id, Agent: settings.Agent, UpTo: upTo, StartedAt: service.now()}
 	if err := os.MkdirAll(filepath.Join(service.config.WorkspaceRoot, id), 0o700); err != nil {
-		return
+		return false
 	}
 	attemptID := id + ":turn:1"
 	_, _, err = worker.PutAttempt(ctx, workerhttp.MutationIdentity{
@@ -163,24 +176,26 @@ func (service *Service) startLibrarian(ctx context.Context, scope string, chat c
 	if err != nil {
 		log.Printf("start the librarian for %s/%s: %v", scope, chat.ID, err)
 		service.dropLibrarian(&run)
-		return
+		return false
 	}
 	stored, done, err := service.open(scope, chat.ID)
 	if err != nil {
 		service.dropLibrarian(&run)
-		return
+		return false
 	}
 	defer done()
 	// Gone, made again, or read meanwhile: this read is not needed.
 	if !service.chatExists(scope, chat.ID) || stored.Librarian != nil || len(stored.Messages) < upTo ||
 		stored.Messages[upTo-1].ID != chat.Messages[upTo-1].ID || readUpTo(stored.Handover, len(chat.Messages)) != from {
 		service.dropLibrarian(&run)
-		return
+		return false
 	}
 	stored.Librarian = &run
 	if err := service.write(stored); err != nil {
 		log.Printf("librarian for %s/%s: %v", scope, chat.ID, err)
+		return false
 	}
+	return true
 }
 
 // chatExists says whether the chat is still kept: a deleted chat or scope is
@@ -234,8 +249,8 @@ func librarianTalk(messages []Message, from int) (string, int) {
 }
 
 // finishLibrarian folds in the librarian's read once it finished, or gives
-// it up when it never does.
-func (service *Service) finishLibrarian(ctx context.Context, scope, chatID string, run librarianRun) {
+// it up when it never does; it says whether the read is over.
+func (service *Service) finishLibrarian(ctx context.Context, scope, chatID string, run librarianRun) bool {
 	var read *librarianRead
 	failed := false
 	worker, err := service.config.Workers(run.Agent)
@@ -246,7 +261,7 @@ func (service *Service) finishLibrarian(ctx context.Context, scope, chatID strin
 		switch {
 		case err != nil || (attempt.State != workerhttp.AttemptStateTerminal && attempt.State != workerhttp.AttemptStateIndeterminate):
 			if service.now().Sub(run.StartedAt) <= librarianGiveUp {
-				return
+				return false
 			}
 			failed = true
 		case attempt.Result == nil || attempt.Result.Outcome != workerhttp.OutcomeCompleted:
@@ -258,11 +273,11 @@ func (service *Service) finishLibrarian(ctx context.Context, scope, chatID strin
 	}
 	stored, done, err := service.open(scope, chatID)
 	if err != nil {
-		return
+		return true
 	}
 	defer done()
 	if stored.Librarian == nil || stored.Librarian.SessionID != run.SessionID || !service.chatExists(scope, chatID) {
-		return
+		return true
 	}
 	if failed {
 		service.librarianFailed(&stored)
@@ -272,6 +287,7 @@ func (service *Service) finishLibrarian(ctx context.Context, scope, chatID strin
 	if err := service.write(stored); err != nil {
 		log.Printf("librarian for %s/%s: %v", scope, chatID, err)
 	}
+	return true
 }
 
 func (service *Service) foldLibrarian(ctx context.Context, stored *record, read librarianRead) {
@@ -429,7 +445,9 @@ memories: lasting facts to keep across chats, each decided against her memory ab
 - add: a new fact that nothing above already says (title: one short line; detail: why, or what else matters, in a sentence or two).
 - update: a fact above that changed (its id, with the new title and detail).
 - delete: a fact above that is now wrong or reversed (its id).
-Keep only what lasts and what nothing else records: decisions and their reasons, the user's preferences and how they work, the direction, what was tried and dropped. Not what work orders, the plan or the code already hold, not passing remarks, not this chat's progress (that is the handover's). Most stretches need no memory change: then memories is []. scope is you for the user's own preferences, which hold in every project, or ` + here + `. about is a work order ID the fact concerns, or "".
+Keep only what lasts and what nothing else records: decisions and their reasons, the user's preferences and how they work, the direction, what was tried and dropped. Not what work orders, the plan or the code already hold, not passing remarks, not this chat's progress (that is the handover's). Most stretches need no memory change: then memories is []. When two memories above say the same thing, delete one, or update one to hold both and delete the other. scope is you for the user's own preferences, which hold in every project, or ` + here + `. about is a work order ID the fact concerns, or "".
+
+Write of the user as "the user", never he or she, and of Mayka as Mayka.
 
 Your working directory is empty: read nothing, change nothing, ask nothing.`
 }
