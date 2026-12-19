@@ -348,7 +348,10 @@ pub(crate) fn return_from_app(app: &AppHandle) -> Result<(), String> {
     // An app in a layer of its own: Commitarium is under it, as it was.
     #[cfg(target_os = "ios")]
     if crate::app_layer_ios::shows().is_some() {
+        use tauri::Emitter;
         crate::app_layer_ios::close(app);
+        // A chat about the app still drawn under it goes with it.
+        let _ = app.emit(APP_CHAT, "");
         return Ok(());
     }
     let main = app

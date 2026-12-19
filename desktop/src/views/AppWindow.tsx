@@ -443,11 +443,10 @@ export function AppChat({
       .catch(() => undefined);
   }, [projectId]);
   // Drawn before it slides in, so the page under it is never seen moving.
+  // Not on an animation frame: a page covered by the app gets none.
   const slides = !!layered;
   useEffect(() => {
-    if (!slides) return;
-    const frame = requestAnimationFrame(() => void appChatShown());
-    return () => cancelAnimationFrame(frame);
+    if (slides) void appChatShown();
   }, [slides]);
   // An app that cannot open again (taken down meanwhile) leaves for the apps.
   const backToApp = () =>
@@ -495,8 +494,9 @@ async function closeKeyboard() {
 export function AppChatLayer() {
   const [chat, setChat] = useState<{ project: string; asked: number } | null>(null);
   useEffect(() => {
+    // No project: the app was left, and a chat still drawn goes with it.
     const listener = onAppChatAsked((project) =>
-      setChat((was) => ({ project, asked: (was?.asked ?? 0) + 1 })),
+      setChat((was) => (project ? { project, asked: (was?.asked ?? 0) + 1 } : null)),
     );
     return () => void listener.then((unlisten) => unlisten());
   }, []);
