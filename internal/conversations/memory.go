@@ -154,7 +154,11 @@ func (service *Service) keep(scope string, note featureartifact.MemoryNote, chat
 				if memory.ID != note.ID {
 					continue
 				}
-				memory.Title, memory.Detail, memory.About = note.Title, note.Detail, note.About
+				memory.Title, memory.Detail = note.Title, note.Detail
+				// The memory page edits words, not what the memory concerns.
+				if by != MemoryByUser {
+					memory.About = note.About
+				}
 				memory.Review, memory.UpdatedAt = false, now
 				if by == MemoryByUser {
 					memory.By = by

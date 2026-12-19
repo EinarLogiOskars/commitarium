@@ -38,6 +38,7 @@ export function ProjectSettings({
       <UseAsApp project={project} onUpdated={onUpdated} />
       <HowTheAssistantWorks project={project} onUpdated={onUpdated} />
       <MemorySection
+        key={project.id}
         scope={project.id}
         intro="Facts Mayka keeps about this project: decisions and why, the direction, what was tried and dropped. She reads them in every chat here."
       />

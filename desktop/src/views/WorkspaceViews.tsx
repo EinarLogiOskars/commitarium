@@ -68,6 +68,7 @@ export function WorkspaceSettings({
       <WorkspaceName key={group.name} group={group} onUpdated={onUpdated} />
       <WorkspaceSay key={group.say_words ?? ""} group={group} onUpdated={onUpdated} />
       <MemorySection
+        key={group.id}
         scope={group.id}
         intro="Facts Mayka keeps about this workspace as a whole. She reads them in its chat and its projects' chats."
       />

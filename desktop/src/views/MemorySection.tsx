@@ -10,6 +10,7 @@ export function MemorySection({ scope, intro }: { scope: string; intro: string }
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -19,7 +20,7 @@ export function MemorySection({ scope, intro }: { scope: string; intro: string }
     return () => {
       live = false;
     };
-  }, [scope]);
+  }, [scope, attempt]);
 
   const run = async (work: () => Promise<void>) => {
     setError(null);
@@ -35,6 +36,16 @@ export function MemorySection({ scope, intro }: { scope: string; intro: string }
       <h2>What Mayka remembers</h2>
       <p className="muted">{intro}</p>
       {error && <div className="banner banner--error">{error}</div>}
+      {memories === null && error && (
+        <button
+          onClick={() => {
+            setError(null);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </button>
+      )}
       {memories === null && !error && <p className="muted">Loading…</p>}
       {memories !== null && memories.length === 0 && !adding && (
         <p className="muted">Nothing yet. She keeps decisions and preferences as you talk.</p>

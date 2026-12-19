@@ -38,6 +38,15 @@ type Handover struct {
 	FailedAt *time.Time `json:"failed_at,omitempty"`
 }
 
+// readUpTo is how many messages a note has read, as the read was started
+// from: none without a note.
+func readUpTo(handover *Handover, messages int) int {
+	if handover == nil {
+		return 0
+	}
+	return min(handover.UpTo, messages)
+}
+
 // librarianRun is the librarian's read in progress.
 type librarianRun struct {
 	SessionID string    `json:"session_id"`
@@ -162,8 +171,9 @@ func (service *Service) startLibrarian(ctx context.Context, scope string, chat c
 		return
 	}
 	defer done()
-	// Gone, or read meanwhile: this read is not needed.
-	if !service.chatExists(scope, chat.ID) || stored.Librarian != nil {
+	// Gone, made again, or read meanwhile: this read is not needed.
+	if !service.chatExists(scope, chat.ID) || stored.Librarian != nil || len(stored.Messages) < upTo ||
+		stored.Messages[upTo-1].ID != chat.Messages[upTo-1].ID || readUpTo(stored.Handover, len(chat.Messages)) != from {
 		service.dropLibrarian(&run)
 		return
 	}
