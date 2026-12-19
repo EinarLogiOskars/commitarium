@@ -524,3 +524,51 @@ func TestManagerReportsWhetherACheckoutContainsACommit(t *testing.T) {
 		t.Fatalf("merged commit contained=%t err=%v", contained, err)
 	}
 }
+
+// The assistant's read-only checkout moves forward in place: a newer commit
+// of its branch arrives and files beside the work tree stay.
+func TestManagerAdvancesAReadOnlyCheckoutInPlace(t *testing.T) {
+	manager, root := newTestManager(t, nil)
+	spec := initializeCheckout(t, root)
+	if err := manager.Ensure(t.Context(), spec); err != nil {
+		t.Fatalf("ensure new checkout: %v", err)
+	}
+	target := filepath.Join(root, spec.WorkspaceID)
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	testGit(t, root, "clone", "-q", "--bare", target, bare)
+	work := filepath.Join(t.TempDir(), "work")
+	testGit(t, root, "clone", "-q", "--branch", spec.Branch, bare, work)
+	testGit(t, work, "config", "user.name", "Commitarium Test")
+	testGit(t, work, "config", "user.email", "commitarium@example.invalid")
+	if err := os.WriteFile(filepath.Join(work, "merged.txt"), []byte("merged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, work, "add", "merged.txt")
+	testGit(t, work, "commit", "-q", "-m", "merged work")
+	testGit(t, work, "push", "-q", "origin", "HEAD:"+spec.Branch)
+	latest := testGit(t, work, "rev-parse", "HEAD")
+	testGit(t, target, "config", "url."+bare+".insteadOf",
+		repositoryURL(testInternalURL, spec.RepositoryOwner, spec.RepositoryName))
+	if err := os.WriteFile(filepath.Join(target, "attached.pdf"), []byte("attachment\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	moved := spec
+	moved.BaseCommitID = latest
+	if err := manager.Advance(t.Context(), moved); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	if head := testGit(t, target, "rev-parse", "HEAD"); head != latest {
+		t.Fatalf("HEAD = %s, want %s", head, latest)
+	}
+	for _, name := range []string{"merged.txt", "attached.pdf"} {
+		if _, err := os.Stat(filepath.Join(target, name)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	missing := spec
+	missing.WorkspaceID = "wsp_missing"
+	if err := manager.Advance(t.Context(), missing); err == nil {
+		t.Fatal("advanced a checkout that is not there")
+	}
+}

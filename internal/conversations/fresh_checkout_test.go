@@ -25,9 +25,9 @@ func (branch movingBranch) GetBranch(context.Context, string, string, string) (w
 
 // checkoutsAt keeps each checkout's commit, as git would.
 type checkoutsAt struct {
-	at      map[string]string
-	ensured int
-	removed int
+	at       map[string]string
+	ensured  int
+	advanced int
 }
 
 func (checkouts *checkoutsAt) Ensure(_ context.Context, spec workspace.CheckoutSpec) error {
@@ -44,9 +44,9 @@ func (checkouts *checkoutsAt) Contains(_ context.Context, workspaceID, commitID 
 	return at == commitID, nil
 }
 
-func (checkouts *checkoutsAt) Remove(_ context.Context, workspaceID string) error {
-	checkouts.removed++
-	delete(checkouts.at, workspaceID)
+func (checkouts *checkoutsAt) Advance(_ context.Context, spec workspace.CheckoutSpec) error {
+	checkouts.advanced++
+	checkouts.at[spec.WorkspaceID] = spec.BaseCommitID
 	return nil
 }
 
@@ -70,14 +70,14 @@ func TestHerCheckoutFollowsTheDefaultBranch(t *testing.T) {
 	}
 	say(t, service, worker, "What does it do?", "msg-1")
 	say(t, service, worker, "And now?", "msg-2")
-	if checkouts.ensured != 1 || checkouts.removed != 0 {
-		t.Fatalf("nothing merged, yet ensured %d removed %d", checkouts.ensured, checkouts.removed)
+	if checkouts.ensured != 1 || checkouts.advanced != 0 {
+		t.Fatalf("nothing merged, yet ensured %d advanced %d", checkouts.ensured, checkouts.advanced)
 	}
 	head = "2222222222222222222222222222222222222222"
 	say(t, service, worker, "And after the merge?", "msg-3")
 	stored, _ := service.read("prj_test")
 	workspaceID := conversationID(stored.idPart(), stored.Session)
-	if checkouts.removed != 1 || checkouts.at[workspaceID] != head {
-		t.Fatalf("after a merge the checkout is at %q (removed %d)", checkouts.at[workspaceID], checkouts.removed)
+	if checkouts.advanced != 1 || checkouts.ensured != 1 || checkouts.at[workspaceID] != head {
+		t.Fatalf("after a merge the checkout is at %q (advanced %d)", checkouts.at[workspaceID], checkouts.advanced)
 	}
 }

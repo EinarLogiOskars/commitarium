@@ -137,6 +137,49 @@ func (manager *Manager) Ensure(ctx context.Context, spec workspace.CheckoutSpec)
 	return nil
 }
 
+// Advance moves a read-only checkout, the assistant's, forward to a newer
+// commit of its branch in place: it fetches the branch and resets to the
+// commit, so files beside the work tree (attachments, sibling checkouts)
+// stay. Only for checkouts nobody writes: it discards changes to tracked
+// files.
+func (manager *Manager) Advance(ctx context.Context, spec workspace.CheckoutSpec) error {
+	if err := spec.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", workspace.ErrCheckoutConflict, err)
+	}
+	if !safeWorkspaceID.MatchString(spec.WorkspaceID) ||
+		strings.Contains(spec.RepositoryOwner, "/") || strings.Contains(spec.RepositoryName, "/") {
+		return fmt.Errorf("%w: workspace or repository identity is unsafe", workspace.ErrCheckoutConflict)
+	}
+	target := filepath.Join(manager.root, spec.WorkspaceID)
+	if info, err := os.Lstat(target); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("%w: checkout directory is missing", workspace.ErrCheckoutConflict)
+	}
+	token, err := manager.token()
+	if err != nil {
+		return err
+	}
+	url := repositoryURL(manager.internalBaseURL, spec.RepositoryOwner, spec.RepositoryName)
+	if _, err := manager.runner.Run(ctx, target, gitEnvironment(token),
+		"fetch", "--no-tags", "--", url, "refs/heads/"+spec.Branch); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return fmt.Errorf("%w: Git could not fetch the branch", workspace.ErrCheckoutUnavailable)
+	}
+	if _, err := manager.runner.Run(ctx, target, gitEnvironment(""), "cat-file", "-e", spec.BaseCommitID+"^{commit}"); err != nil {
+		return fmt.Errorf("%w: the branch's commit was not fetched", workspace.ErrCheckoutUnavailable)
+	}
+	if _, err := manager.runner.Run(ctx, target, gitEnvironment(""), "reset", "--hard", "--quiet", spec.BaseCommitID); err != nil {
+		return fmt.Errorf("%w: Git could not move the checkout", workspace.ErrCheckoutUnavailable)
+	}
+	if manager.ready != nil {
+		if err := manager.ready(ctx, spec, target); err != nil {
+			log.Printf("prepare checkout %s: %v", spec.WorkspaceID, err)
+		}
+	}
+	return nil
+}
+
 // Contains reports whether a checkout's HEAD already contains a commit. A
 // commit the checkout has not fetched is not contained.
 func (manager *Manager) Contains(ctx context.Context, workspaceID string, commitID string) (bool, error) {

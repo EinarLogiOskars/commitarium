@@ -489,18 +489,25 @@ func (service *Service) prepareWorkspace(ctx context.Context, scope, workspaceID
 // (gitworkspace.Manager).
 type freshCheckouts interface {
 	Contains(ctx context.Context, workspaceID, commitID string) (bool, error)
-	Remove(ctx context.Context, workspaceID string) error
+	Advance(ctx context.Context, spec workspace.CheckoutSpec) error
 }
 
-// refreshCheckout brings a session's read-only checkout of the project up to
-// its default branch when work merged since the turn before, so she never
-// reads code a few merges old. A checkout is never written, so it is made
-// again; on any failure the turn reads what it has.
+// refreshWithin bounds bringing a checkout up to date, so a Forgejo that
+// hangs never holds a turn up: it then reads what it has.
+const refreshWithin = 45 * time.Second
+
+// refreshCheckout brings a session's read-only checkout of the project
+// forward to its default branch when work merged since the turn before, so
+// she never reads code a few merges old. It moves in place, keeping the
+// turn's attachments and sibling checkouts; on any failure the turn reads
+// what it has.
 func (service *Service) refreshCheckout(ctx context.Context, scope, workspaceID string) {
 	checkouts, ok := service.config.Checkouts.(freshCheckouts)
 	if !ok || !inProject(scope) || service.config.Branches == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, refreshWithin)
+	defer cancel()
 	stored, err := service.config.Projects.GetByID(ctx, scope)
 	if err != nil || stored.ForgejoRepository == nil {
 		return
@@ -510,15 +517,14 @@ func (service *Service) refreshCheckout(ctx context.Context, scope, workspaceID 
 	if err != nil {
 		return
 	}
-	if current, err := checkouts.Contains(ctx, workspaceID, latest.CommitID); err == nil && current {
+	if current, err := checkouts.Contains(ctx, workspaceID, latest.CommitID); err != nil || current {
 		return
 	}
-	if err := checkouts.Remove(ctx, workspaceID); err != nil {
-		log.Printf("refresh the checkout of %s: %v", workspaceID, err)
-		return
-	}
-	if err := service.prepareWorkspace(ctx, scope, workspaceID); err != nil {
-		log.Printf("refresh the checkout of %s: %v", workspaceID, err)
+	if err := checkouts.Advance(ctx, workspace.CheckoutSpec{
+		WorkspaceID: workspaceID, RepositoryOwner: repository.Owner, RepositoryName: repository.Name,
+		Branch: repository.DefaultBranch, BaseCommitID: latest.CommitID,
+	}); err != nil {
+		log.Printf("bring the checkout of %s up to date: %v", workspaceID, err)
 	}
 }
 
