@@ -219,9 +219,9 @@ fn open_live_in_main(app: &AppHandle, address: Url, project_id: &str) -> Result<
 }
 
 #[cfg(target_os = "android")]
-use crate::app_bar_android as app_layer;
+pub(crate) use crate::app_bar_android as app_layer;
 #[cfg(target_os = "ios")]
-use crate::app_layer_ios as app_layer;
+pub(crate) use crate::app_layer_ios as app_layer;
 
 /// Tells Commitarium's own page, under an app's layer, to show Mayka's chat
 /// about that app; it answers with `app_chat_shown` once it does.
