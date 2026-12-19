@@ -8076,6 +8076,11 @@ button.shell-agent:hover {
   border-radius: 0;
   padding: 16px;
 }
+/* Settings and Agents are as tall as the room between the bar and the tabs,
+   not a share of the screen, which ran their last rows under the tabs. */
+.shell--phone .modal__card.settings {
+  height: auto;
+}
 .shell--phone .main {
   padding: 16px 12px;
 }
