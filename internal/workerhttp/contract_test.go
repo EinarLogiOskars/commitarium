@@ -82,6 +82,25 @@ func TestPutAttemptRequestValidate(t *testing.T) {
 	if err := start.Validate(identity); err != nil {
 		t.Fatalf("validate start request: %v", err)
 	}
+	withSystem := start
+	withSystem.SystemPrompt = strings.Repeat("s", MaxSystemPromptBytes)
+	if err := withSystem.Validate(identity); err != nil {
+		t.Fatalf("validate a full system prompt: %v", err)
+	}
+	withSystem.SystemPrompt += "s"
+	if err := withSystem.Validate(identity); err == nil {
+		t.Fatal("an oversized system prompt was accepted")
+	}
+	// The largest valid turn, in text JSON grows most, still fits a body.
+	worst := start
+	worst.Instructions = strings.Repeat("<", MaxInstructionsBytes)
+	worst.SystemPrompt = strings.Repeat("<", MaxSystemPromptBytes)
+	if err := worst.Validate(identity); err != nil {
+		t.Fatal(err)
+	}
+	if encoded, _ := json.Marshal(worst); int64(len(encoded)) > MaxRequestBodyBytes {
+		t.Fatalf("the largest valid turn is %d bytes, over the body limit %d", len(encoded), MaxRequestBodyBytes)
+	}
 	readiness := start
 	readiness.Assignment.Role = RoleLead
 	readiness.OutputContract = OutputContractImplementationReadiness

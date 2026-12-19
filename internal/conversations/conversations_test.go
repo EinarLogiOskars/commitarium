@@ -25,6 +25,8 @@ func (worker *workerStub) PutAttempt(_ context.Context, identity workerhttp.Muta
 	if err := request.Validate(identity); err != nil {
 		return workerhttp.Attempt{}, false, err
 	}
+	// What the model reads: its system prompt, then the turn.
+	request.Instructions = request.SystemPrompt + "\n\n" + request.Instructions
 	worker.puts = append(worker.puts, request)
 	worker.attempt = workerhttp.Attempt{
 		AttemptReference: identity.AttemptReference, Mode: request.Mode, Assignment: request.Assignment,

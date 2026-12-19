@@ -45,6 +45,8 @@ func (worker *chatsWorker) PutAttempt(_ context.Context, identity workerhttp.Mut
 	if worker.attempts == nil {
 		worker.attempts = map[string]workerhttp.Attempt{}
 	}
+	// What the model reads: its system prompt, then the turn.
+	request.Instructions = request.SystemPrompt + "\n\n" + request.Instructions
 	worker.puts = append(worker.puts, request)
 	attempt := workerhttp.Attempt{
 		AttemptReference: identity.AttemptReference, Mode: request.Mode, Assignment: request.Assignment,

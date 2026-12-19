@@ -162,7 +162,7 @@ func (adapter *Adapter) launch(
 	}
 	arguments, err := adapter.commandArguments(
 		model, strings.TrimSpace(request.Effort), request.OutputContract, request.WorkspaceAccess, request.Web, request.Tools,
-		providerSessionID, resume, withImages(prompt, request),
+		providerSessionID, resume, withImages(prompt, request), request.SystemPrompt,
 	)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func (adapter *Adapter) launch(
 		Executable:  adapter.executable,
 		Arguments:   arguments,
 		Directory:   request.LaunchEnvironment.WorkingDirectory,
-		Environment: request.LaunchEnvironment.Clone().Variables,
+		Environment: withoutOwnMemory(request.LaunchEnvironment.Clone().Variables, request.NoProviderMemory),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start Claude Code: %w", err)
@@ -202,6 +202,7 @@ func (adapter *Adapter) commandArguments(
 	providerSessionID string,
 	resume bool,
 	prompt string,
+	systemPrompt string,
 ) ([]string, error) {
 	arguments := append([]string(nil), adapter.arguments...)
 	arguments = append(arguments,
@@ -254,8 +255,24 @@ func (adapter *Adapter) commandArguments(
 		// as it is written, for the live line and the reply preview.
 		arguments = append(arguments, "--include-partial-messages")
 	}
+	if systemPrompt != "" {
+		// Added to Claude Code's own system prompt on every call, resumed
+		// sessions too, so compaction never summarises it. It is at most
+		// MaxSystemPromptBytes, well under one argument's size limit.
+		arguments = append(arguments, "--append-system-prompt", systemPrompt)
+	}
 	arguments = append(arguments, prompt)
 	return arguments, nil
+}
+
+// withoutOwnMemory keeps Claude Code's auto memory and CLAUDE.md files out
+// of a session whose memory Commitarium keeps (MAYKA_MEMORY_PLAN.md,
+// Decision 2). Sign-in and the rest of the environment are untouched.
+func withoutOwnMemory(environment []string, off bool) []string {
+	if !off {
+		return environment
+	}
+	return append(environment, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
 }
 
 // withImages has Claude Code look at the turn's images: it reads an image

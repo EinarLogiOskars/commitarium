@@ -869,13 +869,13 @@ func TestUnifiedWindowsGiveEveryWindowItsUse(t *testing.T) {
 func TestClaudeTurnsPassTheirEffort(t *testing.T) {
 	adapter := &Adapter{permissionMode: "default"}
 	arguments, err := adapter.commandArguments(
-		"claude-sonnet-5-5", "high", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, false, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "high", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, false, testSessionID, false, "Go.", "",
 	)
 	if err != nil || !helperHasPair(arguments, "--effort", "high") {
 		t.Fatalf("arguments = %v err=%v", arguments, err)
 	}
 	arguments, err = adapter.commandArguments(
-		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, false, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadWrite, false, false, testSessionID, false, "Go.", "",
 	)
 	if err != nil || slices.Contains(arguments, "--effort") || slices.Contains(arguments, "--allowedTools=WebSearch,WebFetch") {
 		t.Fatalf("default effort arguments = %v err=%v", arguments, err)
@@ -886,7 +886,7 @@ func TestClaudeTurnsPassTheirEffort(t *testing.T) {
 func TestClaudeResearchTurnsMayUseTheWeb(t *testing.T) {
 	adapter := &Adapter{permissionMode: "default"}
 	arguments, err := adapter.commandArguments(
-		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadOnly, true, false, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "", worker.OutputContract(""), worker.WorkspaceAccessReadOnly, true, false, testSessionID, false, "Go.", "",
 	)
 	if err != nil || !slices.Contains(arguments, "--allowedTools=WebSearch,WebFetch") ||
 		!helperHasPair(arguments, "--permission-mode", "plan") {
@@ -932,7 +932,7 @@ func TestATurnsImagesAreReadByPath(t *testing.T) {
 func TestClaudeToolTurnsGetTheActTool(t *testing.T) {
 	adapter := &Adapter{permissionMode: "default"}
 	arguments, err := adapter.commandArguments(
-		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, true, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, true, testSessionID, false, "Go.", "",
 	)
 	if err != nil || !slices.Contains(arguments, "--strict-mcp-config") ||
 		!slices.Contains(arguments, `--mcp-config={"mcpServers":{"commitarium":{"command":"/usr/local/bin/commitarium-act","type":"stdio"}}}`) ||
@@ -940,9 +940,36 @@ func TestClaudeToolTurnsGetTheActTool(t *testing.T) {
 		t.Fatalf("arguments = %v err=%v", arguments, err)
 	}
 	arguments, _ = adapter.commandArguments(
-		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, false, testSessionID, false, "Go.",
+		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, false, testSessionID, false, "Go.", "",
 	)
 	if slices.ContainsFunc(arguments, func(argument string) bool { return strings.Contains(argument, "mcp") }) {
 		t.Fatalf("a turn without tools got MCP flags: %v", arguments)
+	}
+}
+
+// A system prompt is appended to Claude Code's on every call, and a session
+// whose memory Commitarium keeps loads no auto memory or CLAUDE.md
+// (MAYKA_MEMORY_PLAN.md).
+func TestClaudeGetsTheSystemPromptAndNoOwnMemory(t *testing.T) {
+	adapter := &Adapter{permissionMode: "default"}
+	arguments, err := adapter.commandArguments(
+		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, true, testSessionID, true, "Go.", "Be Mayka.",
+	)
+	if err != nil || !helperHasPair(arguments, "--append-system-prompt", "Be Mayka.") || arguments[len(arguments)-1] != "Go." {
+		t.Fatalf("arguments = %v err=%v", arguments, err)
+	}
+	arguments, _ = adapter.commandArguments(
+		"claude-sonnet-5-5", "", worker.OutputContractAssistantTurn, worker.WorkspaceAccessReadOnly, false, true, testSessionID, true, "Go.", "",
+	)
+	if slices.Contains(arguments, "--append-system-prompt") {
+		t.Fatalf("an empty system prompt was passed: %v", arguments)
+	}
+	environment := withoutOwnMemory([]string{"HOME=/home/agent"}, true)
+	if !slices.Contains(environment, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") ||
+		!slices.Contains(environment, "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1") || !slices.Contains(environment, "HOME=/home/agent") {
+		t.Fatalf("environment = %v", environment)
+	}
+	if environment := withoutOwnMemory([]string{"HOME=/home/agent"}, false); len(environment) != 1 {
+		t.Fatalf("a work order's session lost its own memory: %v", environment)
 	}
 }

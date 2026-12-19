@@ -13,6 +13,9 @@ const (
 	ProtocolVersion      = "v1"
 	APIBasePath          = "/internal/v1"
 	MaxInstructionsBytes = 64 * 1024
+	// MaxSystemPromptBytes bounds a turn's system prompt, which is sent
+	// apart from its instructions.
+	MaxSystemPromptBytes = 64 * 1024
 	MaxEventTextBytes    = 64 * 1024
 	// MaxImages bounds the images one turn looks at.
 	MaxImages = 10
@@ -141,9 +144,17 @@ type Assignment struct {
 }
 
 type PutAttemptRequest struct {
-	Mode              AttemptMode     `json:"mode"`
-	Assignment        Assignment      `json:"assignment"`
-	Instructions      string          `json:"instructions"`
+	Mode         AttemptMode `json:"mode"`
+	Assignment   Assignment  `json:"assignment"`
+	Instructions string      `json:"instructions"`
+	// SystemPrompt is added to the provider's own system prompt for every
+	// call of the turn, apart from the conversation, so compaction never
+	// summarises it (MAYKA_MEMORY_PLAN.md, Decision 1).
+	SystemPrompt string `json:"system_prompt,omitempty"`
+	// NoProviderMemory keeps the provider's own memory and project
+	// instruction files (CLAUDE.md, AGENTS.md) out of the turn: Commitarium
+	// keeps its memory (MAYKA_MEMORY_PLAN.md, Decision 2).
+	NoProviderMemory  bool            `json:"no_provider_memory,omitempty"`
 	OutputContract    OutputContract  `json:"output_contract,omitempty"`
 	WorkspaceAccess   WorkspaceAccess `json:"workspace_access,omitempty"`
 	ProviderSessionID string          `json:"provider_session_id,omitempty"`

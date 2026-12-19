@@ -12,7 +12,7 @@ import (
 func TestALargeStateGivesWayToFitTheTurn(t *testing.T) {
 	state := strings.Repeat("- work order “Þú” (fea_x): ready\n", 4000)
 	none := func(Action) *time.Time { return nil }
-	text := turnInstructions("prj_test", record{}, Settings{}, state, "", "user", "Link the work orders.", true, none, 50_000)
+	text, _ := turnInstructions("prj_test", record{}, Settings{}, state, "", "user", "Link the work orders.", true, none, 50_000)
 	if len(text) > 50_000 || !utf8.ValidString(text) {
 		t.Fatalf("len = %d, valid = %v", len(text), utf8.ValidString(text))
 	}
@@ -33,7 +33,7 @@ func TestALongConversationGivesWayOnAFreshTurn(t *testing.T) {
 		stored.Messages = append(stored.Messages, Message{Role: role, Text: strings.Repeat("x", 2000)})
 	}
 	none := func(Action) *time.Time { return nil }
-	text := turnInstructions("prj_test", stored, Settings{}, strings.Repeat("s", 10_000), "", "user",
+	text, _ := turnInstructions("prj_test", stored, Settings{}, strings.Repeat("s", 10_000), "", "user",
 		"Link the work orders.", true, none, 64*1024-15_000)
 	if len(text) > 64*1024-15_000 || !strings.HasSuffix(text, "Link the work orders.") {
 		t.Fatalf("len = %d, tail = %q", len(text), text[len(text)-100:])
