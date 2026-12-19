@@ -227,14 +227,20 @@ class AppBarPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.reject("no app is open to take a screenshot of")
                 return@runOnUiThread
             }
+            var file: File? = null
             try {
                 val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
-                page.draw(Canvas(bitmap))
-                val file = File.createTempFile("app-shot", ".png", activity.cacheDir)
-                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                bitmap.recycle()
-                invoke.resolve(JSObject().put("path", file.absolutePath))
+                try {
+                    page.draw(Canvas(bitmap))
+                    val shot = File.createTempFile("app-shot", ".png", activity.cacheDir)
+                    file = shot
+                    shot.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                } finally {
+                    bitmap.recycle()
+                }
+                invoke.resolve(JSObject().put("path", file?.absolutePath))
             } catch (error: Exception) {
+                file?.delete()
                 invoke.reject(error.message ?: "the app could not be captured")
             }
         }
