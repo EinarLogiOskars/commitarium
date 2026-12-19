@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AutopilotGoal, Conversation, LaunchStage } from "../api/assistant";
+import { MAYKA_CHAT, TOP_LEVEL } from "../api/assistant";
 import { ChatView } from "./ChatView";
 
 export {
@@ -15,8 +16,8 @@ export {
 // opened from a round button in the top-right corner and minimized back to
 // it, so the user keeps their place. Docked, the page narrows beside it;
 // otherwise it lies over the page. It follows where the user is: a
-// project's conversation inside a project, the top-level one elsewhere, each
-// its most recently used chat. The button pulses while it answers and shows
+// project's most recently used chat inside a project, and elsewhere her own
+// chat, which is always the same one. The button pulses while it answers and shows
 // a dot for a reply not yet seen.
 export function AssistantDrawer({
   scope,
@@ -102,6 +103,7 @@ export function AssistantDrawer({
       <ChatView
         variant="drawer"
         scope={scope}
+        chat={scope === TOP_LEVEL ? MAYKA_CHAT : undefined}
         title={scopeLabel}
         open={open}
         onOpenChange={setOpen}

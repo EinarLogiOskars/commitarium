@@ -721,7 +721,7 @@ function App() {
       {!chatShell && (
         <AssistantDrawer
           scope={projectId ?? "commitarium"}
-          scopeLabel={projectId ? (projectName ?? "") : "All projects"}
+          scopeLabel={projectId ? (projectName ?? "") : "Mayka"}
           onOpenOrder={projectId ? (featureId) => openFromInbox(projectId, featureId) : undefined}
           open={layout.assistantOpen}
           onOpenChange={layout.setAssistantOpen}

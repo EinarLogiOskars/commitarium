@@ -588,6 +588,13 @@ func buildTurnInstructions(
 	builder.WriteString(goalInstructions(stored.Goal))
 	builder.WriteString(recentActionsBy(stored.Actions, handedOver))
 	builder.WriteString(others)
+	if stored.Chat == OwnChat {
+		builder.WriteString("\n\nThis is your own chat with the user: the one always behind your button, outside " +
+			"any project and not among their chats, where they talk with you about anything across their apps. " +
+			"Unlike the loose chats your rules describe, it never moves and keeps its history: an app or a " +
+			"project made from it starts with a chat of its own, so leave topic_start empty, and tell the user " +
+			"the new work has its own chat.")
+	}
 	if stored.untitled() {
 		builder.WriteString("\n\nThis chat has no name yet: set chat_title to a few words saying what it is about " +
 			"(\"Bank CSV import\", \"Sign-in bug\"), once you can tell.")
@@ -1057,7 +1064,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		service.markApplying(&action, false)
 	}
 	stored.Actions = append(stored.Actions, action)
-	if proposed.TopicStart != "" && (stored.Scope != TopLevel ||
+	if proposed.TopicStart != "" && (stored.Scope != TopLevel || stored.Chat == OwnChat ||
 		!(stored.Developer || proposed.Type == featureartifact.AssistantPlanProject) ||
 		topicCut(*stored, proposed.TopicStart, id) == 0) {
 		// Only a top-level chat that moves into the project is cut, and

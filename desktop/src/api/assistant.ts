@@ -294,6 +294,12 @@ export interface ChatSummary {
   updated_at: string;
 }
 
+/** The top level, outside any project. */
+export const TOP_LEVEL = "commitarium";
+/** Mayka's own chat there: always the same one, behind her button and her
+ * tab, and no chat of the list. */
+export const MAYKA_CHAT = "mayka";
+
 /** A scope, which acts on its most recently used chat, or one chat in it. */
 export type ChatTarget = string | { scope: string; chat?: string };
 

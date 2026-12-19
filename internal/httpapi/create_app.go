@@ -177,7 +177,7 @@ func (api *API) planProject(
 		return conversations.Conversation{}, false
 	}
 	var moved conversations.Conversation
-	if mover, ok := api.conversations.(chatMover); ok && chat != "" {
+	if mover, ok := api.conversations.(chatMover); ok && chat != "" && chat != conversations.OwnChat {
 		var err error
 		if moved, err = mover.MoveChat(ctx, conversations.TopLevel, chat, projectID); err != nil {
 			return failed(err)
@@ -255,10 +255,10 @@ func (api *API) startCreated(
 				return err
 			}
 			moved = current
-		} else if mover, ok := api.conversations.(chatMover); ok && chat != "" && scope == conversations.TopLevel &&
-			(developer || action.Type == featureartifact.AssistantPlanProject) {
-			// A workspace's chat stays in the workspace; the new project's
-			// own chats start fresh.
+		} else if mover, ok := api.conversations.(chatMover); ok && chat != "" && chat != conversations.OwnChat &&
+			scope == conversations.TopLevel && (developer || action.Type == featureartifact.AssistantPlanProject) {
+			// A workspace's chat stays in the workspace, and Mayka's own
+			// chat where it is; the new project's own chats start fresh.
 			current, err := api.moveChatInto(ctx, mover, chat, action.ID, projectID, action.TopicStart, action.Title)
 			if err != nil {
 				return fmt.Errorf("this chat could not move into it: %w", err)

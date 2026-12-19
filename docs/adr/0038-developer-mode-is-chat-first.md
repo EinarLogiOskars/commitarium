@@ -79,6 +79,13 @@ many chats, and work shows in cards beside them.**
   the chat whose card created or started it. Autopilot's events go to the
   chat that started the goal. An event with no such chat goes to the project's
   most recently used chat. A chat that is not open shows its dot.
+- **Mayka has a chat of her own at the top level** (added 2026-12-19). Her
+  button and her tab, outside a project, always open the same chat: it is
+  not among the chats, is never the most recently used one, and is not
+  renamed, archived, deleted, or moved. An app or a project made from it
+  starts with a chat of its own. Before this they opened the top level's
+  most recently used chat, so whichever loose chat was touched last took
+  their place.
 - **Turns run side by side.** Two chats can answer at once. What they change
   in the project goes through the coordinator as any action does: the
   ceiling on running work (ADR-036) and the merge queue keep side-by-side

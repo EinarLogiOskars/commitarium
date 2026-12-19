@@ -34,7 +34,26 @@ import (
 // conversation had, so what refers to them stays valid.
 const MainChat = "main"
 
-var chatPattern = regexp.MustCompile(`^(main|chat_[0-9a-f]{16})$`)
+// OwnChat is Mayka's own chat with the user, at the top level only: the one
+// behind her button and her tab, where they talk of anything across their
+// apps. It is always there and keeps its history. It is no chat of the
+// list: it is not shown among the chats, is never the most recently used
+// one, and is not renamed, archived, deleted, or moved into a project.
+const OwnChat = "mayka"
+
+// ownChatTitle names it where a chat's title shows.
+const ownChatTitle = "Mayka"
+
+var chatPattern = regexp.MustCompile(`^(main|mayka|chat_[0-9a-f]{16})$`)
+
+// listed are the chats of a scope's list: all but Mayka's own.
+func listed(chats []chatState) []chatState {
+	return slices.DeleteFunc(slices.Clone(chats), func(chat chatState) bool { return chat.ID == OwnChat })
+}
+
+// errOwnChat answers a change to Mayka's own chat that only a listed chat
+// takes.
+var errOwnChat = fmt.Errorf("%w: Mayka's own chat stays as it is", ErrInvalid)
 
 // maxChatTitle bounds a chat's title, in characters.
 const maxChatTitle = 80
@@ -641,6 +660,7 @@ func (service *Service) recentLocked(scope string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	chats = listed(chats)
 	for _, chat := range chats {
 		if !chat.Archived {
 			return chat.ID, nil
@@ -716,6 +736,10 @@ func (service *Service) chatFor(ctx context.Context, scope string) (string, erro
 		return "", err
 	}
 	if _, err := os.Stat(service.chatPath(scope, chat)); err != nil {
+		if chat == OwnChat && scope == TopLevel {
+			// Hers is there from the first time it is asked for.
+			return service.createLocked(scope, OwnChat, ownChatTitle)
+		}
 		return "", ErrNotFound
 	}
 	return chat, nil
@@ -743,13 +767,13 @@ func (service *Service) Chats(ctx context.Context, scope string, archived bool) 
 	if err != nil {
 		return nil, err
 	}
-	listed := make([]Chat, 0, len(chats))
-	for _, chat := range chats {
+	shown := make([]Chat, 0, len(chats))
+	for _, chat := range listed(chats) {
 		if archived || !chat.Archived {
-			listed = append(listed, chat.summary())
+			shown = append(shown, chat.summary())
 		}
 	}
-	return listed, nil
+	return shown, nil
 }
 
 // CreateChat starts a new chat in a scope, named title or, when empty, after
@@ -768,7 +792,7 @@ func (service *Service) CreateChat(ctx context.Context, scope, title string) (Co
 		service.mu.Unlock()
 		return Conversation{}, err
 	}
-	id, err := service.firstLocked(scope, chats)
+	id, err := service.firstLocked(scope, listed(chats))
 	if err == nil {
 		_, err = service.createLocked(scope, id, title)
 	}
@@ -843,6 +867,9 @@ func (service *Service) DeleteChat(ctx context.Context, scope, chat string) erro
 	if chat == "" {
 		return ErrNotFound
 	}
+	if chat == OwnChat {
+		return errOwnChat
+	}
 	stored, done, err := service.open(scope, chat)
 	if err != nil {
 		return err
@@ -882,7 +909,7 @@ func (service *Service) removeChatLocked(scope, chat string) error {
 		return err
 	}
 	other := ""
-	for _, candidate := range chats {
+	for _, candidate := range listed(chats) {
 		if candidate.ID != chat && !candidate.Archived {
 			other = candidate.ID
 			break
@@ -922,6 +949,9 @@ func (service *Service) changeChat(ctx context.Context, scope, chat string, chan
 	chat, err := service.chatFor(InChat(ctx, chat), scope)
 	if err != nil {
 		return Chat{}, err
+	}
+	if chat == OwnChat {
+		return Chat{}, errOwnChat
 	}
 	stored, done, err := service.open(scope, chat)
 	if err != nil {
@@ -1188,6 +1218,9 @@ func (service *Service) MoveChatPart(
 	}
 	if chat == "" {
 		return Conversation{}, ErrNotFound
+	}
+	if chat == OwnChat {
+		return Conversation{}, errOwnChat
 	}
 	stored, done, err := service.open(from, chat)
 	if err != nil {

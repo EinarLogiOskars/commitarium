@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -223,5 +224,49 @@ func TestTopicCutKeepsOpenCards(t *testing.T) {
 	stored.Actions[1].Status = ActionApplied
 	if cut := topicCut(stored, "Can you make me a grocery list app", "act_new"); cut != 2 {
 		t.Fatalf("an applied card before the cut blocked it: cut at %d", cut)
+	}
+}
+
+// Mayka's own chat is always there at the top level, outside the list of
+// chats: it is never the most recently used one, and stays where it is.
+func TestMaykasOwnChatIsNoChatOfTheList(t *testing.T) {
+	service, worker := newChatsService(t)
+	own, err := service.Get(InChat(t.Context(), OwnChat), TopLevel)
+	if err != nil || own.Chat != OwnChat {
+		t.Fatalf("own chat = %+v err=%v", own, err)
+	}
+	instructions := answer(t, service, worker, TopLevel, OwnChat, "What apps do I have?", "msg-1", "Two so far.", "")
+	if !strings.Contains(instructions, "your own chat with the user") {
+		t.Fatalf("her own chat's turn was not told what it is:\n%s", instructions)
+	}
+
+	if chats, err := service.Chats(t.Context(), TopLevel, true); err != nil || len(chats) != 0 {
+		t.Fatalf("the list shows %+v err=%v", chats, err)
+	}
+	// The scope's own routes, and its first listed chat, pass it by.
+	recent, err := service.Get(t.Context(), TopLevel)
+	if err != nil || recent.Chat != MainChat || len(recent.Messages) != 0 {
+		t.Fatalf("most recently used = %+v err=%v", recent, err)
+	}
+	if matches, err := service.SearchChats(t.Context(), "what apps do I have"); err != nil || len(matches) != 0 {
+		t.Fatalf("search found %+v err=%v", matches, err)
+	}
+
+	if _, err := service.ArchiveChat(t.Context(), TopLevel, OwnChat); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("archive: %v", err)
+	}
+	if err := service.DeleteChat(t.Context(), TopLevel, OwnChat); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := service.MoveChat(t.Context(), TopLevel, OwnChat, "prj_bank"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("move: %v", err)
+	}
+	kept, err := service.Get(InChat(t.Context(), OwnChat), TopLevel)
+	if err != nil || len(kept.Messages) != 2 {
+		t.Fatalf("her chat after = %+v err=%v", kept, err)
+	}
+	// Only the top level has one.
+	if _, err := service.Get(InChat(t.Context(), OwnChat), "prj_bank"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a project's: %v", err)
 	}
 }
