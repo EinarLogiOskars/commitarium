@@ -524,3 +524,111 @@ func TestManagerReportsWhetherACheckoutContainsACommit(t *testing.T) {
 		t.Fatalf("merged commit contained=%t err=%v", contained, err)
 	}
 }
+
+// The assistant's read-only checkout moves to a newer commit of its branch
+// without Git running in it: what the turns kept under .commitarium stays,
+// and a hook the checkout holds never runs.
+func TestManagerAdvancesAReadOnlyCheckoutWithoutRunningGitInIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	manager, root := newTestManager(t, nil)
+	spec := initializeCheckout(t, root)
+	if err := manager.Ensure(t.Context(), spec); err != nil {
+		t.Fatalf("ensure new checkout: %v", err)
+	}
+	target := filepath.Join(root, spec.WorkspaceID)
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	testGit(t, root, "clone", "-q", "--bare", target, bare)
+	work := filepath.Join(t.TempDir(), "work")
+	testGit(t, root, "clone", "-q", "--branch", spec.Branch, bare, work)
+	testGit(t, work, "config", "user.name", "Commitarium Test")
+	testGit(t, work, "config", "user.email", "commitarium@example.invalid")
+	if err := os.WriteFile(filepath.Join(work, "merged.txt"), []byte("merged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, work, "add", "merged.txt")
+	testGit(t, work, "commit", "-q", "-m", "merged work")
+	testGit(t, work, "push", "-q", "origin", "HEAD:"+spec.Branch)
+	latest := testGit(t, work, "rev-parse", "HEAD")
+	gitconfig := "[url \"" + bare + "\"]\n\tinsteadOf = " +
+		repositoryURL(testInternalURL, spec.RepositoryOwner, spec.RepositoryName) + "\n"
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(gitconfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	attached := filepath.Join(target, ".commitarium", "documents", "spec.pdf")
+	if err := os.MkdirAll(filepath.Dir(attached), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(attached, []byte("attachment\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "hook-ran")
+	hook := filepath.Join(target, ".git", "hooks", "reference-transaction")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+ran+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	moved := spec
+	moved.BaseCommitID = latest
+	if err := manager.Advance(t.Context(), moved); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	if head := testGit(t, target, "rev-parse", "HEAD"); head != latest {
+		t.Fatalf("HEAD = %s, want %s", head, latest)
+	}
+	for _, path := range []string{filepath.Join(target, "merged.txt"), attached} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("a hook in the checkout ran")
+	}
+	if _, err := os.Stat(target + ".old"); !os.IsNotExist(err) {
+		t.Fatalf("the former checkout is left: %v", err)
+	}
+	// At that commit already: nothing to do, even with the remote gone.
+	if err := os.RemoveAll(bare); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Advance(t.Context(), moved); err != nil {
+		t.Fatalf("advance again: %v", err)
+	}
+	missing := spec
+	missing.WorkspaceID = "wsp_missing"
+	if err := manager.Advance(t.Context(), missing); err == nil {
+		t.Fatal("advanced a checkout that is not there")
+	}
+}
+
+// A swap cut off between its two renames is put back by the next Advance.
+func TestManagerRestoresAnInterruptedSwap(t *testing.T) {
+	manager, root := newTestManager(t, nil)
+	spec := initializeCheckout(t, root)
+	if err := manager.Ensure(t.Context(), spec); err != nil {
+		t.Fatalf("ensure new checkout: %v", err)
+	}
+	target := filepath.Join(root, spec.WorkspaceID)
+	if err := os.MkdirAll(filepath.Join(target+".next", ".commitarium", "documents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target+".next", ".commitarium", "documents", "spec.pdf"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(target, target+".old"); err != nil {
+		t.Fatal(err)
+	}
+	restoreSwap(target, target+".next", target+".old")
+	if head := testGit(t, target, "rev-parse", "HEAD"); head != spec.BaseCommitID {
+		t.Fatalf("HEAD = %s", head)
+	}
+	if _, err := os.Stat(filepath.Join(target, ".commitarium", "documents", "spec.pdf")); err != nil {
+		t.Fatalf("kept files: %v", err)
+	}
+	for _, left := range []string{target + ".next", target + ".old"} {
+		if _, err := os.Lstat(left); !os.IsNotExist(err) {
+			t.Fatalf("%s is left: %v", left, err)
+		}
+	}
+}
