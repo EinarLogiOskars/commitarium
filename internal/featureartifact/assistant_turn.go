@@ -28,6 +28,69 @@ type AssistantTurn struct {
 	// answers (ADR-039), at most MaxAssistantQuestions; the user answers each
 	// once, with an option or in their own words.
 	Questions []AssistantQuestion `json:"questions,omitempty"`
+	// Remember are facts she keeps across chats and sessions, and Forget
+	// the IDs of memories to drop (MAYKA_MEMORY_PLAN.md, Decision 5).
+	Remember []MemoryNote `json:"remember,omitempty"`
+	Forget   []string     `json:"forget,omitempty"`
+}
+
+// MemoryNote is a fact Mayka keeps: a short title, a line of detail, whose
+// it is (MemoryYou for the user's own, across projects; MemoryHere for the
+// chat's project or workspace), and the work order it is about, if any. ID,
+// when set, replaces that memory.
+type MemoryNote struct {
+	ID     string `json:"id,omitempty"`
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+	Scope  string `json:"scope"`
+	About  string `json:"about,omitempty"`
+}
+
+const (
+	MemoryYou  = "you"
+	MemoryHere = "here"
+	// MaxMemoryTitleBytes and MaxMemoryDetailBytes bound one memory, and
+	// maxMemoriesPerTurn what one turn keeps or drops.
+	MaxMemoryTitleBytes  = 160
+	MaxMemoryDetailBytes = 800
+	maxMemoriesPerTurn   = 10
+)
+
+// NormalizeMemories trims memories and keeps those that fit: one without a
+// title, or with an unknown scope, is left out rather than failing the
+// turn, and long text is cut.
+func NormalizeMemories(notes []MemoryNote) []MemoryNote {
+	kept := make([]MemoryNote, 0, min(len(notes), maxMemoriesPerTurn))
+	for _, note := range notes {
+		if len(kept) == maxMemoriesPerTurn {
+			break
+		}
+		note.ID = strings.TrimSpace(note.ID)
+		note.Title = clipText(strings.Join(strings.Fields(note.Title), " "), MaxMemoryTitleBytes)
+		note.Detail = clipText(strings.TrimSpace(note.Detail), MaxMemoryDetailBytes)
+		note.Scope = strings.ToLower(strings.TrimSpace(note.Scope))
+		note.About = strings.TrimSpace(note.About)
+		if note.Scope == "" {
+			note.Scope = MemoryHere
+		}
+		if note.Title == "" || (note.Scope != MemoryYou && note.Scope != MemoryHere) {
+			continue
+		}
+		kept = append(kept, note)
+	}
+	return kept
+}
+
+// clipText cuts text at limit bytes, on a character's start.
+func clipText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := limit - len("…")
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(text[:cut]) + "…"
 }
 
 // AssistantQuestion is a question to the user with the answers the
@@ -526,6 +589,14 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 		return AssistantTurn{}, fmt.Errorf("%w: the assistant's notes are too long", ErrInvalidArtifact)
 	}
 	turn.Questions = NormalizeQuestions(turn.Questions)
+	turn.Remember = NormalizeMemories(turn.Remember)
+	forget := turn.Forget[:0:0]
+	for _, id := range turn.Forget {
+		if id = strings.TrimSpace(id); id != "" && len(forget) < maxMemoriesPerTurn {
+			forget = append(forget, id)
+		}
+	}
+	turn.Forget = forget
 	if len(turn.Actions) > MaxAssistantActions {
 		return AssistantTurn{}, fmt.Errorf("%w: at most %d actions per turn", ErrInvalidArtifact, MaxAssistantActions)
 	}

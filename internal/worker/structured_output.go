@@ -506,6 +506,8 @@ func ResolveStructuredOutput(
 			ChatTitle string                              `json:"chat_title"`
 			Overview  string                              `json:"overview"`
 			Questions []featureartifact.AssistantQuestion `json:"questions"`
+			Remember  []featureartifact.MemoryNote        `json:"remember"`
+			Forget    []string                            `json:"forget"`
 			Plan      *struct {
 				Goal          string                     `json:"goal"`
 				Step          string                     `json:"step"`
@@ -527,7 +529,7 @@ func ResolveStructuredOutput(
 		}
 		turn, err := featureartifact.AssistantTurn{
 			Actions: response.Actions, Notes: response.Notes, ChatTitle: response.ChatTitle, Questions: response.Questions,
-			Overview: response.Overview,
+			Overview: response.Overview, Remember: response.Remember, Forget: response.Forget,
 		}.Normalize()
 		if err != nil {
 			return StructuredOutput{}, invalidStructuredOutput("assistant turn: %v", err)
@@ -759,7 +761,7 @@ func assistantTurnSchema(planning bool) map[string]any {
 	properties := map[string]any{
 		"message": text,
 		"actions": map[string]any{"type": "array", "items": action},
-		"notes":   map[string]any{"type": "string", "description": "Your full notes, replacing the old ones; empty keeps them."},
+		"notes":   map[string]any{"type": "string", "description": "Leave empty: keep lasting facts with remember."},
 		"chat_title": map[string]any{"type": "string", "description": "When Commitarium says this chat has no name yet: " +
 			"a few words saying what it is about. Otherwise empty."},
 		"overview": map[string]any{"type": "string", "description": "In a project's chat, when what the project does or " +
@@ -779,7 +781,28 @@ func assistantTurnSchema(planning bool) map[string]any {
 			[]string{"text", "options", "suggested"},
 		),
 	}
-	required := []string{"message", "actions", "notes", "chat_title", "overview", "questions"}
+	properties["remember"] = map[string]any{
+		"type": "array",
+		"description": "Lasting facts to keep across chats and sessions: a decision and why, a preference, a direction, " +
+			"what was tried and dropped. Only what nothing else records (not work orders, the plan, or the code). " +
+			"Usually empty.",
+		"items": objectSchema(
+			map[string]any{
+				"id":     map[string]any{"type": "string", "description": "A memory's ID to replace it; empty for a new one."},
+				"title":  map[string]any{"type": "string", "description": "The fact in one short line."},
+				"detail": map[string]any{"type": "string", "description": "Why, or what else matters, in a sentence or two; may be empty."},
+				"scope": map[string]any{"type": "string", "enum": []string{featureartifact.MemoryYou, featureartifact.MemoryHere},
+					"description": "you: about the user, across all their projects; here: about this project or workspace."},
+				"about": map[string]any{"type": "string", "description": "The work order ID it concerns, if any; otherwise empty."},
+			},
+			[]string{"id", "title", "detail", "scope", "about"},
+		),
+	}
+	properties["forget"] = map[string]any{
+		"type": "array", "items": text,
+		"description": "IDs of memories that are wrong or no longer hold, to drop. Usually empty.",
+	}
+	required := []string{"message", "actions", "notes", "chat_title", "overview", "questions", "remember", "forget"}
 	if planning {
 		// The keys of both planning checklists (vision.PlanningChecklist and
 		// RoundChecklist), and review.
