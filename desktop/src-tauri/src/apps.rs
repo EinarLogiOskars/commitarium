@@ -93,6 +93,18 @@ fn open_link(app: &AppHandle, url: &Url) {
 /// real app's, or with `preview` its preview's. On a server it is always the
 /// preview, since the real app there is the deployment.
 ///
+/// An app's own address with Commitarium's theme as a hint, as the test
+/// copy's address carries it (AppWindow.tsx): an app built here starts from
+/// it, then keeps a setting of its own. A theme that follows the system is
+/// no hint: the app's page sees the system's itself.
+fn with_theme(mut address: Url, theme: Option<&str>) -> Url {
+    let said = address.query_pairs().any(|(name, _)| name == "theme");
+    if let (Some(theme @ ("light" | "dark")), false) = (theme, said) {
+        address.query_pairs_mut().append_pair("theme", theme);
+    }
+    address
+}
+
 /// It must be async: a synchronous command runs on the main thread, and on
 /// Windows creating a window there deadlocks the event loop (Tauri's
 /// documented WebView2 limitation), leaving a blank window that cannot be
@@ -107,9 +119,10 @@ pub async fn open_app_window(
 ) -> Result<(), String> {
     // A phone's app page has no way to read Commitarium's theme itself.
     #[cfg(mobile)]
-    hold_theme(&app, theme);
-    #[cfg(desktop)]
-    let _ = theme;
+    hold_theme(&app, theme.clone());
+    // One of those pages says nothing: the theme held from before stands.
+    #[cfg(mobile)]
+    let theme = theme.or_else(|| held_theme(&app));
     let mut preview = preview.unwrap_or(false);
     // Waiting: the window shows how far along the app is and opens the real
     // app once it is live, never the preview's test copy in its place.
@@ -126,6 +139,7 @@ pub async fn open_app_window(
         match real.address.filter(|_| real.deployed) {
             Some(address) => {
                 let address = Url::parse(&address).map_err(|e| e.to_string())?;
+                let address = with_theme(address, theme.as_deref());
                 let label = app_window_label(&project_id, false)?;
                 #[cfg(mobile)]
                 let opened = {
@@ -786,6 +800,19 @@ pub async fn open_real_app_in_browser(app: AppHandle, project_id: String) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_at_its_own_address_is_told_a_chosen_theme_only() {
+        let address = || Url::parse("https://plants.example/start?x=1").unwrap();
+        assert_eq!(
+            with_theme(address(), Some("dark")).as_str(),
+            "https://plants.example/start?x=1&theme=dark"
+        );
+        assert_eq!(with_theme(address(), Some("system")), address());
+        assert_eq!(with_theme(address(), None), address());
+        let said = Url::parse("https://plants.example/?theme=light").unwrap();
+        assert_eq!(with_theme(said.clone(), Some("dark")), said);
+    }
 
     #[test]
     fn app_windows_are_named_by_a_valid_project_id_only() {
