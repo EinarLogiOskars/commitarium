@@ -100,7 +100,9 @@ const browserCheckImplement = "When the change is something a user sees in a web
 const sampleDataKeep = "A test copy of the app is told " + SampleDataVariable + "=1, and the app then fills an " +
 	"empty store with made-up sample data; the real app is never told. When the change adds a screen, or a " +
 	"state a screen can be in, make that sample data show it (add the sample data if the app has none yet), " +
-	"with dates worked out from today, and set the variable yourself when you look at the app here. "
+	"with dates worked out from today; in an app with sign-in it belongs to the test accounts. Set the " +
+	"variable in the command's environment when you start the app here to look, never in a compose file or " +
+	"a Dockerfile: Commitarium sets it on a test copy itself. "
 
 // SampleDataVariable is set to 1 in every container of a test copy; the
 // host sets it (preview_compose.rs).

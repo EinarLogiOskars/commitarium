@@ -249,13 +249,17 @@ pub(crate) fn normalize_and_rewrite(
     }
     let model: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("decode normalized project Compose file: {e}"))?;
-    // The development build is only ever a test copy; the real app on the
-    // user's own computer is a preview too, of the production build.
-    let runs_as = match (runs_as, build) {
+    let runs_as = told_as(runs_as, build);
+    validate_and_rewrite_with(checkout, project_id, open, test_accounts, runs_as, model)
+}
+
+/// The development build is only ever a test copy; the real app on the
+/// user's own computer is a preview too, of the production build.
+fn told_as(runs_as: RunsAs, build: Build) -> RunsAs {
+    match (runs_as, build) {
         (RunsAs::Preview, Build::Development) => RunsAs::TestCopy,
         _ => runs_as,
-    };
-    validate_and_rewrite_with(checkout, project_id, open, test_accounts, runs_as, model)
+    }
 }
 
 #[cfg(test)]
@@ -345,6 +349,9 @@ pub(crate) fn validate_and_rewrite_with(
         }
         if runs_as == RunsAs::TestCopy {
             set_environment(service, SAMPLE_DATA)?;
+        } else {
+            // The real app is never told, whatever its own files say.
+            unset_environment(service, SAMPLE_DATA);
         }
         if let Some(test_accounts) = test_accounts {
             mount_test_accounts(service, test_accounts)?;
@@ -754,6 +761,22 @@ fn set_environment(service: &mut Map<String, Value>, name: &str) -> Result<(), S
     Ok(())
 }
 
+/// Takes a variable out of a service's environment, in either form Compose
+/// writes it.
+fn unset_environment(service: &mut Map<String, Value>, name: &str) {
+    match service.get_mut("environment") {
+        Some(Value::Object(environment)) => {
+            environment.remove(name);
+        }
+        Some(Value::Array(entries)) => entries.retain(|entry| {
+            entry
+                .as_str()
+                .is_none_or(|entry| entry.split_once('=').map_or(entry, |(key, _)| key) != name)
+        }),
+        _ => {}
+    }
+}
+
 /// Mounts the preview's test logins read-only at `TEST_ACCOUNTS_TARGET` and
 /// names them in `COMMITARIUM_TEST_ACCOUNTS`, after the app's own mounts
 /// were validated. A mount of the app's at the same place gives way.
@@ -1154,13 +1177,20 @@ mod tests {
                 service: "web".into(),
                 port: 5173,
             };
+            // The app's own files ask for it in both forms Compose writes.
+            let mut stack = full_stack(root.path());
+            stack["services"]["web"]["environment"] = json!({SAMPLE_DATA: "1"});
+            stack["services"]["api"]["environment"]
+                .as_object_mut()
+                .unwrap()
+                .insert(SAMPLE_DATA.into(), json!("1"));
             let prepared = validate_and_rewrite_with(
                 root.path(),
                 "prj_test",
                 Some(&open),
                 None,
                 runs_as,
-                full_stack(root.path()),
+                stack,
             )
             .unwrap();
             ["web", "api", "db"].map(|name| {
@@ -1173,6 +1203,23 @@ mod tests {
         // The real app on the user's own computer is a preview too.
         assert_eq!(told(RunsAs::Preview), [None, None, None]);
         assert_eq!(told(RunsAs::Deployment), [None, None, None]);
+    }
+
+    #[test]
+    fn only_a_preview_of_the_development_build_is_a_test_copy() {
+        assert_eq!(
+            told_as(RunsAs::Preview, Build::Development),
+            RunsAs::TestCopy
+        );
+        assert_eq!(told_as(RunsAs::Preview, Build::Production), RunsAs::Preview);
+        assert_eq!(
+            told_as(RunsAs::Deployment, Build::Production),
+            RunsAs::Deployment
+        );
+        assert_eq!(
+            told_as(RunsAs::Deployment, Build::Development),
+            RunsAs::Deployment
+        );
     }
 
     #[test]
