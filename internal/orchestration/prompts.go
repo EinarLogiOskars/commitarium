@@ -116,7 +116,7 @@ const SampleDataVariable = "COMMITARIUM_SAMPLE_DATA"
 
 const browserCheckReview = "When the change is something a user sees in a web app, check what the plan " +
 	"promised in a browser: " + browserCheckHow + "When the project has a design brief (" +
-	featureartifact.DesignBriefPath + "), hold the screens the change touches to it, " + lookWidths + ": a " +
+	featureartifact.DesignBriefPath + "), hold the screens the change touches to it, " + lookWidths + ". A " +
 	"screen that goes against the brief (another palette or type, emoji where it names an icon set, parts " +
 	"that overlap or are cut off) is a defect, not polish. Say in the review what you checked; a check that " +
 	"could not run is a non-blocking note, never a reason to withhold approval. "

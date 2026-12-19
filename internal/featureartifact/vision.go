@@ -47,7 +47,7 @@ const DesignBrief = "the direction in a few sentences (what the app should feel 
 // at them (APP_DESIGN_PLAN.md, Part B.9).
 const WhereUsed = "where it is used: on a phone, on a computer, or both, which is the answer when " +
 	"nothing says otherwise, and which parts are mainly for which when they differ (logging on the phone, " +
-	"reports at a desk); a tablet, or another screen, only once the user has named it"
+	"reports at a desk), with a tablet or another screen only once the user has named it"
 
 // WidePlan is how a build plan orders its items so most of them can be
 // built at the same time (ADR-037): the shared foundation first, then
