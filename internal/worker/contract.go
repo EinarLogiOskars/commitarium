@@ -35,10 +35,16 @@ type SessionRequest struct {
 	Role      Role
 	Model     string
 	// Effort is the turn's reasoning effort; empty keeps the model's default.
-	Effort          string
-	Instructions    string
-	OutputContract  OutputContract
-	WorkspaceAccess WorkspaceAccess
+	Effort       string
+	Instructions string
+	// SystemPrompt is added to the provider's system prompt, sent with
+	// every call apart from the conversation; empty adds none.
+	SystemPrompt string
+	// NoProviderMemory keeps the provider's own memory and project
+	// instruction files out of the session.
+	NoProviderMemory bool
+	OutputContract   OutputContract
+	WorkspaceAccess  WorkspaceAccess
 	// Web lets the turn search and read the web without asking.
 	Web bool
 	// Tools gives the turn Mayka's act tool, ActToolPath, which reads its
@@ -551,6 +557,8 @@ func (request SessionRequest) Equal(other SessionRequest) bool {
 		request.FeatureID == other.FeatureID &&
 		request.Role == other.Role &&
 		request.Instructions == other.Instructions &&
+		request.SystemPrompt == other.SystemPrompt &&
+		request.NoProviderMemory == other.NoProviderMemory &&
 		request.OutputContract == other.OutputContract &&
 		request.LaunchEnvironment.Equal(other.LaunchEnvironment)
 }

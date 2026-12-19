@@ -198,6 +198,9 @@ func (request PutAttemptRequest) Validate(identity MutationIdentity) error {
 	if err := validateRequiredText("instructions", request.Instructions, MaxInstructionsBytes); err != nil {
 		return err
 	}
+	if len(request.SystemPrompt) > MaxSystemPromptBytes {
+		return invalid("system prompt exceeds %d bytes", MaxSystemPromptBytes)
+	}
 	if !runTokenPattern.MatchString(request.RunToken) {
 		return invalid("run token must be a hex string")
 	}

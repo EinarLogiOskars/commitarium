@@ -1265,3 +1265,24 @@ func TestCodexToolTurnsGetTheActTool(t *testing.T) {
 		t.Fatalf("a turn without tools got config: %s", encoded)
 	}
 }
+
+// Mayka's thread leaves out Codex's own memory and AGENTS.md files, and gets
+// her system prompt as developer instructions (MAYKA_MEMORY_PLAN.md).
+func TestCodexKeepsItsOwnMemoryOutOfMaykasThread(t *testing.T) {
+	config := threadConfig(worker.SessionRequest{Tools: true, NoProviderMemory: true})
+	if config["features.memories"] != false || config["memories.use_memories"] != false ||
+		config["memories.generate_memories"] != false || config["project_doc_max_bytes"] != 0 ||
+		config["mcp_servers.commitarium.command"] != worker.ActToolPath {
+		t.Fatalf("config = %v", config)
+	}
+	if config := threadConfig(worker.SessionRequest{}); config != nil {
+		t.Fatalf("another turn got config: %v", config)
+	}
+	encoded, _ := json.Marshal(threadParams{DeveloperInstructions: "Be Mayka."})
+	if !strings.Contains(string(encoded), `"developerInstructions":"Be Mayka."`) {
+		t.Fatalf("params = %s", encoded)
+	}
+	if encoded, _ := json.Marshal(threadParams{}); strings.Contains(string(encoded), "developerInstructions") {
+		t.Fatalf("empty developer instructions were sent: %s", encoded)
+	}
+}

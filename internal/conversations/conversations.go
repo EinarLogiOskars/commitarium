@@ -342,6 +342,11 @@ type record struct {
 	Retry *turnRetry `json:"retry,omitempty"`
 	// Acted is what the running turn did with her tool (act.go).
 	Acted *actedTurn `json:"acted,omitempty"`
+	// StateSeen is the state as the provider session last saw it, whole,
+	// for the next turn to show only what changed; StatePending is what the
+	// running turn shows, seen once it completes (state_changes.go).
+	StateSeen    *stateSeen `json:"state_seen,omitempty"`
+	StatePending *stateSeen `json:"state_pending,omitempty"`
 	// Archived, CreatedAt, and UsedAt are the chat's place in the scope's
 	// list (chats.go).
 	Archived  bool      `json:"-"`

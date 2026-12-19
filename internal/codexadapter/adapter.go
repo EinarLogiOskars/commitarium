@@ -167,6 +167,9 @@ type threadParams struct {
 	ApprovalPolicy string `json:"approvalPolicy"`
 	Sandbox        string `json:"sandbox"`
 	ServiceName    string `json:"serviceName,omitempty"`
+	// DeveloperInstructions are added to Codex's instructions for the
+	// thread's turns (the system prompt).
+	DeveloperInstructions string `json:"developerInstructions,omitempty"`
 	// Config overrides Codex's config for the thread, as -c does.
 	Config map[string]any `json:"config,omitempty"`
 }
@@ -406,7 +409,11 @@ func (adapter *Adapter) launch(
 		ApprovalPolicy: adapter.approvalPolicy,
 		Sandbox:        adapter.sandboxFor(request.WorkspaceAccess),
 		ServiceName:    "commitarium",
-		Config:         toolConfig(request),
+		Config:         threadConfig(request),
+	}
+	if request.SystemPrompt != "" {
+		// Sent on resume too, so it holds however the thread was compacted.
+		params.DeveloperInstructions = request.SystemPrompt
 	}
 	if resumeThreadID != "" {
 		method = "thread/resume"
@@ -471,6 +478,23 @@ func (adapter *Adapter) launch(
 	}
 	providerSession.start(turnID)
 	return providerSession, nil
+}
+
+// threadConfig is the thread's config: Mayka's act tool, and Codex's own
+// memory and AGENTS.md files left out when Commitarium keeps the memory
+// (MAYKA_MEMORY_PLAN.md, Decision 2).
+func threadConfig(request worker.SessionRequest) map[string]any {
+	config := toolConfig(request)
+	if request.NoProviderMemory {
+		if config == nil {
+			config = map[string]any{}
+		}
+		config["features.memories"] = false
+		config["memories.use_memories"] = false
+		config["memories.generate_memories"] = false
+		config["project_doc_max_bytes"] = 0
+	}
+	return config
 }
 
 // toolConfig gives Mayka's turn her act tool: an MCP server Codex starts

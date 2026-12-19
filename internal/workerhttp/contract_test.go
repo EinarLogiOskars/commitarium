@@ -82,6 +82,15 @@ func TestPutAttemptRequestValidate(t *testing.T) {
 	if err := start.Validate(identity); err != nil {
 		t.Fatalf("validate start request: %v", err)
 	}
+	withSystem := start
+	withSystem.SystemPrompt = strings.Repeat("s", MaxSystemPromptBytes)
+	if err := withSystem.Validate(identity); err != nil {
+		t.Fatalf("validate a full system prompt: %v", err)
+	}
+	withSystem.SystemPrompt += "s"
+	if err := withSystem.Validate(identity); err == nil {
+		t.Fatal("an oversized system prompt was accepted")
+	}
 	readiness := start
 	readiness.Assignment.Role = RoleLead
 	readiness.OutputContract = OutputContractImplementationReadiness
