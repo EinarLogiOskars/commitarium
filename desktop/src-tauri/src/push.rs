@@ -22,12 +22,12 @@ static TAP: Mutex<Option<Tap>> = Mutex::new(None);
 /// notifying, and while it is the one shown the app makes none of its own.
 static REGISTERED: Mutex<Option<String>> = Mutex::new(None);
 
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(mobile), allow(dead_code))]
 const TAPPED: &str = "push-tap";
 const CHANGED: &str = "push-registered";
 
 /// A notification was tapped.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(mobile), allow(dead_code))]
 pub(crate) fn tapped(app: &AppHandle, tap: Tap) {
     if tap.project_id.is_empty() {
         return;
@@ -37,7 +37,7 @@ pub(crate) fn tapped(app: &AppHandle, tap: Tap) {
 }
 
 /// The system gave this phone a token: leave it with the server shown.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(mobile), allow(dead_code))]
 pub(crate) fn token(app: &AppHandle, platform: &'static str, token: String, sandbox: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -73,12 +73,20 @@ fn shown_is_registered(app: &AppHandle) -> bool {
 }
 
 /// Asks the system for a push token; the server has it a moment later.
-/// Refused where there is no push: a computer notifies by itself.
+/// Refused where there is no push: a computer notifies by itself, and so
+/// does an Android build that names no Firebase project.
 #[tauri::command]
-pub fn push_register(app: AppHandle) -> Result<(), String> {
+pub async fn push_register(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    return crate::push_ios::register(&app);
-    #[cfg(not(target_os = "ios"))]
+    {
+        crate::push_ios::register(&app)
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        crate::push_android::register().await
+    }
+    #[cfg(desktop)]
     {
         let _ = app;
         Err("push notifications are not available here".into())
@@ -89,6 +97,8 @@ pub fn push_register(app: AppHandle) -> Result<(), String> {
 /// notifications are off, since the server may hold one from an earlier run.
 #[tauri::command]
 pub async fn push_unregister(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    crate::push_android::stop();
     crate::remote::push_token(&app, None).await?;
     registered(&app, None);
     Ok(())
