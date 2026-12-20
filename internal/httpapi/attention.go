@@ -200,7 +200,16 @@ func (api *API) attentionForFeature(
 	}
 
 	if request, ok := environmentsByRun[currentRun.ID]; ok {
-		return []attentionItem{environmentAttention(base, request)}, nil, nil
+		item := environmentAttention(base, request)
+		if item.Kind != "environment_approval" {
+			return []attentionItem{item}, nil, nil
+		}
+		// Asked for under autopilot, it is Mayka's to look at first.
+		quieted, err := api.autopilotAttention(ctx, item, currentRun, currentProject.App)
+		if err != nil {
+			return nil, nil, err
+		}
+		return []attentionItem{quieted}, nil, nil
 	}
 	if currentRun.Status == execution.RunStatusFailed {
 		base.ID = "run_failed:" + currentRun.ID
@@ -313,8 +322,10 @@ type runStateSince interface {
 	RunStateSince(ctx context.Context, runID string) (time.Time, error)
 }
 
-// autopilotAttention quiets a blocked or failed run, or one at its first
-// round limit, that autopilot is still on: the assistant is finding out why and continuing it. The item is not
+// autopilotAttention quiets a wait that autopilot is still on (a blocked or
+// failed run, one at its first round limit, a question, a plan to approve,
+// an environment change asked for): the assistant is looking at it and
+// continuing the work. The item is not
 // actionable and has its own kind and ID, so the inbox asks the user, and the
 // desktop notifies, only once autopilot gives up. Should autopilot still be
 // on it autopilotStallAfter after the run blocked, the item becomes an
@@ -349,8 +360,7 @@ func (api *API) autopilotAttention(
 			"Check in with Mayka to decide."
 		return item, nil
 	}
-	if api.conversations == nil || (item.Kind != "blocker" && item.Kind != "run_failed" &&
-		item.Kind != string(execution.RunWaitKindRoundCap)) {
+	if api.conversations == nil || !autopilotLooksFirst(item.Kind) {
 		return item, nil
 	}
 	blockedAt, err := api.runBlockedAt(ctx, run)
@@ -387,6 +397,22 @@ func (api *API) autopilotAttention(
 	item.Actionable = false
 	item.Title = "Autopilot is handling this"
 	return item, nil
+}
+
+// autopilotLooksFirst reports whether a wait of this kind is one Mayka
+// hears of and may settle herself where autopilot is on the work: a stop, a
+// question, a plan to approve, an environment change asked for. A merge
+// that waits for approval is the user's by the project's own setting, and a
+// pause is the user's doing.
+func autopilotLooksFirst(kind string) bool {
+	switch kind {
+	case "blocker", "run_failed", "environment_approval",
+		string(execution.RunWaitKindRoundCap),
+		string(execution.RunWaitKindClarification),
+		string(execution.RunWaitKindPhaseCheckpoint):
+		return true
+	}
+	return false
 }
 
 // Notification categories for attention items. Quiet kinds are ordinary

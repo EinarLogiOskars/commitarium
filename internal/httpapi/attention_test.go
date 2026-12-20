@@ -409,6 +409,46 @@ func TestAttentionQuietsABlockerAutopilotIsHandling(t *testing.T) {
 	}
 }
 
+// A question, or a plan to approve, on work autopilot is on is Mayka's to
+// look at first: the user hears of it only once she leaves it to them.
+func TestAttentionQuietsAQuestionAutopilotIsHandling(t *testing.T) {
+	now := time.Now().UTC()
+	for _, wait := range []execution.RunWaitKind{
+		execution.RunWaitKindClarification, execution.RunWaitKindPhaseCheckpoint,
+	} {
+		for _, handling := range []bool{true, false} {
+			projects := &recordingProjectService{listResult: []project.Project{{ID: "prj_one", Name: "One"}}}
+			features := &recordingFeatureService{listResult: []feature.Feature{{
+				ID: "fea_one", ProjectID: "prj_one", Title: "Polish mobile", State: feature.StateImplementing,
+			}}}
+			executions := &recordingExecutionService{runs: []execution.Run{{
+				ID: "run_one", FeatureID: "fea_one", Status: execution.RunStatusWaitingForUser,
+				WaitKind: wait, Reason: "Which of the two?", StartedAt: now, UpdatedAt: now,
+			}}}
+			stub := &conversationStub{handling: map[string]bool{"fea_one": handling}}
+			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(
+				projects, features, nil, executions, nil, nil, nil, nil, nil, nil, nil, nil, stub,
+			)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/attention", nil))
+			var response attentionResponse
+			if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+				t.Fatalf("decode attention response: %v", err)
+			}
+			if len(response.Items) != 1 {
+				t.Fatalf("%s handling=%t: items = %+v", wait, handling, response.Items)
+			}
+			item := response.Items[0]
+			if handling && (item.Kind != "autopilot_handling" || item.Notify != notifyQuiet || item.Actionable) {
+				t.Fatalf("%s: autopilot is on it, yet item = %+v", wait, item)
+			}
+			if !handling && (item.Kind != string(wait) || item.Notify != notifyAttention || !item.Actionable) {
+				t.Fatalf("%s: it is the user's, yet item = %+v", wait, item)
+			}
+		}
+	}
+}
+
 // stateSinceExecutions keeps when its runs blocked, apart from updated_at.
 type stateSinceExecutions struct {
 	*recordingExecutionService
