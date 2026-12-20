@@ -157,3 +157,9 @@
 .pairline ~ input {
   width: min(100%, 320px);
 }
+
+/* Under the buttons, on a line of its own. */
+.boot__ways-problem {
+  flex-basis: 100%;
+  text-align: center;
+}
