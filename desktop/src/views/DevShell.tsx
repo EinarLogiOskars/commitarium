@@ -184,8 +184,14 @@ export function DevShell({
   /** Closes the phone's sidebar once something in it was chosen. */
   onCloseDrawer?: () => void;
 }) {
+  // A chat asked for as the shell opens is where it opens: selecting it a
+  // moment later would fight the project the window reports back.
   const [selection, setSelection] = useState<Selection>(() =>
-    focusProject ? { scope: focusProject } : readSelection(),
+    openChat
+      ? { scope: openChat.scope, chat: openChat.chat }
+      : focusProject
+        ? { scope: focusProject }
+        : readSelection(),
   );
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   // The chat the scope's own routes answered, for a selection without one.
@@ -554,7 +560,8 @@ export function DevShell({
     [selection.scope],
   );
   const currentChat = selection.chat ?? shownChat ?? undefined;
-  const chatShown = !page && currentChat ? `${selection.scope}/${currentChat}` : null;
+  const chatShown =
+    !page && !showProjects && currentChat ? `${selection.scope}/${currentChat}` : null;
   useEffect(() => {
     onChatShown(chatShown);
     return () => onChatShown(null);

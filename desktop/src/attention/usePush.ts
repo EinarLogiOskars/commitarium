@@ -72,9 +72,13 @@ export function usePush({
   // What is on screen gets no push of its own while the app is in front.
   const seen = shown.join("\n");
   useEffect(() => {
-    if (!phone || !registered) return;
+    if (!phone) return;
+    // Nothing for a server that does not notify this phone: what was on
+    // screen at another must not hide that one's news.
     const tell = () =>
-      void pushOnScreen(document.hidden || !seen ? [] : seen.split("\n")).catch(() => {});
+      void pushOnScreen(document.hidden || !registered || !seen ? [] : seen.split("\n")).catch(
+        () => {},
+      );
     tell();
     document.addEventListener("visibilitychange", tell);
     return () => document.removeEventListener("visibilitychange", tell);
@@ -91,14 +95,38 @@ async function followTap(follow: (tap: PushTap) => void) {
   if (waiting.server) {
     const known = await places();
     if (known.active !== waiting.server) {
-      if (known.servers.some((server) => server.fingerprint === waiting.server)) {
+      // Tried once: a server that cannot be reached from here would
+      // otherwise be switched to again each time the user leaves it.
+      const tried = switchTried(waiting);
+      if (!tried && known.servers.some((server) => server.fingerprint === waiting.server)) {
+        markSwitchTried(waiting);
         return showPlace(waiting.server);
       }
-      // From a server this phone no longer knows: nowhere to go.
+      // From a server this phone no longer knows, or cannot reach: nowhere
+      // to go.
       await pushTakeTap();
       return;
     }
   }
   const tap = await pushTakeTap();
   if (tap) follow(tap);
+}
+
+const SWITCH_TRIED_KEY = "commitarium.push-tap-switch";
+const tapKey = (tap: PushTap) => [tap.server, tap.project_id, tap.feature_id].join("/");
+
+function switchTried(tap: PushTap): boolean {
+  try {
+    return sessionStorage.getItem(SWITCH_TRIED_KEY) === tapKey(tap);
+  } catch {
+    return true;
+  }
+}
+
+function markSwitchTried(tap: PushTap) {
+  try {
+    sessionStorage.setItem(SWITCH_TRIED_KEY, tapKey(tap));
+  } catch {
+    // switchTried then answers true, and the tap is dropped.
+  }
 }

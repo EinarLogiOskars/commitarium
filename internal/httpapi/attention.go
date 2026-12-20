@@ -102,13 +102,16 @@ func (api *API) collectAttention(ctx context.Context) ([]attentionItem, []runnin
 			if err != nil {
 				return nil, nil, err
 			}
-			if chats, ok := api.conversations.(workOrderChats); ok && len(featureItems) > 0 {
+			// Only for what notifies: a tapped notification is what opens it.
+			for index := range featureItems {
+				chats, ok := api.conversations.(workOrderChats)
+				if !ok || featureItems[index].Notify == notifyQuiet {
+					continue
+				}
 				if chatOf == nil {
 					chatOf = chats.WorkOrderChats(ctx, currentProject.ID)
 				}
-				for index := range featureItems {
-					featureItems[index].ChatScope, featureItems[index].ChatID = chatOf(currentFeature.ID)
-				}
+				featureItems[index].ChatScope, featureItems[index].ChatID = chatOf(currentFeature.ID)
 			}
 			items = append(items, featureItems...)
 			if runningWork != nil {

@@ -226,6 +226,12 @@ function App() {
   } | null>(null);
   const [chatShown, setChatShown] = useState<string | null>(null);
   const clearChatTarget = useCallback(() => setChatTarget(null), []);
+  // Outside Developer mode the drawer shows the asked-for chat until it is
+  // closed; after that a project shows its most recently used chat again.
+  const drawerOpen = layout.assistantOpen;
+  useEffect(() => {
+    if (!drawerOpen) setChatTarget((target) => (target && !devMode ? null : target));
+  }, [drawerOpen, devMode]);
   const pushed = usePush({
     phone,
     enabled: desktop.settings.notifications_enabled,
