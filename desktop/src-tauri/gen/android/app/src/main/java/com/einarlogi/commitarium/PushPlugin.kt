@@ -100,9 +100,4 @@ class PushPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject(error.message ?: "Firebase gave no token")
         }
     }
-
-    /** A tap with the app already running. */
-    override fun onNewIntent(intent: Intent) {
-        opened(intent)
-    }
 }
