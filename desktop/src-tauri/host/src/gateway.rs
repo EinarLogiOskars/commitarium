@@ -374,6 +374,9 @@ impl Gateway {
                 self.push.forget(device);
                 plain(StatusCode::NO_CONTENT)
             }
+            // A server that sends nothing says so, and the phone goes on
+            // notifying by itself.
+            Method::PUT if !self.push.sends() => plain(StatusCode::NOT_FOUND),
             Method::PUT => {
                 let Ok(body) = Limited::new(request.into_body(), MAX_PAIRING_BODY)
                     .collect()

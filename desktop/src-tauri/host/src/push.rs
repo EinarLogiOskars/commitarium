@@ -135,6 +135,11 @@ impl Push {
         }
     }
 
+    /// Whether there is a relay to send through.
+    pub fn sends(&self) -> bool {
+        self.relay.is_some()
+    }
+
     pub fn has(&self, device: &str) -> bool {
         self.targets
             .lock()

@@ -1315,3 +1315,20 @@ export const webviewSnapshotSupported = (): Promise<boolean> =>
  * permission. */
 export const webviewSnapshot = async (): Promise<Blob> =>
   new Blob([await invoke<ArrayBuffer>("webview_snapshot")], { type: "image/png" });
+
+/** Push notifications on a phone (PUSH_PLAN.md). The phone asks its system
+ * for a token and leaves it with the server shown, which then notifies. */
+export const pushRegister = (): Promise<void> => invoke("push_register");
+export const pushUnregister = (): Promise<void> => invoke("push_unregister");
+/** Whether the server shown notifies this phone, so the app makes none. */
+export const pushRegistered = (): Promise<boolean> => invoke("push_registered");
+export const onPushRegistered = (handler: (registered: boolean) => void): Promise<UnlistenFn> =>
+  listen<boolean>("push-registered", (event) => handler(event.payload));
+/** Where a tapped notification leads; taken once. */
+export interface PushTap {
+  project_id: string;
+  feature_id: string;
+}
+export const pushTakeTap = (): Promise<PushTap | null> => invoke("push_take_tap");
+export const onPushTap = (handler: () => void): Promise<UnlistenFn> =>
+  listen("push-tap", () => handler());
