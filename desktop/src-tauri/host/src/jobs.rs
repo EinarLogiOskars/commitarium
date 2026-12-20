@@ -188,17 +188,14 @@ async fn pending<T: for<'de> Deserialize<'de>>(
     coordinator_json(response, name).await
 }
 
-/// The environment changes to ask for, until the coordinator hands each to
-/// one run: approved, or provisioning for no request this run provisions,
-/// which the coordinator then fails as left by an earlier run.
 /// Tells the paired phones what newly needs the user, once (PUSH_PLAN.md).
 fn notify_phones(shared: &Arc<Shared>, attention: &Attention) {
-    let Some(push) = shared.push() else {
+    let Some((push, paired)) = shared.push() else {
         return;
     };
     let fresh = push.unannounced(notices(attention));
     if !fresh.is_empty() {
-        thread::spawn(move || block_on(push.deliver(&fresh)));
+        thread::spawn(move || block_on(push.deliver(&fresh, &paired)));
     }
 }
 
@@ -219,6 +216,9 @@ fn notices(attention: &Attention) -> Vec<Notice> {
         .collect()
 }
 
+/// The environment changes to ask for, until the coordinator hands each to
+/// one run: approved, or provisioning for no request this run provisions,
+/// which the coordinator then fails as left by an earlier run.
 fn environment_changes(
     attention: &Attention,
     provisioning: &Mutex<HashSet<String>>,

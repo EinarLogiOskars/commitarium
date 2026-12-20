@@ -36,19 +36,22 @@ pub struct Target {
 }
 
 impl Target {
+    /// What the relay takes: an Apple token is 64 to 200 hexadecimal
+    /// characters, a Google one at least 20 of its own alphabet. Anything
+    /// else it would refuse on every notification.
     fn valid(&self) -> bool {
-        let token_ok = !self.token.is_empty()
-            && self.token.len() <= MAX_TOKEN
-            && self
-                .token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(&b));
-        token_ok
-            && match self.platform.as_str() {
-                "apns" => true,
-                "fcm" => !self.sandbox,
-                _ => false,
+        let token = self.token.as_bytes();
+        match self.platform.as_str() {
+            "apns" => (64..=200).contains(&token.len()) && token.iter().all(u8::is_ascii_hexdigit),
+            "fcm" => {
+                !self.sandbox
+                    && (20..=MAX_TOKEN).contains(&token.len())
+                    && token
+                        .iter()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(b))
             }
+            _ => false,
+        }
     }
 }
 
@@ -147,10 +150,11 @@ impl Push {
         let first = ledger.is_none();
         let known = ledger.get_or_insert_with(Vec::new);
         let seen: HashSet<&str> = known.iter().map(String::as_str).collect();
+        let mut present: HashSet<&str> = HashSet::new();
         let mut fresh: Vec<Notice> = Vec::new();
-        for notice in current {
-            if !seen.contains(notice.id.as_str()) && fresh.iter().all(|n| n.id != notice.id) {
-                fresh.push(notice);
+        for notice in &current {
+            if present.insert(notice.id.as_str()) && !seen.contains(notice.id.as_str()) {
+                fresh.push(notice.clone());
             }
         }
         if fresh.is_empty() && !first {
@@ -158,7 +162,21 @@ impl Push {
         }
         known.extend(fresh.iter().map(|notice| notice.id.clone()));
         if known.len() > MAX_LEDGER {
-            known.drain(..known.len() - MAX_LEDGER);
+            // What is still in the list is never forgotten, or it would be
+            // announced again; the oldest of the rest goes.
+            let mut over = known.len() - MAX_LEDGER;
+            let kept: Vec<String> = known
+                .iter()
+                .filter(|id| {
+                    if over > 0 && !present.contains(id.as_str()) {
+                        over -= 1;
+                        return false;
+                    }
+                    true
+                })
+                .cloned()
+                .collect();
+            *known = kept;
         }
         write(&self.dir.join(LEDGER_FILE), &*known);
         if first {
@@ -167,20 +185,23 @@ impl Push {
         fresh
     }
 
-    /// Sends each notice to every phone. A phone whose token no longer works
-    /// is forgotten; anything else that goes wrong is logged and let go, since
-    /// the app shows what is waiting when it is opened.
-    pub async fn deliver(&self, notices: &[Notice]) {
+    /// Sends each notice to every phone among the `paired` devices. A phone
+    /// whose token no longer works is forgotten, and so is one that is no
+    /// longer paired; anything else that goes wrong is logged and let go,
+    /// since the app shows what is waiting when it is opened.
+    pub async fn deliver(&self, notices: &[Notice], paired: &[String]) {
         let Some(relay) = &self.relay else {
             return;
         };
-        let targets: Vec<Target> = self
-            .targets
-            .lock()
-            .expect("push targets stay usable")
-            .values()
-            .cloned()
-            .collect();
+        let targets: Vec<Target> = {
+            let mut targets = self.targets.lock().expect("push targets stay usable");
+            let before = targets.len();
+            targets.retain(|device, _| paired.contains(device));
+            if targets.len() != before {
+                write(&self.dir.join(TARGETS_FILE), &*targets);
+            }
+            targets.values().cloned().collect()
+        };
         for notice in notices {
             let title = clamp(&notice.title, MAX_TITLE);
             let body = clamp(&notice.body, MAX_BODY);
@@ -340,8 +361,9 @@ mod tests {
     fn a_phone_registers_moves_and_leaves() {
         let dir = dir("targets");
         let push = Push::with_relay(&dir, None);
-        assert!(push.register("one", apns("abc123")));
+        assert!(push.register("one", apns(&"ab".repeat(32))));
         assert!(!push.register("one", apns("not a token")));
+        assert!(!push.register("one", apns("ab12cd34")));
         assert!(!push.register(
             "one",
             Target {
@@ -351,11 +373,79 @@ mod tests {
             }
         ));
         // The same phone paired again is one phone.
-        assert!(push.register("two", apns("abc123")));
+        assert!(push.register("two", apns(&"ab".repeat(32))));
         assert!(!push.has("one") && push.has("two"));
         assert!(Push::with_relay(&dir, None).has("two"));
         push.forget("two");
         assert!(!Push::with_relay(&dir, None).has("two"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_is_still_listed_is_never_forgotten() {
+        let dir = dir("cap");
+        let push = Push::with_relay(&dir, None);
+        assert!(push.unannounced(vec![notice("stays")]).is_empty());
+        for index in 0..MAX_LEDGER + 10 {
+            let fresh = push.unannounced(vec![notice("stays"), notice(&format!("n{index}"))]);
+            assert_eq!(fresh.len(), 1, "look {index}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A relay that answers every push with `status` and hands back what it
+    /// was sent.
+    fn relay(status: u16) -> (String, std::sync::mpsc::Receiver<serde_json::Value>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.server_addr());
+        let (sender, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                let _ = sender.send(serde_json::json!({
+                    "path": request.url(),
+                    "body": serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default(),
+                }));
+                let _ = request.respond(tiny_http::Response::empty(status));
+            }
+        });
+        (address, received)
+    }
+
+    #[tokio::test]
+    async fn a_notice_reaches_each_paired_phone_through_the_relay() {
+        let dir = dir("deliver");
+        let (address, received) = relay(200);
+        let push = Push::with_relay(&dir, Some(address));
+        let token = "ab".repeat(32);
+        assert!(push.register("one", apns(&token)));
+        assert!(push.register("gone", apns(&"cd".repeat(32))));
+        push.deliver(&[notice("a")], &["one".to_string()]).await;
+        let sent = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(sent["path"], PUSH_PATH);
+        assert_eq!(
+            sent["body"],
+            serde_json::json!({
+                "platform": "apns", "token": token,
+                "title": "Review is waiting", "body": "Editor",
+                "data": { "event_id": "a", "kind": "attention", "project_id": "prj_1", "feature_id": "fea_1" },
+            })
+        );
+        // The device that is no longer paired got nothing and is forgotten.
+        assert!(received.try_recv().is_err());
+        assert!(push.has("one") && !push.has("gone"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_token_the_relay_calls_gone_is_forgotten() {
+        let dir = dir("gone");
+        let (address, _received) = relay(410);
+        let push = Push::with_relay(&dir, Some(address));
+        assert!(push.register("one", apns(&"ab".repeat(32))));
+        push.deliver(&[notice("a")], &["one".to_string()]).await;
+        assert!(!push.has("one"));
         let _ = fs::remove_dir_all(dir);
     }
 

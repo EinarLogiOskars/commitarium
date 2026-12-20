@@ -510,7 +510,7 @@ async fn a_paired_phone_leaves_its_push_token_and_takes_it_back() {
 
     let taken = client
         .put(fixture.url("/push/token"))
-        .json(&serde_json::json!({ "platform": "apns", "token": "ab12cd34", "sandbox": true }))
+        .json(&serde_json::json!({ "platform": "apns", "token": "ab12cd34".repeat(8), "sandbox": true }))
         .send()
         .await
         .unwrap();
@@ -533,7 +533,7 @@ async fn a_revoked_phone_gets_no_more_push() {
     let fingerprint = device.fingerprint().unwrap();
     client
         .put(fixture.url("/push/token"))
-        .json(&serde_json::json!({ "platform": "fcm", "token": "token-of-a-phone" }))
+        .json(&serde_json::json!({ "platform": "fcm", "token": "token-of-a-phone-long-enough" }))
         .send()
         .await
         .unwrap();
