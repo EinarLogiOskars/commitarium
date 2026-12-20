@@ -617,6 +617,7 @@ export function ChatView({
   // On a call what the user says is sent as it is heard, and her reply is
   // said as it is written (src/voice).
   const call = useCall(
+    targetKey,
     conversation,
     useCallback(
       async (text: string) =>

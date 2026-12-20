@@ -32,6 +32,8 @@ const DENIED =
 let canCall: boolean | null = null;
 
 export function useCall(
+  /** The chat on screen; a call belongs to the chat it started in. */
+  chat: string,
   conversation: Conversation | null,
   /** Sends what the user said to this chat. */
   send: (text: string) => Promise<void>,
@@ -169,12 +171,18 @@ export function useCall(
     over();
   }, [over]);
 
-  // Leaving the chat ends the call.
+  // A call belongs to its chat: leaving the chat, or showing another in its
+  // place, ends it rather than carrying it into a conversation it was not
+  // part of.
+  const endRef = useRef(end);
+  endRef.current = end;
+  const onRef = useRef(on);
+  onRef.current = on;
   useEffect(
     () => () => {
-      if (on) void voiceStop();
+      if (onRef.current) endRef.current();
     },
-    [on],
+    [chat],
   );
 
   const state: CallState = !on
