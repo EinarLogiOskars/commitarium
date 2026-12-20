@@ -170,6 +170,8 @@ type Message struct {
 	Text string `json:"text"`
 	// Attachments name the scope's documents the user attached to it.
 	Attachments []string `json:"attachments,omitempty"`
+	// Spoken marks a user's message said aloud on a call (voice.go).
+	Spoken bool `json:"spoken,omitempty"`
 	// Outputs name the files a helper made, on the event that hands them
 	// back (task.go).
 	Outputs []string `json:"outputs,omitempty"`

@@ -33,6 +33,9 @@ mod remote;
 mod snapshot;
 mod store;
 mod updater;
+mod voice;
+#[cfg(target_os = "ios")]
+mod voice_ios;
 
 use tauri::Manager;
 
@@ -142,6 +145,11 @@ pub fn run() {
             push::push_take_tap,
             push::push_peek_tap,
             push::push_on_screen,
+            voice::voice_available,
+            voice::voice_start,
+            voice::voice_stop,
+            voice::voice_speak,
+            voice::voice_hush,
             apps::open_app_window,
             apps::leave_app_page,
             apps::app_chat_shown,

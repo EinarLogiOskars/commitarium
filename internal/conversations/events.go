@@ -821,15 +821,18 @@ func (service *Service) startWaitingTurn(ctx context.Context, stored record, set
 	}
 	texts := make([]string, 0, len(stored.Queued))
 	now := service.now()
+	spoken := false
 	for _, queued := range stored.Queued {
 		texts = append(texts, withAttachments(queued.Text, queued.Attachments))
 		stored.Messages = append(stored.Messages, Message{
 			ID: messageID(stored, len(stored.Messages)), Role: "user", Text: queued.Text,
-			Attachments: queued.Attachments, OccurredAt: now,
+			Attachments: queued.Attachments, Spoken: queued.Spoken, OccurredAt: now,
 		})
+		// The last word decides how she answers: aloud if it was said.
+		spoken = queued.Spoken
 	}
 	stored.Queued = nil
-	prompt := "The user says:\n" + strings.Join(texts, "\n\n")
+	prompt := userSays(spoken) + strings.Join(texts, "\n\n")
 	if len(stored.PendingEvents) > 0 {
 		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil

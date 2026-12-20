@@ -1,0 +1,57 @@
+//! A call with Mayka: the phone's speech, for the call the app runs
+//! (src/voice). The app hands over sentences to say and hears back what the
+//! user said, as "voice" events: a kind and its text (Voice.swift lists
+//! them). Only the iPhone has a voice so far.
+
+use tauri::AppHandle;
+
+#[cfg(not(target_os = "ios"))]
+const NOT_HERE: &str = "calls are not available here";
+
+/// Whether this device can call her.
+#[tauri::command]
+pub fn voice_available() -> bool {
+    cfg!(target_os = "ios")
+}
+
+/// Starts listening; the first time, the phone asks for the microphone and
+/// speech recognition.
+#[tauri::command]
+pub fn voice_start(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        crate::voice_ios::start(&app)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Err(NOT_HERE.into())
+    }
+}
+
+#[tauri::command]
+pub fn voice_stop() {
+    #[cfg(target_os = "ios")]
+    crate::voice_ios::stop();
+}
+
+/// Says a sentence, after the ones already waiting.
+#[tauri::command]
+pub fn voice_speak(text: String) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        crate::voice_ios::speak(&text)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = text;
+        Err(NOT_HERE.into())
+    }
+}
+
+/// Stops her mid-word and drops what she had yet to say.
+#[tauri::command]
+pub fn voice_hush() {
+    #[cfg(target_os = "ios")]
+    crate::voice_ios::hush();
+}

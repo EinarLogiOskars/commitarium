@@ -1346,3 +1346,17 @@ export const pushOnScreen = (shown: string[]): Promise<void> => invoke("push_on_
 export const pushTakeTap = (): Promise<PushTap | null> => invoke("push_take_tap");
 export const onPushTap = (handler: () => void): Promise<UnlistenFn> =>
   listen("push-tap", () => handler());
+
+/** A call with Mayka: the phone's speech (src/voice). */
+export const voiceAvailable = (): Promise<boolean> => invoke("voice_available");
+export const voiceStart = (): Promise<void> => invoke("voice_start");
+export const voiceStop = (): Promise<void> => invoke("voice_stop");
+export const voiceSpeak = (text: string): Promise<void> => invoke("voice_speak", { text });
+export const voiceHush = (): Promise<void> => invoke("voice_hush");
+/** What the phone's speech tells the call: a kind and its text. */
+export interface VoiceEvent {
+  kind: "started" | "hearing" | "heard" | "spoke" | "denied" | "failed" | "ended";
+  text: string;
+}
+export const onVoice = (handler: (event: VoiceEvent) => void): Promise<UnlistenFn> =>
+  listen<VoiceEvent>("voice", (event) => handler(event.payload));

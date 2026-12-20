@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Conversation } from "../api/assistant";
+import { onVoice, voiceAvailable, voiceHush, voiceSpeak, voiceStart, voiceStop } from "../ipc";
+import { Reader } from "./speech";
+
+// A call with Mayka is her chat with speech at both ends. What the user says
+// is sent as an ordinary message, marked spoken, and her reply is said aloud
+// sentence by sentence as the chat shows it being written. The phone's
+// speech (ipc voice*) only listens and speaks; everything about the call is
+// here, so another voice or another device replaces that part alone.
+
+export type CallState = "off" | "starting" | "listening" | "thinking" | "speaking";
+
+export interface Call {
+  /** Whether this device can call her. */
+  available: boolean;
+  state: CallState;
+  /** What the user is saying, as it is heard. */
+  hearing: string;
+  /** Why the call could not start or go on, in words for the user. */
+  problem: string | null;
+  start: () => void;
+  end: () => void;
+}
+
+/** How many words talked over her stop her; fewer is likely a noise. */
+const INTERRUPTS = 2;
+
+const DENIED =
+  "Commitarium may not use the microphone or speech recognition. Allow both in the iPhone's Settings, under Commitarium, to call Mayka.";
+
+let canCall: boolean | null = null;
+
+export function useCall(
+  conversation: Conversation | null,
+  /** Sends what the user said to this chat. */
+  send: (text: string) => Promise<void>,
+): Call {
+  const [available, setAvailable] = useState(canCall ?? false);
+  const [on, setOn] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [hearing, setHearing] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const reader = useRef(new Reader());
+  const speakingNow = useRef(false);
+  // The last reply of hers the call has dealt with, so each is said once.
+  const lastReply = useRef<string | null>(null);
+  // The turn the user talked over: the rest of it goes unsaid.
+  const talkedOver = useRef<string | null>(null);
+  const turn = useRef<string | null>(null);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+
+  useEffect(() => {
+    if (canCall !== null) return;
+    void voiceAvailable()
+      .then((can) => {
+        canCall = can;
+        setAvailable(can);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const say = useCallback((sentences: string[]) => {
+    if (!sentences.length) return;
+    speakingNow.current = true;
+    setSpeaking(true);
+    for (const sentence of sentences) void voiceSpeak(sentence).catch(() => undefined);
+  }, []);
+
+  const over = useCallback(() => {
+    setOn(false);
+    setListening(false);
+    setSpeaking(false);
+    setHearing("");
+    speakingNow.current = false;
+    reader.current.reset();
+  }, []);
+
+  useEffect(() => {
+    if (!on) return;
+    const stop = onVoice((event) => {
+      switch (event.kind) {
+        case "started":
+          setListening(true);
+          break;
+        case "hearing":
+          setHearing(event.text);
+          if (speakingNow.current && event.text.trim().split(/\s+/).length >= INTERRUPTS) {
+            speakingNow.current = false;
+            setSpeaking(false);
+            talkedOver.current = turn.current;
+            void voiceHush();
+          }
+          break;
+        case "heard":
+          setHearing("");
+          if (speakingNow.current) {
+            // A single word over her voice counts once it is a whole remark.
+            speakingNow.current = false;
+            setSpeaking(false);
+            talkedOver.current = turn.current;
+            void voiceHush();
+          }
+          void sendRef.current(event.text).catch(() => {
+            say(["That did not reach me. Say it again?"]);
+          });
+          break;
+        case "spoke":
+          speakingNow.current = false;
+          setSpeaking(false);
+          break;
+        case "denied":
+          setProblem(DENIED);
+          over();
+          break;
+        case "failed":
+          setProblem(event.text || "The call stopped.");
+          over();
+          break;
+        case "ended":
+          over();
+          break;
+      }
+    });
+    return () => {
+      void stop.then((unlisten) => unlisten());
+    };
+  }, [on, over, say]);
+
+  // Her reply, said as it is written and once more when it is whole.
+  useEffect(() => {
+    if (!on || !conversation) return;
+    const replies = conversation.messages.filter((message) => message.role === "assistant");
+    const last = replies[replies.length - 1]?.id ?? null;
+    if (conversation.status === "running") {
+      turn.current = conversation.turn_started_at ?? null;
+      if (talkedOver.current && talkedOver.current === turn.current) return;
+      say(reader.current.next(conversation.activity?.reply ?? "", false));
+      return;
+    }
+    if (last && last !== lastReply.current) {
+      lastReply.current = last;
+      const unsaid = talkedOver.current !== null && talkedOver.current === turn.current;
+      if (!unsaid) say(reader.current.next(replies[replies.length - 1].text, true));
+    }
+    reader.current.reset();
+    turn.current = null;
+  }, [on, conversation, say]);
+
+  const start = useCallback(() => {
+    if (on) return;
+    setProblem(null);
+    // What she said before the call stays unsaid.
+    const replies = conversation?.messages.filter((message) => message.role === "assistant") ?? [];
+    lastReply.current = replies[replies.length - 1]?.id ?? null;
+    talkedOver.current = null;
+    reader.current.reset();
+    setOn(true);
+    void voiceStart().catch((error) => {
+      setProblem(String(error));
+      over();
+    });
+  }, [on, conversation, over]);
+
+  const end = useCallback(() => {
+    void voiceStop();
+    over();
+  }, [over]);
+
+  // Leaving the chat ends the call.
+  useEffect(
+    () => () => {
+      if (on) void voiceStop();
+    },
+    [on],
+  );
+
+  const state: CallState = !on
+    ? "off"
+    : !listening
+      ? "starting"
+      : speaking
+        ? "speaking"
+        : conversation?.status === "running"
+          ? "thinking"
+          : "listening";
+  return { available, state, hearing, problem, start, end };
+}

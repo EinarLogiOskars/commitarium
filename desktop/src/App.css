@@ -1480,6 +1480,69 @@ progress {
 .status-line {
   margin: 0 0 6px;
 }
+/* A call with Mayka, above the message box (voice/CallBar.tsx). */
+.call-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.call-bar__mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  fill: var(--blue);
+  transform-origin: center;
+}
+.call-bar--listening .call-bar__mark {
+  animation: call-listen 2.4s ease-in-out infinite;
+}
+.call-bar--thinking .call-bar__mark,
+.call-bar--starting .call-bar__mark {
+  animation: call-think 1.6s linear infinite;
+  opacity: 0.6;
+}
+.call-bar--speaking .call-bar__mark {
+  animation: call-speak 0.5s ease-in-out infinite alternate;
+}
+@keyframes call-listen {
+  50% {
+    transform: scale(0.82);
+  }
+}
+@keyframes call-think {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes call-speak {
+  to {
+    transform: scale(1.18);
+  }
+}
+.call-bar__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.call-bar__text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-bar__end {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-bar__mark {
+    animation: none !important;
+  }
+}
 /* The message box every composer shares (Composer.tsx): one line of +,
    text that grows up to six lines, and the return key. */
 .composer-box {

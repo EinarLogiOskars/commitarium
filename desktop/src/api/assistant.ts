@@ -325,6 +325,8 @@ export const sendToAssistant = (
   message: string,
   key: string,
   attachments: string[] = [],
+  /** Said aloud on a call: she answers to be heard (src/voice). */
+  spoken = false,
 ): Promise<Conversation> =>
   request<Conversation>(`${conversationPath(scope)}/messages`, {
     method: "POST",
@@ -332,6 +334,7 @@ export const sendToAssistant = (
       message,
       developer_mode: developerModeOn(),
       ...(attachments.length ? { attachments } : {}),
+      ...(spoken ? { spoken } : {}),
     },
     idempotencyKey: key,
   });

@@ -1,0 +1,256 @@
+import AVFoundation
+import Speech
+
+/// The speech at both ends of a call with Mayka: what the user says, as
+/// text, and her sentences, aloud. It knows nothing of the conversation; the
+/// call itself (when to send, what to say, when to stop her) is decided in
+/// the app (src/voice). This is the part to replace for another voice.
+///
+/// One audio session carries both ways in the system's voice-chat mode, so
+/// the phone takes her voice out of what the microphone hears and she can be
+/// talked over. Rust reaches the class by name (voice_ios.rs) and hears back
+/// through `tell`: a kind and its text.
+///
+///   started            the call is listening
+///   hearing <words>    what has been said so far, as it is said
+///   heard   <words>    the user stopped talking: what they said
+///   spoke              she has said all she was given
+///   denied  <which>    the microphone or speech recognition is not allowed
+///   failed  <why>      the call could not start, or cannot go on
+///   ended   <why>      the call is over
+@objc(CommitariumVoice)
+final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
+    @objc static let shared = CommitariumVoice()
+
+    /// How long a silence ends what the user is saying.
+    private static let pause: TimeInterval = 1.2
+
+    private var tell: ((NSString, NSString) -> Void)?
+    private let engine = AVAudioEngine()
+    private let synthesizer = AVSpeechSynthesizer()
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var quiet: Timer?
+    private var heard = ""
+    private var active = false
+    /// Counts the rounds of listening, so a late answer to an earlier round
+    /// is left alone.
+    private var round = 0
+    private var speaking = 0
+    /// Rounds in a row that ended in an error with nothing heard.
+    private var misses = 0
+
+    private lazy var voice: AVSpeechSynthesisVoice? = {
+        func rank(_ voice: AVSpeechSynthesisVoice) -> Int {
+            var rank = voice.language == "en-US" ? 1 : 0
+            if voice.quality == .enhanced { rank += 2 }
+            if #available(iOS 16.0, *), voice.quality == .premium { rank += 4 }
+            return rank
+        }
+        let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        return english.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
+    }()
+
+    @objc func start(_ tell: @escaping @convention(block) (NSString, NSString) -> Void) {
+        DispatchQueue.main.async {
+            self.tell = tell
+            guard !self.active else { return }
+            self.ask()
+        }
+    }
+
+    @objc func stop() {
+        DispatchQueue.main.async { self.end("") }
+    }
+
+    @objc func speak(_ text: NSString) {
+        DispatchQueue.main.async {
+            guard self.active else { return }
+            let utterance = AVSpeechUtterance(string: text as String)
+            utterance.voice = self.voice
+            self.speaking += 1
+            self.synthesizer.speak(utterance)
+        }
+    }
+
+    /// Stops her mid-word and drops what she had yet to say.
+    @objc func hush() {
+        DispatchQueue.main.async {
+            self.speaking = 0
+            self.synthesizer.stopSpeaking(at: .immediate)
+        }
+    }
+
+    private func say(_ kind: String, _ text: String = "") {
+        tell?(kind as NSString, text as NSString)
+    }
+
+    private func ask() {
+        SFSpeechRecognizer.requestAuthorization { status in
+            guard status == .authorized else {
+                DispatchQueue.main.async { self.say("denied", "speech") }
+                return
+            }
+            let answer: (Bool) -> Void = { allowed in
+                DispatchQueue.main.async {
+                    if allowed { self.begin() } else { self.say("denied", "microphone") }
+                }
+            }
+            if #available(iOS 17.0, *) {
+                AVAudioApplication.requestRecordPermission(completionHandler: answer)
+            } else {
+                AVAudioSession.sharedInstance().requestRecordPermission(answer)
+            }
+        }
+    }
+
+    private func begin() {
+        guard let recognizer, recognizer.isAvailable else {
+            say("failed", "Speech recognition is not available right now.")
+            return
+        }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker])
+            try session.setActive(true)
+            try engine.inputNode.setVoiceProcessingEnabled(true)
+            try listenToTheMicrophone()
+        } catch {
+            say("failed", error.localizedDescription)
+            quietDown()
+            return
+        }
+        active = true
+        misses = 0
+        synthesizer.delegate = self
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(interrupted(_:)),
+                           name: AVAudioSession.interruptionNotification, object: nil)
+        center.addObserver(self, selector: #selector(rerouted(_:)),
+                           name: .AVAudioEngineConfigurationChange, object: engine)
+        listen()
+        say("started")
+    }
+
+    private func listenToTheMicrophone() throws {
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self] buffer, _ in
+            self?.request?.append(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    /// Starts a round of listening: one thing the user says.
+    private func listen() {
+        guard let recognizer else { return }
+        quiet?.invalidate()
+        task?.cancel()
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        if #available(iOS 16.0, *) { request.addsPunctuation = true }
+        self.request = request
+        heard = ""
+        round += 1
+        let mine = round
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self, self.active, mine == self.round else { return }
+                if let result {
+                    self.misses = 0
+                    let text = result.bestTranscription.formattedString
+                    if text != self.heard {
+                        self.heard = text
+                        self.say("hearing", text)
+                        self.quiet?.invalidate()
+                        self.quiet = Timer.scheduledTimer(withTimeInterval: Self.pause, repeats: false) { [weak self] _ in
+                            self?.finish()
+                        }
+                    }
+                    if result.isFinal { self.finish() }
+                } else if error != nil {
+                    // Recognition gives up on a long silence; that is not
+                    // the end of the call.
+                    if !self.heard.isEmpty {
+                        self.finish()
+                        return
+                    }
+                    self.misses += 1
+                    if self.misses > 5 {
+                        self.end("Speech recognition stopped.", failed: true)
+                        return
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        if self.active, mine == self.round { self.listen() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The user stopped talking: hand over what they said and listen again.
+    private func finish() {
+        let text = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        listen()
+        if !text.isEmpty { say("heard", text) }
+    }
+
+    private func quietDown() {
+        quiet?.invalidate()
+        task?.cancel()
+        task = nil
+        request = nil
+        round += 1
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        speaking = 0
+        synthesizer.stopSpeaking(at: .immediate)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func end(_ why: String, failed: Bool = false) {
+        guard active else { return }
+        active = false
+        NotificationCenter.default.removeObserver(self)
+        quietDown()
+        say(failed ? "failed" : "ended", why)
+    }
+
+    /// A phone call or another app took the audio: the call is over.
+    @objc private func interrupted(_ notification: Notification) {
+        guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+        DispatchQueue.main.async { self.end("interrupted") }
+    }
+
+    /// A headset or the car came or went: the microphone is another one now.
+    @objc private func rerouted(_ notification: Notification) {
+        DispatchQueue.main.async {
+            guard self.active else { return }
+            do {
+                try self.listenToTheMicrophone()
+                self.listen()
+            } catch {
+                self.end(error.localizedDescription, failed: true)
+            }
+        }
+    }
+
+    private func spoken() {
+        guard speaking > 0 else { return }
+        speaking -= 1
+        if speaking == 0 { say("spoke") }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { self.spoken() }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { self.spoken() }
+    }
+}

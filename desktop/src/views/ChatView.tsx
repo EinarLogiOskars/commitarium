@@ -25,6 +25,8 @@ import {
 import { OutputPanel } from "./OutputPanel";
 import { type PanelTarget, autoOpenTarget } from "./panelTargets";
 import { ComposerBox } from "./Composer";
+import { useCall } from "../voice/useCall";
+import { CallBar } from "../voice/CallBar";
 import {
   useCallback,
   useEffect,
@@ -133,6 +135,7 @@ import {
 
 const IDLE_POLL_MS = 20_000;
 const POLL_MS = 2000;
+const CALL_POLL_MS = 700;
 
 export { ASSISTANT_CHANGED, WORK_CHANGED };
 /** Asks the open project to show its Vision page. */
@@ -611,12 +614,25 @@ export function ChatView({
   }, [load, setConversation]);
 
   const running = conversation?.status === "running";
+  // On a call what the user says is sent as it is heard, and her reply is
+  // said as it is written (src/voice).
+  const call = useCall(
+    conversation,
+    useCallback(
+      async (text: string) =>
+        setConversation(await sendToAssistant(target, text, crypto.randomUUID(), [], true)),
+      [target, setConversation],
+    ),
+  );
+  const calling = call.state !== "off";
   // Quickly while it answers; slowly otherwise, for the turns that project
-  // events start on their own.
+  // events start on their own. A call reads her reply as it grows, so it
+  // looks more often still.
   useEffect(() => {
-    const timer = setInterval(() => void load(), running ? POLL_MS : IDLE_POLL_MS);
+    const every = calling ? (running ? CALL_POLL_MS : POLL_MS) : running ? POLL_MS : IDLE_POLL_MS;
+    const timer = setInterval(() => void load(), every);
     return () => clearInterval(timer);
-  }, [running, load]);
+  }, [running, calling, load]);
 
   const count = (conversation?.messages.length ?? 0) + (conversation?.queued?.length ?? 0);
   // The chat stays at its end while what it shows grows (cards and work
@@ -1338,6 +1354,8 @@ export function ChatView({
             <code>/plan</code> and a message plans it in this chat.
           </p>
         )}
+        {call.problem && <p className="note composer__problem">{call.problem}</p>}
+        {calling && <CallBar call={call} />}
         <ComposerBox
           textareaRef={composerRef}
           value={draft}
@@ -1364,6 +1382,15 @@ export function ChatView({
           disabled={sending}
           onFiles={attachments.add}
           options={[
+            ...(call.available && !calling
+              ? [
+                  {
+                    label: "Call Mayka",
+                    hint: "Talk instead of typing",
+                    onSelect: call.start,
+                  },
+                ]
+              : []),
             ...(canCapture
               ? [
                   {

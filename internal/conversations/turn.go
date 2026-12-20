@@ -64,6 +64,7 @@ func (service *Service) send(
 	ctx context.Context, stored record, settings Settings, message, key string, attachments []string,
 ) (Conversation, error) {
 	var err error
+	spoken := spokenIn(ctx)
 	if _, seen := stored.Keys[key]; seen {
 		return stored.Conversation, nil
 	}
@@ -83,7 +84,7 @@ func (service *Service) send(
 			stored.Keys[key] = "queued"
 			stored.Queued = append(stored.Queued, Message{
 				ID: fmt.Sprintf("queued_%s_%d", stored.idPart(), stored.Turn*100+len(stored.Queued)+1), Role: "user",
-				Text: message, Attachments: attachments, OccurredAt: service.now(),
+				Text: message, Attachments: attachments, Spoken: spoken, OccurredAt: service.now(),
 			})
 			stored.UpdatedAt = service.now()
 			return stored.Conversation, service.write(stored)
@@ -91,9 +92,9 @@ func (service *Service) send(
 	}
 	stored.Messages = append(stored.Messages, Message{
 		ID: messageID(stored, len(stored.Messages)), Role: "user", Text: message, Attachments: attachments,
-		OccurredAt: service.now(),
+		Spoken: spoken, OccurredAt: service.now(),
 	})
-	prompt := "The user says:\n" + withAttachments(message, attachments)
+	prompt := userSays(spoken) + withAttachments(message, attachments)
 	if stored.SignIn != nil && stored.LastTurn != nil {
 		// The turn kept for its agent's login is still unanswered: this one
 		// carries it along.
