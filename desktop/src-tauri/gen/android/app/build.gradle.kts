@@ -14,6 +14,22 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Push notifications (docs/plans/PUSH_PLAN.md, P4): the values that name the
+// publisher's Firebase project, from firebase.properties beside this
+// project. Left empty, the app is built without push.
+val firebaseProperties = Properties().apply {
+    val propFile = rootProject.file("firebase.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
+// A value as the Java string BuildConfig holds.
+fun firebase(name: String): String {
+    val value = firebaseProperties.getProperty(name, "").trim()
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
 android {
     compileSdk = 37
     namespace = "com.einarlogi.commitarium"
@@ -24,6 +40,10 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", firebase("projectId"))
+        buildConfigField("String", "FIREBASE_APPLICATION_ID", firebase("applicationId"))
+        buildConfigField("String", "FIREBASE_API_KEY", firebase("apiKey"))
+        buildConfigField("String", "FIREBASE_SENDER_ID", firebase("senderId"))
     }
     // A release is signed with the upload key the release workflow passes
     // in (ANDROID_KEYSTORE and friends); without it the APK is unsigned.
@@ -91,6 +111,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // Push notifications, and nothing else of Firebase: no google-services
+    // plugin and no google-services.json (Push.kt).
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

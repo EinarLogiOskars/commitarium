@@ -25,6 +25,8 @@ mod preview_check;
 mod process;
 mod profiles;
 mod push;
+#[cfg(target_os = "android")]
+mod push_android;
 #[cfg(target_os = "ios")]
 mod push_ios;
 mod remote;
@@ -72,6 +74,9 @@ pub fn run() {
     // And lays its bar over an app's own page.
     #[cfg(target_os = "android")]
     let builder = builder.plugin(app_bar_android::init());
+    // And hears Firebase for push notifications (PUSH_PLAN.md, P4).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(push_android::init());
     let app = builder
         .manage(desktop_services::ExitCoordinator::default())
         .manage(desktop_services::NotificationCoordinator::default())

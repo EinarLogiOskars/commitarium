@@ -71,6 +71,28 @@ coordinator ──(new attention item)──▶ push relay ──▶ APNs / FCM 
    ours. The push entitlement is added for development and release builds.
 4. **P4 Android.** The same with Firebase Cloud Messaging: a messaging
    service, the token to the server, and a tap that opens the right place.
+   The relay sends notification messages, so Firebase itself shows a push
+   that comes while the app is in the background or not running, with none
+   of our code needed, and a tap opens the app with the message's data on
+   the intent. With the app in front Firebase shows nothing, so our
+   messaging service shows the same notification itself.
+
+   The build needs no `google-services.json` and no Google Gradle plugin.
+   The app sets Firebase up from four values in
+   `desktop/src-tauri/gen/android/firebase.properties`, none of them a
+   secret (every installed app carries them), so the publisher fills them in
+   and commits the file. All are in the Firebase console under Project
+   settings:
+
+   | Key | Where it is |
+   | --- | --- |
+   | `projectId` | General, Your project: Project ID |
+   | `applicationId` | General, Your apps, the Android app `com.einarlogi.commitarium`: App ID (`1:…:android:…`) |
+   | `apiKey` | That app's `google-services.json`: `client[0].api_key[0].current_key` |
+   | `senderId` | Cloud Messaging: Sender ID (the project number) |
+
+   While any of them is empty the app is built without push: registering is
+   refused and the phone notifies by itself while it is open, as before.
 5. **P5 Settings and a test.** The phone's notification switches act on what
    the server sends to it, and a "Send a test notification" row shows the
    whole path works.
@@ -79,7 +101,8 @@ coordinator ──(new attention item)──▶ push relay ──▶ APNs / FCM 
 
 - An Apple push key (`.p8`) with its key ID, and the Push Notifications
   capability on the app's identifier.
-- A Firebase project with the Android app in it: its `google-services.json`
-  for the build and a service-account key for the relay.
+- A Firebase project with the Android app (`com.einarlogi.commitarium`) in
+  it: four values from it in `firebase.properties` for the build (P4), and a
+  service-account key for the relay.
 - The relay's secrets on its server, typed there by the publisher, and a DNS
   name for it.
