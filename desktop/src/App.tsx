@@ -12,6 +12,7 @@ import {
   exitPromptShown,
   onExitConfirmationRequested,
   restartApp,
+  syncServerName,
   type PushTap,
   type BackupUnderway,
   type ExitConfirmationRequested,
@@ -28,6 +29,7 @@ import { CoordinatorBanner } from "./views/CoordinatorBanner";
 import { ServerBanner, ServerQuestion } from "./views/ServerSection";
 import { ServerCompatBanner, useServerCompat } from "./views/ServerCompat";
 import { connectedServer, onPhone } from "./connection";
+import { PLACES_CHANGED } from "./confirm";
 import type { AutopilotGoal, LaunchStage } from "./api/assistant";
 import { Launcher } from "./views/Launcher";
 import { Projects } from "./views/Projects";
@@ -297,6 +299,14 @@ function App() {
   // Boot only reaches "ready" once the coordinator answers, so go straight into
   // the workspace — seeding `reachable` to avoid a transient "unreachable" flash
   // before the first poll. One-shot: going back via the status pill sticks.
+  // A server names itself: the name someone gave it shows here too.
+  const opened = boot.phase === "ready";
+  useEffect(() => {
+    if (!opened || !connectedServer()) return;
+    void syncServerName()
+      .then((changed) => changed && window.dispatchEvent(new Event(PLACES_CHANGED)))
+      .catch(() => {});
+  }, [opened]);
   useEffect(() => {
     if (boot.phase === "ready" && !autoEntered) {
       setAutoEntered(true);

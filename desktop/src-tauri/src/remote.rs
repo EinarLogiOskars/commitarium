@@ -392,17 +392,78 @@ fn places_of(saved: &Saved) -> Places {
     }
 }
 
+/// What a server says its name is (host `name.rs`).
+#[derive(Deserialize)]
+struct ServerName {
+    name: String,
+    given: bool,
+}
+
+async fn server_name(host: &PairedHost, new: Option<&str>) -> Result<ServerName, String> {
+    let client = host_client(&device_identity()?, &host.fingerprint)?;
+    let url = format!("https://{}/host/v1/name", host.address);
+    let request = match new {
+        Some(name) => client.post(url).json(&serde_json::json!({ "name": name })),
+        None => client.get(url),
+    };
+    let answer = request
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !answer.status().is_success() {
+        return Err(format!("the server answered {}", answer.status()));
+    }
+    answer.json().await.map_err(|e| e.to_string())
+}
+
+/// Names a server. The server keeps the name, so every computer and phone
+/// paired with it shows the same one; an empty name goes back to the
+/// machine's own. A server from before it kept names, or one that cannot
+/// be reached now, is named on this device only.
 #[tauri::command]
-pub fn rename_server(app: AppHandle, fingerprint: String, name: String) -> Result<(), String> {
-    let mut saved = load(&app)?.unwrap_or_default();
-    saved
+pub async fn rename_server(
+    app: AppHandle,
+    fingerprint: String,
+    name: String,
+) -> Result<(), String> {
+    let host = load(&app)?
+        .unwrap_or_default()
         .host(&fingerprint)
+        .cloned()
         .ok_or("this server is not paired")?;
-    match name.trim() {
+    let name = match server_name(&host, Some(name.trim())).await {
+        Ok(kept) => kept.name,
+        Err(error) => {
+            eprintln!("[remote] the server did not take its name: {error}");
+            name.trim().to_string()
+        }
+    };
+    let mut saved = load(&app)?.unwrap_or_default();
+    match name.as_str() {
         "" => saved.names.remove(&fingerprint),
         name => saved.names.insert(fingerprint, name.to_string()),
     };
     save(&app, &saved)
+}
+
+/// Asks the server shown for its name and takes it when someone gave it
+/// one, or when this device has none for it. Says whether the name here
+/// changed.
+#[tauri::command]
+pub async fn sync_server_name(app: AppHandle) -> Result<bool, String> {
+    let Some(host) = active_host(&app)? else {
+        return Ok(false);
+    };
+    let theirs = server_name(&host, None).await?;
+    let mut saved = load(&app)?.unwrap_or_default();
+    let mine = saved.names.get(&host.fingerprint);
+    if theirs.name.is_empty() || mine == Some(&theirs.name) || (mine.is_some() && !theirs.given) {
+        return Ok(false);
+    }
+    saved.names.insert(host.fingerprint, theirs.name);
+    save(&app, &saved)?;
+    Ok(true)
 }
 
 /// Reaches a paired server at another address from now on, such as its

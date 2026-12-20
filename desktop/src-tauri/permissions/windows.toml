@@ -38,6 +38,7 @@ permissions = [
   "allow-use-server",
   "allow-places",
   "allow-rename-server",
+  "allow-sync-server-name",
   "allow-move-server",
   "allow-forget-server",
   "allow-get-forgejo-viewer-status",

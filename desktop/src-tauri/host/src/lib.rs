@@ -23,6 +23,7 @@ pub mod gateway;
 pub mod host_update;
 pub mod jobs;
 pub mod lifecycle;
+pub mod name;
 pub mod preview;
 pub mod preview_check;
 pub mod preview_compose;

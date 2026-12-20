@@ -517,7 +517,10 @@ export interface Places {
 }
 
 export const places = (): Promise<Places> => invoke("places");
-/** An empty name goes back to the address. */
+/** Asks the server shown for its name; true when the name here changed. */
+export const syncServerName = (): Promise<boolean> => invoke("sync_server_name");
+/** The server keeps the name, so every device paired with it shows it. An
+ * empty name goes back to the machine's own. */
 export const renameServer = (fingerprint: string, name: string): Promise<void> =>
   invoke("rename_server", { fingerprint, name });
 export const forgetServer = (fingerprint: string): Promise<void> =>
