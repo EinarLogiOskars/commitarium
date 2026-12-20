@@ -732,11 +732,9 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
     let logins = &shared.profiles;
     let previews = &shared.previews;
     match path {
-        "/v1/name" => respond_with(
-            serde_json::from_slice::<NewName>(body)
-                .map_err(|_| "a name is expected".to_string())
-                .and_then(|new| crate::name::write(&shared.data_dir, &new.name)),
-        ),
+        "/v1/name" => with_body(body, |new: NewName| {
+            crate::name::write(&shared.data_dir, &new.name)
+        }),
         #[cfg(unix)]
         "/v1/host/update" => respond_with(
             shared

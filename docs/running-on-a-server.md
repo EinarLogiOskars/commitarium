@@ -30,7 +30,8 @@ The menu under Commitarium's name shows where you are: **This computer** or one
 of your servers. Choose another to switch; only the window reloads. Each keeps
 working while you look at another, so a server's agents carry on, and this
 computer's do until you quit the app. **Connect a server…** in the same menu
-adds another. Settings > Server names a server or forgets it on this computer.
+adds another. Settings > Server names a server, for every computer and phone paired with
+it, or forgets it on this computer.
 
 ## Putting apps online
 

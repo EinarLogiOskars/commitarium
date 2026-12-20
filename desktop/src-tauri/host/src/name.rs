@@ -47,11 +47,15 @@ pub fn write(data_dir: &Path, name: &str) -> Result<Name, String> {
 }
 
 fn tidy(name: &str) -> String {
-    name.split_whitespace()
+    let plain: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    plain
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
-        .filter(|c| !c.is_control())
         .take(LONGEST)
         .collect()
 }
@@ -84,9 +88,8 @@ mod tests {
         );
         assert_eq!(read(dir.path()), named);
         assert!(!write(dir.path(), " ").unwrap().given);
-        assert_eq!(
-            write(dir.path(), &"x".repeat(200)).unwrap().name.len(),
-            LONGEST
-        );
+        let long = write(dir.path(), &"þ".repeat(200)).unwrap().name;
+        assert_eq!(long.chars().count(), LONGEST);
+        assert_eq!(write(dir.path(), "a \u{1} b").unwrap().name, "a b");
     }
 }
