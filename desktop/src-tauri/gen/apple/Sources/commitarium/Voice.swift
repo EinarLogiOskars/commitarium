@@ -52,6 +52,22 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
         return english.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
     }()
 
+    /// Her name is Spanish, short for María del Carmen: "Ma y Ka", said like
+    /// "mica". A voice reading English says it wrong unless told.
+    private static let name = "Mayka"
+    private static let nameSaid = "ˈmaɪ.kɑ"
+
+    private static func pronounced(_ text: String) -> NSAttributedString {
+        let said = NSMutableAttributedString(string: text)
+        let key = NSAttributedString.Key(AVSpeechSynthesisIPANotationAttribute)
+        var from = text.startIndex
+        while let found = text.range(of: name, options: .caseInsensitive, range: from..<text.endIndex) {
+            said.addAttribute(key, value: nameSaid, range: NSRange(found, in: text))
+            from = found.upperBound
+        }
+        return said
+    }
+
     @objc func start(_ tell: @escaping @convention(block) (NSString, NSString) -> Void) {
         DispatchQueue.main.async {
             self.tell = tell
@@ -67,7 +83,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
     @objc func speak(_ text: NSString) {
         DispatchQueue.main.async {
             guard self.active else { return }
-            let utterance = AVSpeechUtterance(string: text as String)
+            let utterance = AVSpeechUtterance(attributedString: Self.pronounced(text as String))
             utterance.voice = self.voice
             self.speaking += 1
             self.synthesizer.speak(utterance)
@@ -151,6 +167,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
+        // Her name is no English word; this lets it be heard as written.
+        request.contextualStrings = [Self.name]
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
         if #available(iOS 16.0, *) { request.addsPunctuation = true }
         self.request = request
