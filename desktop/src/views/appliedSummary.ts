@@ -86,7 +86,7 @@ export function groupHelpers(
         items: busy.map((action) => ({
           key: action.id,
           title: action.title || "a task",
-          state: "working…",
+          state: "at work",
           bucket: "busy",
         })),
         summary: `Briefed ${busy.length} helpers`,

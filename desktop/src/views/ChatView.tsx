@@ -508,7 +508,9 @@ export function ChatView({
         });
       if (live) {
         listFeatures(scope)
-          .then((features) => setOrders(new Map(features.map((f) => [f.id, f]))))
+          .then((features) => {
+            if (shown.current === targetKey) setOrders(new Map(features.map((f) => [f.id, f])));
+          })
           .catch(() => undefined);
       }
     } else {
@@ -776,26 +778,49 @@ export function ChatView({
   // message written after them, cannot be acted on.
   // What runs right now, pinned above the chat box: the project's work
   // orders under way, the helpers Mayka briefed and what she is looking up.
-  const runningOrders = work
-    ? [...orders.values()].filter((order) => work.running.has(order.id))
-    : [];
+  // A work order counts from the project's list and from the chat's own
+  // cards, so one runs here even before, or without, the list.
+  const runningOrders = new Map<string, { title: string; state?: string; projectId?: string }>();
+  if (work) {
+    for (const action of conversation?.actions ?? []) {
+      const id = action.work_order_id;
+      if (id && work.running.has(id) && !orders.has(id)) {
+        runningOrders.set(id, {
+          title: appliedWhat(action.title) || action.title || id,
+          projectId: action.project_id || undefined,
+        });
+      }
+    }
+    for (const order of orders.values()) {
+      if (work.running.has(order.id)) {
+        runningOrders.set(order.id, {
+          title: order.title,
+          state: ORDER_STATE_LABEL[order.state],
+          projectId: order.project_id || undefined,
+        });
+      }
+    }
+  }
   const runningNow: RunningItem[] = [
-    ...runningOrders.map((order) => ({
-      key: order.id,
+    ...[...runningOrders].map(([id, order]) => ({
+      key: id,
       text: order.title,
-      state: ORDER_STATE_LABEL[order.state],
-      onOpen: onOpenOrder && (() => onOpenOrder(order.id, order.project_id || undefined)),
+      // In a workspace's chat, the project it runs in.
+      state: [order.state, inGroup && order.projectId && projectNameOf?.(order.projectId)]
+        .filter(Boolean)
+        .join(" · "),
+      onOpen: onOpenOrder && (() => onOpenOrder(id, order.projectId)),
     })),
-    ...(conversation?.helping ?? []).map((title) => ({
-      key: `helper:${title}`,
+    ...(conversation?.helping ?? []).map((title, index) => ({
+      key: `helper:${index}:${title}`,
       text: `Helper: ${title}`,
     })),
-    ...(conversation?.researching ?? []).map((title) => ({
-      key: `research:${title}`,
+    ...(conversation?.researching ?? []).map((title, index) => ({
+      key: `research:${index}:${title}`,
       text: `Looking up: ${title}`,
     })),
   ];
-  const liveNow = conversation ? liveLabel(conversation, runningOrders.length) : "";
+  const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
   const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
 
   // What Mayka took is a line from the moment she proposes it, with no card
@@ -886,10 +911,15 @@ export function ChatView({
           const waiting = !running && work.waiting.has(id);
           const title = order?.title ?? (appliedWhat(action.title) || action.title || id);
           const state = waiting ? "Waits for you" : order ? ORDER_STATE_LABEL[order.state] : "";
+          const flagsOff = { running: false, waiting: false, done: false };
           // While it runs the line only marks where it started; the strip
           // above the chat box shows it running and where it stands.
           const line = running
-            ? orderLine(`Started: ${title}`, "", { running: false, waiting: false, done: false })
+            ? {
+                ...orderLine(`Started: ${title}`, "", flagsOff),
+                // Not folded away with what is done.
+                pinned: true,
+              }
             : orderLine(title, state, {
                 running,
                 waiting,
@@ -1226,7 +1256,6 @@ export function ChatView({
             </button>
           </div>
         )}
-        <RunningStrip items={runningNow} />
         {running ? (
           <AssistantActivityLine conversation={conversation} developer={developerModeOn()} />
         ) : (
@@ -1265,6 +1294,7 @@ export function ChatView({
           . Nothing new is built from the plan until you press Build it there.
         </p>
       )}
+      <RunningStrip items={runningNow} />
       <div
         className={`composer${attachments.dragging ? " composer--drop" : ""}`}
         {...attachments.dropProps}

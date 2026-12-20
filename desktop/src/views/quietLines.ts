@@ -151,7 +151,9 @@ export function appliedLine(
     case "research":
       // Research runs in the background: the line says it started, and the
       // strip above the chat box shows it running.
-      if (running) return line("info", "research", `Started looking up: ${action.title}`);
+      if (running) {
+        return { ...line("info", "research", `Started looking up: ${action.title}`), pinned: true };
+      }
       return line(
         done ? "done" : "busy",
         "research",
@@ -438,7 +440,7 @@ export function foldQuiet<T>(entries: QuietEntry<T>[]): QuietSegment<T>[] {
 }
 
 /** The glyph a line leads with: only what needs a look is marked. Past
- * news has none, as what runs now has the chat's live line. */
+ * news has none, as what runs now shows above the chat box. */
 export const QUIET_GLYPH: Record<QuietTone, string> = {
   done: "",
   info: "",

@@ -8440,7 +8440,8 @@ button.shell-agent:hover {
 
 /* What runs right now, pinned above the chat box (RunningStrip). */
 .running-strip {
-  margin: 0 0 6px;
+  flex: none;
+  margin: 6px 0 0;
   color: var(--muted);
   font-size: 13px;
 }
@@ -8450,7 +8451,6 @@ button.shell-agent:hover {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 /* Under the folded line, in line with its text. */
 .running-strip__list--under {
@@ -8465,6 +8465,12 @@ button.shell-agent:hover {
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+  padding: 3px 0;
+}
+/* A long title is cut short, never its stage. */
+.running-strip__open {
+  display: flex;
+  min-width: 0;
 }
 .running-strip__text {
   min-width: 0;
@@ -8474,5 +8480,7 @@ button.shell-agent:hover {
   color: var(--text);
 }
 .running-strip__state {
+  flex: none;
+  white-space: pre;
   color: var(--muted);
 }
