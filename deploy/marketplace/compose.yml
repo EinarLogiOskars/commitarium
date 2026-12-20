@@ -1,6 +1,7 @@
 # The Commitarium marketplace (MARKETPLACE_PLAN.md): Forgejo stores apps and
 # accounts, Caddy serves HTTPS, and marketplace-signup creates accounts for
 # Commitarium's own sign-up screen. Lives in /opt/marketplace on the server.
+# The push relay runs beside them under its own host name.
 services:
   forgejo:
     image: data.forgejo.org/forgejo/forgejo:15
@@ -28,11 +29,25 @@ services:
       - ./secrets/forgejo-admin-token:/run/secrets/forgejo-admin-token:ro
     depends_on:
       - forgejo
+  # The push relay (PUSH_PLAN.md) is not part of the marketplace; it lives here
+  # because this is the one server the publisher runs for every Commitarium.
+  # A platform whose key file is not in ./secrets/push is left switched off.
+  push:
+    image: commitarium-push-relay:latest
+    restart: unless-stopped
+    environment:
+      - APNS_KEY_FILE=/run/secrets/push/apns-key.p8
+      - APNS_KEY_ID=${APNS_KEY_ID:-}
+      - APNS_TEAM_ID=${APNS_TEAM_ID:-}
+      - FCM_SERVICE_ACCOUNT_FILE=/run/secrets/push/firebase-service-account.json
+    volumes:
+      - ./secrets/push:/run/secrets/push:ro
   caddy:
     image: caddy:2
     restart: unless-stopped
     environment:
       - DOMAIN=${DOMAIN}
+      - PUSH_DOMAIN=${PUSH_DOMAIN:?set PUSH_DOMAIN in .env to the push relay's host name}
     ports:
       - 80:80
       - 443:443

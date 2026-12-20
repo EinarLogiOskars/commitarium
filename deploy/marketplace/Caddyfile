@@ -6,3 +6,7 @@
 		reverse_proxy forgejo:3000
 	}
 }
+
+{$PUSH_DOMAIN} {
+	reverse_proxy push:8091
+}

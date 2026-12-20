@@ -1,0 +1,81 @@
+# Push notifications
+
+The phone app notifies only while it is open (MOBILE_APP_PLAN M6, D5): it
+makes its notifications itself from the attention list, and iOS freezes it
+seconds after it leaves the screen. So what happened arrives in a burst when
+the app is opened, and a tap on a notification does nothing, because nothing
+listens for it. This plan adds real push notifications and makes a tap open
+the place the notification is about. It ships in 0.24.0.
+
+## How it fits together
+
+```
+coordinator ──(new attention item)──▶ push relay ──▶ APNs / FCM ──▶ phone
+     ▲                                                              │
+     └────────────── device registers its push token ───────────────┘
+```
+
+- **The phone** asks the system for a push token and gives it to the server it
+  is paired with, together with which system it is for (Apple or Google).
+- **The coordinator** already decides which attention items notify and under
+  which category (`item.notify`). When such an item appears it sends one
+  message per registered phone to the relay. It keeps the same "announce
+  once" rule the app's ledger has, on its side.
+- **The relay** is a small stateless service run for all Commitarium servers.
+  It holds the publisher's Apple and Google push keys, which cannot be handed
+  to every self-hosted server, and passes a message on to APNs or FCM. It
+  stores nothing. A push token is the capability to notify that phone: only
+  the phone's own server knows it.
+- **A tap** carries where to go (project, work order or chat). The app opens
+  there, whether it was running or not.
+
+## Decisions
+
+- **[P-D1] The relay is ours, and optional.** A server's setting names the
+  relay; the default is Commitarium's. A server with no relay, or one that
+  cannot reach it, behaves as today.
+- **[P-D2] The text goes through the relay.** Title and body are sent as
+  they are. Apple and Google see a notification's text in any case, and
+  fetching it on the phone instead needs a second app target on iOS and a
+  phone that can reach a homelab from the background, which it often cannot.
+  The relay logs no text and keeps no tokens.
+- **[P-D3] On a phone, push replaces the app-made notifications.** Once a
+  phone has registered a token it stops making its own, so nothing arrives
+  twice; a push shows while the app is open too, except for what is on screen.
+  The computer keeps its own notifications as they are.
+- **[P-D4] Same events as today.** What notifies is what the attention list
+  marks: work that needs the user, failures, and finished automatic merges,
+  under the same three switches. More kinds (Mayka answered in a chat) come
+  after, by the same path.
+
+## Slices
+
+1. **P1 Relay.** `cmd/push-relay`: one endpoint that takes a platform, a
+   token, a title, a body and a small data map, and sends it to APNs (token
+   auth with the `.p8` key) or FCM (HTTP v1 with a service account). It
+   tells the caller when a token is no longer valid, limits how much one
+   caller and one token may send, and is deployed beside the Marketplace's
+   sign-up service.
+2. **P2 Server.** A paired device registers and removes its push token; the
+   coordinator sends to the relay when a notifying attention item appears,
+   once per item and device, drops tokens the relay calls invalid, and has
+   the relay's address as a server setting.
+3. **P3 iPhone.** The app registers for remote notifications and hands its
+   token to the server; a tap, on a cold start too, opens the project, work
+   order or chat. The notification plugin ignores push notifications on
+   purpose, so the token callbacks and the tap come through native code of
+   ours. The push entitlement is added for development and release builds.
+4. **P4 Android.** The same with Firebase Cloud Messaging: a messaging
+   service, the token to the server, and a tap that opens the right place.
+5. **P5 Settings and a test.** The phone's notification switches act on what
+   the server sends to it, and a "Send a test notification" row shows the
+   whole path works.
+
+## What the publisher sets up once
+
+- An Apple push key (`.p8`) with its key ID, and the Push Notifications
+  capability on the app's identifier.
+- A Firebase project with the Android app in it: its `google-services.json`
+  for the build and a service-account key for the relay.
+- The relay's secrets on its server, typed there by the publisher, and a DNS
+  name for it.
