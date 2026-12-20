@@ -90,7 +90,8 @@ curl https://<PUSH_DOMAIN>/commitarium/v1/health
 | 400 | `invalid_request`, `invalid_platform`, `invalid_token`, `invalid_title`, `invalid_body`, `invalid_data`, `payload_too_large` | the request is wrong; nothing was sent |
 | 400 | `push_rejected` | Apple or Google refused this notification; sending it again will not help |
 | 410 | `token_unregistered` | the phone's token no longer works; the server forgets it |
-| 429 | `too_many_pushes` | 240 an hour from one address, 60 an hour to one phone; `Retry-After` says when |
+| 429 | `too_many_pushes` | 240 an hour from one address, 60 an hour to one phone, 20000 an hour from everyone; `Retry-After` says when |
+| 415 | `invalid_request` | the request is not `application/json` |
 | 502 | `push_unavailable` | Apple or Google could not be reached, or refused the relay's own keys; try later |
 | 503 | `platform_not_configured` | this relay has no key for that platform |
 

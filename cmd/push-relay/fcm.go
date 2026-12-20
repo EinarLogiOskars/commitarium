@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -24,6 +25,7 @@ const (
 	fcmScope = "https://www.googleapis.com/auth/firebase.messaging"
 	// An access token is dropped this long before Google would refuse it.
 	fcmTokenMargin = 5 * time.Minute
+	fcmRetryAfter  = 30 * time.Second
 )
 
 type fcmSender struct {
@@ -36,9 +38,11 @@ type fcmSender struct {
 	url         string
 	tokenURL    string
 
-	mu      sync.Mutex
-	token   string
-	expires time.Time
+	mu          sync.Mutex
+	token       string
+	expires     time.Time
+	failed      error
+	failedUntil time.Time
 }
 
 func fcmFromEnvironment(client *http.Client, now func() time.Time) (*fcmSender, error) {
@@ -101,13 +105,27 @@ func parseServiceAccount(contents []byte) (*fcmSender, error) {
 
 // accessToken trades a signed RS256 JWT for an OAuth access token (the JWT
 // bearer grant) and keeps it until shortly before it runs out.
-func (f *fcmSender) accessToken(r *http.Request) (string, error) {
+func (f *fcmSender) accessToken() (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := f.now()
 	if f.token != "" && now.Before(f.expires) {
 		return f.token, nil
 	}
+	// A grant Google just refused is not asked for again on every push.
+	if f.failed != nil && now.Before(f.failedUntil) {
+		return "", f.failed
+	}
+	token, err := f.grant(now)
+	if err != nil {
+		f.failed, f.failedUntil = err, now.Add(fcmRetryAfter)
+		return "", err
+	}
+	f.failed = nil
+	return token, nil
+}
+
+func (f *fcmSender) grant(now time.Time) (string, error) {
 	header := map[string]string{"alg": "RS256", "typ": "JWT"}
 	if f.keyID != "" {
 		header["kid"] = f.keyID
@@ -125,7 +143,11 @@ func (f *fcmSender) accessToken(r *http.Request) (string, error) {
 		"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"},
 		"assertion":  {signing + "." + base64.RawURLEncoding.EncodeToString(signature)},
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, f.tokenURL, strings.NewReader(form.Encode()))
+	// The token is for every push after this one too, so the caller that
+	// happened to need it first hanging up does not stop the fetch.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, f.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
@@ -146,7 +168,9 @@ func (f *fcmSender) accessToken(r *http.Request) (string, error) {
 		return "", fmt.Errorf("google's token service answered %d %s", response.StatusCode, granted.Error)
 	}
 	f.token = granted.AccessToken
-	f.expires = now.Add(time.Duration(granted.ExpiresIn)*time.Second - fcmTokenMargin)
+	// A grant that names no lifetime, or a very short one, is still used for
+	// a little while instead of being fetched again for every push.
+	f.expires = now.Add(max(time.Duration(granted.ExpiresIn)*time.Second-fcmTokenMargin, time.Minute))
 	return f.token, nil
 }
 
@@ -182,7 +206,7 @@ func (f *fcmSender) send(r *http.Request, m message) result {
 }
 
 func (f *fcmSender) attempt(r *http.Request, m message) (outcome result, expired bool) {
-	token, err := f.accessToken(r)
+	token, err := f.accessToken()
 	if err != nil {
 		return result{unavailable, err.Error()}, false
 	}
@@ -225,8 +249,6 @@ func (f *fcmSender) attempt(r *http.Request, m message) (outcome result, expired
 		// found."; a 404 for anything else (a wrong project) must not make
 		// servers drop good tokens.
 		code == "NOT_FOUND" && strings.Contains(strings.ToLower(failure.Error.Message), "entity was not found"),
-		// The token belongs to another Firebase project's app.
-		code == "SENDER_ID_MISMATCH",
 		// FCM answers a made-up or mangled token with INVALID_ARGUMENT, the
 		// same word it has for a bad message; only its sentence tells them apart.
 		code == "INVALID_ARGUMENT" && strings.Contains(strings.ToLower(failure.Error.Message), "registration token"):
@@ -234,7 +256,10 @@ func (f *fcmSender) attempt(r *http.Request, m message) (outcome result, expired
 	case response.StatusCode == http.StatusUnauthorized:
 		f.forgetToken(token)
 		return result{unavailable, reason}, true
-	case code == "INVALID_ARGUMENT", response.StatusCode == http.StatusBadRequest:
+	// SENDER_ID_MISMATCH is also what this relay's key from another Firebase
+	// project answers for every phone, so it must not make servers forget
+	// their tokens.
+	case code == "SENDER_ID_MISMATCH", code == "INVALID_ARGUMENT", response.StatusCode == http.StatusBadRequest:
 		return result{rejected, reason}, false
 	default:
 		// 403 (our service account), 429 and 5xx.

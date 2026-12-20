@@ -210,6 +210,7 @@ func post(t *testing.T, handler http.Handler, address, body string) *httptest.Re
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, pushPath, strings.NewReader(body))
 	request.Header.Set("X-Forwarded-For", address)
+	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	return response
@@ -557,7 +558,7 @@ func TestPushSaysWhatBecameOfIt(t *testing.T) {
 		{"apns unregistered", "apns", upstreamAnswer{410, `{"reason":"Unregistered","timestamp":1}`}, 410, "token_unregistered", "apns 410 Unregistered"},
 		{"apns expired token", "apns", upstreamAnswer{410, `{"reason":"ExpiredToken"}`}, 410, "token_unregistered", "apns 410 ExpiredToken"},
 		{"apns bad device token", "apns", upstreamAnswer{400, `{"reason":"BadDeviceToken"}`}, 410, "token_unregistered", "apns 400 BadDeviceToken"},
-		{"apns token of another app", "apns", upstreamAnswer{400, `{"reason":"DeviceTokenNotForTopic"}`}, 410, "token_unregistered", "apns 400 DeviceTokenNotForTopic"},
+		{"apns token of another app", "apns", upstreamAnswer{400, `{"reason":"DeviceTokenNotForTopic"}`}, 400, "push_rejected", "apns 400 DeviceTokenNotForTopic"},
 		{"apns bad message", "apns", upstreamAnswer{400, `{"reason":"PayloadEmpty"}`}, 400, "push_rejected", "apns 400 PayloadEmpty"},
 		{"apns too large", "apns", upstreamAnswer{413, `{"reason":"PayloadTooLarge"}`}, 400, "push_rejected", "apns 413 PayloadTooLarge"},
 		{"apns refuses our key", "apns", upstreamAnswer{403, `{"reason":"InvalidProviderToken"}`}, 502, "push_unavailable", "apns 403 InvalidProviderToken"},
@@ -568,7 +569,7 @@ func TestPushSaysWhatBecameOfIt(t *testing.T) {
 		{"fcm unregistered", "fcm", fcmError(404, "NOT_FOUND", "UNREGISTERED", "Requested entity was not found."), 410, "token_unregistered", "fcm 404 UNREGISTERED"},
 		{"fcm not found", "fcm", fcmError(404, "NOT_FOUND", "", "Requested entity was not found."), 410, "token_unregistered", "fcm 404 NOT_FOUND"},
 		{"fcm invalid registration", "fcm", fcmError(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT", "The registration token is not a valid FCM registration token"), 410, "token_unregistered", "fcm 400 INVALID_ARGUMENT"},
-		{"fcm token of another project", "fcm", fcmError(403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH", "SenderId mismatch"), 410, "token_unregistered", "fcm 403 SENDER_ID_MISMATCH"},
+		{"fcm token of another project", "fcm", fcmError(403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH", "SenderId mismatch"), 400, "push_rejected", "fcm 403 SENDER_ID_MISMATCH"},
 		{"fcm bad message", "fcm", fcmError(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT", "Invalid value at 'message.data'"), 400, "push_rejected", "fcm 400 INVALID_ARGUMENT"},
 		{"fcm unknown project", "fcm", fcmError(404, "NOT_FOUND", "", "Project not found"), 502, "push_unavailable", "fcm 404 NOT_FOUND"},
 		{"fcm refuses our account", "fcm", fcmError(403, "PERMISSION_DENIED", "", "Permission denied"), 502, "push_unavailable", "fcm 403 PERMISSION_DENIED"},
@@ -716,7 +717,7 @@ func TestPushLimitsEachCaller(t *testing.T) {
 	f := newFixture(t)
 	token := func(index int) string { return fmt.Sprintf("%064x", index+1) }
 	for index := range pushesPerIP {
-		if response := post(t, f.relay.routes(), "203.0.113.1, 10.0.0.1", apnsPush(t, token(index))); response.Code != http.StatusOK {
+		if response := post(t, f.relay.routes(), "198.51.100.9, 203.0.113.1", apnsPush(t, token(index))); response.Code != http.StatusOK {
 			t.Fatalf("push %d = %d %s", index, response.Code, response.Body)
 		}
 	}
@@ -758,5 +759,50 @@ func TestLogNamesNoTokenAndNoText(t *testing.T) {
 		if strings.Contains(output, secret) {
 			t.Errorf("the log holds %q: %s", secret, output)
 		}
+	}
+}
+
+func TestClientAddressIsWhatTheProxySaw(t *testing.T) {
+	for _, test := range []struct{ forwarded, remote, want string }{
+		{"203.0.113.7", "10.0.0.2:4000", "203.0.113.7"},
+		// What the caller wrote itself comes first; the proxy's own is last.
+		{"198.51.100.1, 203.0.113.7", "10.0.0.2:4000", "203.0.113.7"},
+		{"", "203.0.113.9:4000", "203.0.113.9"},
+		// One household's IPv6 addresses are one caller.
+		{"2001:db8:1:2:aaaa::1", "10.0.0.2:4000", "2001:db8:1:2::/64"},
+		{"2001:db8:1:2:bbbb::9", "10.0.0.2:4000", "2001:db8:1:2::/64"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, pushPath, nil)
+		request.RemoteAddr = test.remote
+		if test.forwarded != "" {
+			request.Header.Set("X-Forwarded-For", test.forwarded)
+		}
+		if got := clientAddress(request); got != test.want {
+			t.Errorf("clientAddress(%q, %q) = %q, want %q", test.forwarded, test.remote, got, test.want)
+		}
+	}
+}
+
+func TestAPNsTokenCountsAsOnePhoneHoweverItIsCased(t *testing.T) {
+	lower := pushRequest{Platform: platformAPNs, Token: strings.Repeat("ab", 32), Title: "t"}
+	upper := pushRequest{Platform: platformAPNs, Token: strings.Repeat("AB", 32), Title: "t"}
+	if code, text := validate(&lower); code != "" {
+		t.Fatal(code, text)
+	}
+	if code, text := validate(&upper); code != "" {
+		t.Fatal(code, text)
+	}
+	if deviceKey(platformAPNs, lower.Token) != deviceKey(platformAPNs, upper.Token) {
+		t.Fatal("the same token in another case counts as another phone")
+	}
+}
+
+func TestPushWantsJSON(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, pushPath, strings.NewReader("{}"))
+	request.Header.Set("Content-Type", "text/plain")
+	response := httptest.NewRecorder()
+	newRelay(nil, nil, time.Now).routes().ServeHTTP(response, request)
+	if response.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("push = %d", response.Code)
 	}
 }

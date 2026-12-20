@@ -174,10 +174,14 @@ func (a *apnsSender) attempt(r *http.Request, m message) (outcome result, expire
 	reason := fmt.Sprintf("apns %d %s", response.StatusCode, failure.Reason)
 	switch {
 	case response.StatusCode == http.StatusGone,
-		// A token from another app, or a development build's token sent to
-		// production (or the reverse), will not start working either.
-		failure.Reason == "BadDeviceToken", failure.Reason == "DeviceTokenNotForTopic":
+		// A mangled token, or a development build's token sent to production
+		// (or the reverse), will not start working either.
+		failure.Reason == "BadDeviceToken":
 		return result{unregistered, reason}, false
+	case failure.Reason == "DeviceTokenNotForTopic":
+		// Also what a wrong topic on this relay answers for every phone, so it
+		// must not make servers forget their tokens.
+		return result{rejected, reason}, false
 	case failure.Reason == "ExpiredProviderToken":
 		a.forgetToken(token)
 		return result{unavailable, reason}, true

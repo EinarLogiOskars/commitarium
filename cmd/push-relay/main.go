@@ -13,8 +13,10 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -46,7 +48,11 @@ const (
 	platformFCM     = "fcm"
 	pushesPerIP     = 240
 	pushesPerDevice = 60
-	pushWindow      = time.Hour
+	// Every caller together: a backstop for many addresses with made-up
+	// tokens, far above what real servers send.
+	pushesTotal = 20000
+	pushWindow  = time.Hour
+	pruneEvery  = time.Minute
 )
 
 var (
@@ -86,7 +92,9 @@ func run() error {
 	log.Printf("apns configured: %t, fcm configured: %t", configured[platformAPNs], configured[platformFCM])
 	address := env("LISTEN_ADDRESS", ":8091")
 	log.Printf("listening on %s", address)
-	return (&http.Server{Addr: address, Handler: relay.routes(), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe()
+	// Open to anyone: no request may hold a connection for long.
+	return (&http.Server{Addr: address, Handler: relay.routes(), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute}).ListenAndServe()
 }
 
 func env(name, fallback string) string {
@@ -154,6 +162,10 @@ type relay struct {
 	mu        sync.Mutex
 	perAddr   map[string][]time.Time
 	perDevice map[string][]time.Time
+	// Every push let through in the window that began at totalFrom.
+	total     int
+	totalFrom time.Time
+	pruned    time.Time
 }
 
 func newRelay(apns *apnsSender, fcm *fcmSender, now func() time.Time) *relay {
@@ -192,6 +204,11 @@ type pushRequest struct {
 }
 
 func (s *relay) push(w http.ResponseWriter, r *http.Request) {
+	// A web page cannot make its visitors' browsers send JSON here unasked.
+	if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "invalid_request", "send application/json", "")
+		return
+	}
 	var request pushRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	decoder.DisallowUnknownFields()
@@ -245,6 +262,8 @@ func validate(request *pushRequest) (code, text string) {
 		if !apnsTokenPattern.MatchString(request.Token) {
 			return "invalid_token", "an apns token is 64 to 200 hexadecimal characters"
 		}
+		// One phone is one token, however its letters are cased.
+		request.Token = strings.ToLower(request.Token)
 	case platformFCM:
 		if len(request.Token) > maxFCMToken || !fcmTokenPattern.MatchString(request.Token) {
 			return "invalid_token", "that is not an fcm registration token"
@@ -306,27 +325,49 @@ func (s *relay) allow(address, device string) (time.Duration, bool) {
 	defer s.mu.Unlock()
 	now := s.now()
 	cutoff := now.Add(-pushWindow)
-	for _, group := range []map[string][]time.Time{s.perAddr, s.perDevice} {
-		for key, times := range group {
-			if kept := within(times, cutoff); len(kept) > 0 {
-				group[key] = kept
-			} else {
-				delete(group, key)
+	// Old entries go once a minute, not on every push: the maps grow with
+	// whoever calls, and each push would otherwise walk them all.
+	if now.Sub(s.pruned) >= pruneEvery {
+		s.pruned = now
+		for _, group := range []map[string][]time.Time{s.perAddr, s.perDevice} {
+			for key, times := range group {
+				if kept := within(times, cutoff); len(kept) > 0 {
+					group[key] = kept
+				} else {
+					delete(group, key)
+				}
 			}
 		}
 	}
-	var wait time.Duration
-	if times := s.perAddr[address]; len(times) >= pushesPerIP {
-		wait = max(wait, times[len(times)-pushesPerIP].Add(pushWindow).Sub(now))
+	if now.Sub(s.totalFrom) >= pushWindow {
+		s.total, s.totalFrom = 0, now
 	}
-	if times := s.perDevice[device]; len(times) >= pushesPerDevice {
-		wait = max(wait, times[len(times)-pushesPerDevice].Add(pushWindow).Sub(now))
+	if s.total >= pushesTotal {
+		return s.totalFrom.Add(pushWindow).Sub(now), false
+	}
+	fromAddress := within(s.perAddr[address], cutoff)
+	toDevice := within(s.perDevice[device], cutoff)
+	// within filters in place, so what is kept goes back at once; a refused
+	// push adds no entry of its own.
+	if len(fromAddress) > 0 {
+		s.perAddr[address] = fromAddress
+	}
+	if len(toDevice) > 0 {
+		s.perDevice[device] = toDevice
+	}
+	var wait time.Duration
+	if len(fromAddress) >= pushesPerIP {
+		wait = max(wait, fromAddress[len(fromAddress)-pushesPerIP].Add(pushWindow).Sub(now))
+	}
+	if len(toDevice) >= pushesPerDevice {
+		wait = max(wait, toDevice[len(toDevice)-pushesPerDevice].Add(pushWindow).Sub(now))
 	}
 	if wait > 0 {
 		return wait, false
 	}
-	s.perAddr[address] = append(s.perAddr[address], now)
-	s.perDevice[device] = append(s.perDevice[device], now)
+	s.perAddr[address] = append(fromAddress, now)
+	s.perDevice[device] = append(toDevice, now)
+	s.total++
 	return 0, true
 }
 
@@ -340,16 +381,26 @@ func within(times []time.Time, cutoff time.Time) []time.Time {
 	return kept
 }
 
-// clientAddress trusts the forwarded address Caddy sets in front of us.
+// clientAddress is who called, as the proxy in front of us saw them: the
+// last forwarded address is the one Caddy wrote, whatever the caller sent
+// before it. An IPv6 caller counts as its /64, which one household holds
+// whole.
 func clientAddress(r *http.Request) string {
-	if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); forwarded != "" {
-		return forwarded
+	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	address := strings.TrimSpace(forwarded[len(forwarded)-1])
+	if address == "" {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			return r.RemoteAddr
+		}
+		address = host
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	if ip, err := netip.ParseAddr(address); err == nil && ip.Is6() && !ip.Is4In6() {
+		if prefix, err := ip.Prefix(64); err == nil {
+			return prefix.String()
+		}
 	}
-	return host
+	return address
 }
 
 // encode is json.Marshal without the HTML escaping, which would spend a
