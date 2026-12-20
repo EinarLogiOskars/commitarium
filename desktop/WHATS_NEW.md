@@ -1,5 +1,7 @@
-- **Commitarium on your phone.** An iPhone and Android app that pairs with your server by scanning a QR code, with your chats, work, apps and notifications. Apps open full screen inside it, and Developer mode fits a phone too. Install the Android app from this release (Commitarium_0.22.2_android_arm64.apk); the iPhone app follows through TestFlight.
-- **New work goes live by itself.** On a server, finished work is deployed automatically: Mayka deploys once a feature's work has merged and waits while more of it is still coming, so the live app never shows it half done. If she leaves an app behind, Commitarium deploys it. Turn it off in Settings → Server.
-- **Apps open the real app.** On a server too, the Apps page opens the deployed app at its address, not the preview.
-- **Reconnecting, not errors.** When the server is briefly out of reach, a small Reconnecting note shows while Commitarium tries again, and you only see an error if it really can't reach it.
-- **Mayka acts on her own when you've said so.** In Build everything she no longer stops to ask because her tools reported a plan mode you never turned on.
+- **Apps with a look of their own.** For a new app Mayka researches the design first and writes a design brief you can read on the Vision page. Builders follow it, and Mayka checks the finished screens against it at phone and computer widths, in light and dark.
+- **Your app stays open under Mayka.** On the phone an app runs in its own layer, with a back button and Mayka's button above it. Her chat slides over the app and away again, and the app is exactly as you left it.
+- **Show Mayka what you see.** From her chat over an app on the phone, "Screenshot the app" in the + menu attaches a picture of it.
+- **Mayka remembers.** She keeps what you've told her across chats and projects, and you can read and remove it in Settings.
+- **Mayka has her own chat.** One fixed chat behind her button on the computer and her tab on the phone.
+- **Apps follow your theme.** Deployed apps and app windows open in Commitarium's light or dark theme.
+- **Smaller things.** Long-press menus on the phone, deleting a project from its menu, waiting for the real app instead of opening a test copy, and the Android keyboard no longer covers the chat box.
