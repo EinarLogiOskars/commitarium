@@ -6656,8 +6656,7 @@ func (starter *RemoteLeadStarter) handleInputRequired(
 		return fmt.Errorf("record agent environment request: %w", err)
 	}
 	return starter.waitRun(ctx, request.runID,
-		"The lead requested approved additions to the managed project environment: "+
-			strings.Join(result.EnvironmentRequest.SystemPackages, ", ")+". Review the request before provisioning.",
+		execution.EnvironmentWaitReason(result.EnvironmentRequest.SystemPackages),
 		execution.RunWaitKindBlocker,
 	)
 }

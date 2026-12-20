@@ -199,8 +199,23 @@ func (api *API) attentionForFeature(
 		}, nil
 	}
 
-	if request, ok := environmentsByRun[currentRun.ID]; ok {
-		return []attentionItem{environmentAttention(base, request)}, nil, nil
+	// A request still unanswered is the run's wait only while the run waits
+	// for it: continued past it, the run needs whatever it waits for now.
+	request, ok := environmentsByRun[currentRun.ID]
+	if ok && request.Status == projectenvironment.StatusRequested && !execution.AwaitsEnvironment(currentRun.Reason) {
+		ok = false
+	}
+	if ok {
+		item := environmentAttention(base, request)
+		if item.Kind != "environment_approval" {
+			return []attentionItem{item}, nil, nil
+		}
+		// Asked for under autopilot, it is Mayka's to look at first.
+		quieted, err := api.autopilotAttention(ctx, item, currentRun, currentProject.App)
+		if err != nil {
+			return nil, nil, err
+		}
+		return []attentionItem{quieted}, nil, nil
 	}
 	if currentRun.Status == execution.RunStatusFailed {
 		base.ID = "run_failed:" + currentRun.ID
@@ -313,8 +328,9 @@ type runStateSince interface {
 	RunStateSince(ctx context.Context, runID string) (time.Time, error)
 }
 
-// autopilotAttention quiets a blocked or failed run, or one at its first
-// round limit, that autopilot is still on: the assistant is finding out why and continuing it. The item is not
+// autopilotAttention quiets a wait that autopilot is still on (a blocked or
+// failed run, one at its first round limit, an environment change asked
+// for): the assistant is looking at it and continuing the work. The item is not
 // actionable and has its own kind and ID, so the inbox asks the user, and the
 // desktop notifies, only once autopilot gives up. Should autopilot still be
 // on it autopilotStallAfter after the run blocked, the item becomes an
@@ -349,8 +365,7 @@ func (api *API) autopilotAttention(
 			"Check in with Mayka to decide."
 		return item, nil
 	}
-	if api.conversations == nil || (item.Kind != "blocker" && item.Kind != "run_failed" &&
-		item.Kind != string(execution.RunWaitKindRoundCap)) {
+	if api.conversations == nil || !autopilotLooksFirst(item.Kind) {
 		return item, nil
 	}
 	blockedAt, err := api.runBlockedAt(ctx, run)
@@ -358,7 +373,8 @@ func (api *API) autopilotAttention(
 		return attentionItem{}, err
 	}
 	if !api.conversations.AutopilotHandles(ctx, item.ProjectID, item.FeatureID, blockedAt) {
-		if app {
+		// An environment request keeps its own words: what is asked for.
+		if app && item.Kind != "environment_approval" {
 			item.Title = "This needs your help"
 			item.Detail = item.FeatureTitle + " stopped and needs your help. Check in with Mayka."
 		}
@@ -387,6 +403,19 @@ func (api *API) autopilotAttention(
 	item.Actionable = false
 	item.Title = "Autopilot is handling this"
 	return item, nil
+}
+
+// autopilotLooksFirst reports whether a wait of this kind is one Mayka can
+// move past herself where autopilot is on the work: a stop, or an
+// environment change the lead asked for, which she continues without or
+// leaves to the user. A question or a plan to approve she cannot answer,
+// so those are the user's at once.
+func autopilotLooksFirst(kind string) bool {
+	switch kind {
+	case "blocker", "run_failed", "environment_approval", string(execution.RunWaitKindRoundCap):
+		return true
+	}
+	return false
 }
 
 // Notification categories for attention items. Quiet kinds are ordinary
