@@ -1,7 +1,6 @@
-- **Apps with a look of their own.** For a new app Mayka researches the design first and writes a design brief you can read on the Vision page. Builders follow it, and Mayka checks the finished screens against it at phone and computer widths, in light and dark.
-- **Your app stays open under Mayka.** On the phone an app runs in its own layer, with a back button and Mayka's button above it. Her chat slides over the app and away again, and the app is exactly as you left it.
-- **Show Mayka what you see.** From her chat over an app on the phone, "Screenshot the app" in the + menu attaches a picture of it.
-- **Mayka remembers.** She keeps what you've told her across chats and projects, and you can read and remove it in Settings.
-- **Mayka has her own chat.** One fixed chat behind her button on the computer and her tab on the phone.
-- **Apps follow your theme.** Deployed apps and app windows open in Commitarium's light or dark theme.
-- **Smaller things.** Long-press menus on the phone, deleting a project from its menu, waiting for the real app instead of opening a test copy, and the Android keyboard no longer covers the chat box.
+- **Notifications reach your phone.** When work needs your decision, fails or merges, your phone tells you even with Commitarium closed. Tapping the notification opens the chat the work came from. Choose which kinds you get in Settings.
+- **Servers name themselves.** Rename a server once and every computer and phone paired with it shows that name.
+- **A server you can't reach says so.** Instead of a blank screen you get what went wrong and a way out: its earlier address, another server, or this computer.
+- **Fewer interruptions under autopilot.** When Mayka is building for you and an agent asks for something in its environment, she looks at it first; you hear of it only if she leaves it to you.
+- **Running work stays in view.** Work in progress is pinned at the bottom of the chat, folded into one line when several run at once.
+- **Smaller things.** The agents' browser starts again for look checks, and long links in a design brief wrap.
