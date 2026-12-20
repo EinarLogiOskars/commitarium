@@ -2,7 +2,6 @@
 //! for a push token and leaves it with the server it shows, and a tap on a
 //! notification tells the page where to go.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -19,9 +18,9 @@ pub struct Tap {
 /// the page was there to hear of it.
 static TAP: Mutex<Option<Tap>> = Mutex::new(None);
 
-/// Whether the server shown holds this phone's token, so it does the
-/// notifying and the app makes none of its own.
-static REGISTERED: AtomicBool = AtomicBool::new(false);
+/// The server that took this phone's token, by fingerprint: it does the
+/// notifying, and while it is the one shown the app makes none of its own.
+static REGISTERED: Mutex<Option<String>> = Mutex::new(None);
 
 const TAPPED: &str = "push-tap";
 const CHANGED: &str = "push-registered";
@@ -43,15 +42,33 @@ pub(crate) fn token(app: &AppHandle, platform: &'static str, token: String, sand
     tauri::async_runtime::spawn(async move {
         let body = serde_json::json!({ "platform": platform, "token": token, "sandbox": sandbox });
         match crate::remote::push_token(&app, Some(body)).await {
-            Ok(()) => registered(&app, true),
-            Err(error) => eprintln!("[push] the server did not take the token: {error}"),
+            Ok(server) => registered(&app, Some(server)),
+            // A server without push, or one not reached: the app goes on
+            // notifying by itself.
+            Err(error) => {
+                eprintln!("[push] the server did not take the token: {error}");
+                registered(&app, None);
+            }
         }
     });
 }
 
-fn registered(app: &AppHandle, now: bool) {
-    REGISTERED.store(now, Ordering::Relaxed);
-    let _ = app.emit(CHANGED, now);
+fn registered(app: &AppHandle, server: Option<String>) {
+    *REGISTERED.lock().unwrap_or_else(|held| held.into_inner()) = server;
+    let _ = app.emit(CHANGED, shown_is_registered(app));
+}
+
+fn shown_is_registered(app: &AppHandle) -> bool {
+    let registered = REGISTERED
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .clone();
+    registered.is_some()
+        && registered
+            == crate::remote::active_host(app)
+                .ok()
+                .flatten()
+                .map(|host| host.fingerprint)
 }
 
 /// Asks the system for a push token; the server has it a moment later.
@@ -67,20 +84,18 @@ pub fn push_register(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Takes this phone's token back from the server shown.
+/// Takes this phone's token back from the server shown. Asked whenever
+/// notifications are off, since the server may hold one from an earlier run.
 #[tauri::command]
 pub async fn push_unregister(app: AppHandle) -> Result<(), String> {
-    if !REGISTERED.load(Ordering::Relaxed) {
-        return Ok(());
-    }
     crate::remote::push_token(&app, None).await?;
-    registered(&app, false);
+    registered(&app, None);
     Ok(())
 }
 
 #[tauri::command]
-pub fn push_registered() -> bool {
-    REGISTERED.load(Ordering::Relaxed)
+pub fn push_registered(app: AppHandle) -> bool {
+    shown_is_registered(&app)
 }
 
 /// The tap waiting to be followed, once.

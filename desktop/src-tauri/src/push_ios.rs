@@ -31,17 +31,36 @@ static BEHIND: AtomicUsize = AtomicUsize::new(0);
 const SHOWN: usize = 2 | 8 | 16;
 
 /// Whether Apple's test service issued the token, as it does for a build
-/// run from Xcode; one from TestFlight or the App Store is the real one's.
-const SANDBOX: bool = cfg!(debug_assertions);
+/// signed for development, whatever its optimisation; one from TestFlight
+/// or the App Store is the real service's and carries no such profile.
+fn sandbox() -> bool {
+    let Some(profile) = std::env::current_exe()
+        .ok()
+        .and_then(|app| Some(app.parent()?.join("embedded.mobileprovision")))
+        .and_then(|path| std::fs::read(path).ok())
+    else {
+        return false;
+    };
+    // The profile is a signed envelope around a readable property list.
+    let profile = String::from_utf8_lossy(&profile);
+    profile
+        .split_once("<key>aps-environment</key>")
+        .and_then(|(_, after)| after.split_once("</string>"))
+        .is_some_and(|(value, _)| value.contains("development"))
+}
 
-/// Called once as the app starts: before a tap that opened it is told.
-pub fn install(app: &AppHandle) {
+/// Called before the app's loop starts, so a tap that opens the app finds
+/// our delegate there.
+pub fn stand_ready(app: &AppHandle) {
     let _ = APP.set(app.clone());
+    // SAFETY: on the main thread.
+    unsafe { stand_in_front() }
+}
+
+/// Called as the app starts, once it has its delegate.
+pub fn install() {
     // SAFETY: on the main thread, during launch.
-    unsafe {
-        hear_the_token();
-        stand_in_front();
-    }
+    unsafe { hear_the_token() }
 }
 
 /// Asks Apple for this device's token. The answer comes to the app's
@@ -84,6 +103,12 @@ unsafe fn hear_the_token() {
         let method: Imp = std::mem::transmute(method);
         objc2::ffi::class_addMethod(class, name, method, c"v@:@@".as_ptr());
     }
+    // The application may have noted what its delegate answers when it was
+    // set: setting it again has it look once more. It does not keep its
+    // delegate alive, so this hold stays.
+    let held: *mut AnyObject = msg_send![delegate, retain];
+    let _: () = msg_send![application, setDelegate: std::ptr::null_mut::<AnyObject>()];
+    let _: () = msg_send![application, setDelegate: held];
 }
 
 unsafe extern "C-unwind" fn token_given(
@@ -104,7 +129,7 @@ unsafe extern "C-unwind" fn token_given(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    crate::push::token(app, "apns", token, SANDBOX);
+    crate::push::token(app, "apns", token, sandbox());
 }
 
 unsafe extern "C-unwind" fn token_refused(
@@ -113,6 +138,9 @@ unsafe extern "C-unwind" fn token_refused(
     _application: *mut AnyObject,
     error: *mut AnyObject,
 ) {
+    if error.is_null() {
+        return;
+    }
     let said: *mut AnyObject = msg_send![error, localizedDescription];
     eprintln!("[push] Apple gave no token: {}", text(said));
 }

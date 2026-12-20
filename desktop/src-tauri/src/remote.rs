@@ -191,11 +191,12 @@ pub(crate) fn active_host(app: &AppHandle) -> Result<Option<PairedHost>, String>
 }
 
 /// Leaves this device's push token with the server shown, or with `None`
-/// takes it back (PUSH_PLAN.md). The gateway knows who is asking.
+/// takes it back (PUSH_PLAN.md). The gateway knows who is asking. Answers
+/// with the server's fingerprint.
 pub(crate) async fn push_token(
     app: &AppHandle,
     target: Option<serde_json::Value>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let host = active_host(app)?.ok_or("no server is shown")?;
     let client = host_client(&device_identity()?, &host.fingerprint)?;
     let url = format!("https://{}/push/token", host.address);
@@ -209,7 +210,7 @@ pub(crate) async fn push_token(
         .await
         .map_err(|e| e.to_string())?;
     if answer.status().is_success() {
-        Ok(())
+        Ok(host.fingerprint)
     } else {
         Err(format!("the server answered {}", answer.status()))
     }

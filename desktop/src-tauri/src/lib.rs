@@ -72,7 +72,7 @@ pub fn run() {
     // And lays its bar over an app's own page.
     #[cfg(target_os = "android")]
     let builder = builder.plugin(app_bar_android::init());
-    builder
+    let app = builder
         .manage(desktop_services::ExitCoordinator::default())
         .manage(desktop_services::NotificationCoordinator::default())
         .manage(desktop_services::BackupCoordinator::default())
@@ -105,7 +105,7 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             keyboard_ios::hide_form_bar();
             #[cfg(target_os = "ios")]
-            push_ios::install(app.handle());
+            push_ios::install();
             #[cfg(desktop)]
             app.on_menu_event(|app, event| {
                 if event.id() == QUIT_MENU_ITEM {
@@ -217,62 +217,65 @@ pub fn run() {
             profiles::disconnect_profile,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(move |app, event| match event {
-            // The red button closes the main window, and quits the app. Ask
-            // before the window goes, since the quit question shows in it.
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::CloseRequested { api, .. },
-                ..
-            } if label == "main" && !updater::is_restarting(app) => {
-                let coordinator = app.state::<desktop_services::ExitCoordinator>();
-                match desktop_services::begin_exit_stop(&coordinator) {
-                    desktop_services::ExitRequestAction::Prompt(request_id) => {
-                        api.prevent_close();
-                        desktop_services::decide_exit(app.clone(), request_id);
-                    }
-                    desktop_services::ExitRequestAction::Wait => api.prevent_close(),
-                    desktop_services::ExitRequestAction::Allow => {}
+        .expect("error while building tauri application");
+    // Before the loop starts: a tap that opens the app is told early.
+    #[cfg(target_os = "ios")]
+    push_ios::stand_ready(app.handle());
+    app.run(move |app, event| match event {
+        // The red button closes the main window, and quits the app. Ask
+        // before the window goes, since the quit question shows in it.
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == "main" && !updater::is_restarting(app) => {
+            let coordinator = app.state::<desktop_services::ExitCoordinator>();
+            match desktop_services::begin_exit_stop(&coordinator) {
+                desktop_services::ExitRequestAction::Prompt(request_id) => {
+                    api.prevent_close();
+                    desktop_services::decide_exit(app.clone(), request_id);
                 }
+                desktop_services::ExitRequestAction::Wait => api.prevent_close(),
+                desktop_services::ExitRequestAction::Allow => {}
             }
-            tauri::RunEvent::ExitRequested { api, .. } if !updater::is_restarting(app) => {
-                let coordinator = app.state::<desktop_services::ExitCoordinator>();
-                match desktop_services::begin_exit_stop(&coordinator) {
-                    desktop_services::ExitRequestAction::Prompt(request_id) => {
-                        api.prevent_exit();
-                        desktop_services::decide_exit(app.clone(), request_id);
-                    }
-                    desktop_services::ExitRequestAction::Wait => api.prevent_exit(),
-                    desktop_services::ExitRequestAction::Allow => host::wind_down(app),
+        }
+        tauri::RunEvent::ExitRequested { api, .. } if !updater::is_restarting(app) => {
+            let coordinator = app.state::<desktop_services::ExitCoordinator>();
+            match desktop_services::begin_exit_stop(&coordinator) {
+                desktop_services::ExitRequestAction::Prompt(request_id) => {
+                    api.prevent_exit();
+                    desktop_services::decide_exit(app.clone(), request_id);
                 }
+                desktop_services::ExitRequestAction::Wait => api.prevent_exit(),
+                desktop_services::ExitRequestAction::Allow => host::wind_down(app),
             }
-            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => {
-                host::wind_down(app);
-            }
-            // Back from the background: iOS may have taken the bridges'
-            // listening sockets, so each listens again on its own port.
-            // (RunEvent::Resumed is the event loop's, not the app's.) Under
-            // the scene life cycle iOS 27 needs, tao sends no Resumed, only
-            // Focused(true) as the scene becomes active; rearm leaves a port
-            // that still answers alone, so running it on every focus is cheap.
-            #[cfg(mobile)]
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::Resumed | tauri::WindowEvent::Focused(true),
-                ..
-            } if label == "main" => {
-                let pages = app.clone();
-                tauri::async_runtime::spawn_blocking(move || app_pages::rearm(&pages));
-                let bridges = host::open_bridges(app);
-                tauri::async_runtime::spawn(async move {
-                    for bridge in bridges {
-                        for port in bridge.rearm().await {
-                            eprintln!("could not listen on port {port} again after resuming");
-                        }
+        }
+        tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => {
+            host::wind_down(app);
+        }
+        // Back from the background: iOS may have taken the bridges'
+        // listening sockets, so each listens again on its own port.
+        // (RunEvent::Resumed is the event loop's, not the app's.) Under
+        // the scene life cycle iOS 27 needs, tao sends no Resumed, only
+        // Focused(true) as the scene becomes active; rearm leaves a port
+        // that still answers alone, so running it on every focus is cheap.
+        #[cfg(mobile)]
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resumed | tauri::WindowEvent::Focused(true),
+            ..
+        } if label == "main" => {
+            let pages = app.clone();
+            tauri::async_runtime::spawn_blocking(move || app_pages::rearm(&pages));
+            let bridges = host::open_bridges(app);
+            tauri::async_runtime::spawn(async move {
+                for bridge in bridges {
+                    for port in bridge.rearm().await {
+                        eprintln!("could not listen on port {port} again after resuming");
                     }
-                });
-            }
-            _ => {}
-        });
+                }
+            });
+        }
+        _ => {}
+    });
 }
