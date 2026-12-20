@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use crate::lifecycle::{Lifecycle, Projects};
 use crate::preview::{coordinator_json, coordinator_url};
+use crate::push::Notice;
 use crate::runtime::block_on;
 use crate::server::Shared;
 use crate::{environment, preview_check, test_preview};
@@ -29,6 +30,24 @@ struct AttentionItem {
     kind: String,
     validation_job_id: Option<String>,
     environment_request_id: Option<String>,
+    #[serde(default)]
+    id: String,
+    /// The notification category; the coordinator alone decides what
+    /// interrupts the user, and an item without one is quiet.
+    #[serde(default)]
+    notify: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    project_id: String,
+    #[serde(default)]
+    project_name: String,
+    #[serde(default)]
+    feature_id: String,
+    #[serde(default)]
+    feature_title: String,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +95,7 @@ async fn start_pending(client: &reqwest::Client, shared: &Arc<Shared>, started: 
     let mut environments = Vec::new();
     if let Ok(attention) = pending::<Attention>(client, "/api/v1/attention", "attention").await {
         environments.extend(environment_changes(&attention, &started.provisioning));
+        notify_phones(shared, &attention);
         validation.extend(pending_validation(attention));
     }
     for request_id in environments {
@@ -166,6 +186,34 @@ async fn pending<T: for<'de> Deserialize<'de>>(
         .await
         .map_err(|e| format!("{name}: {e}"))?;
     coordinator_json(response, name).await
+}
+
+/// Tells the paired phones what newly needs the user, once (PUSH_PLAN.md).
+fn notify_phones(shared: &Arc<Shared>, attention: &Attention) {
+    let Some((push, paired)) = shared.push() else {
+        return;
+    };
+    let fresh = push.unannounced(notices(attention));
+    if !fresh.is_empty() {
+        thread::spawn(move || block_on(push.deliver(&fresh, &paired)));
+    }
+}
+
+/// The attention items that notify, worded as the desktop words them.
+fn notices(attention: &Attention) -> Vec<Notice> {
+    attention
+        .items
+        .iter()
+        .filter(|item| !item.id.is_empty() && !item.notify.is_empty())
+        .map(|item| Notice {
+            id: item.id.clone(),
+            kind: item.notify.clone(),
+            title: format!("{} · {}", item.title, item.project_name),
+            body: format!("{} — {}", item.feature_title, item.detail),
+            project_id: item.project_id.clone(),
+            feature_id: item.feature_id.clone(),
+        })
+        .collect()
 }
 
 /// The environment changes to ask for, until the coordinator hands each to

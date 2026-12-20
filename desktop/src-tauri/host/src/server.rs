@@ -254,6 +254,21 @@ impl Shared {
         Err("publishing works on a server only".to_string())
     }
 
+    /// Push notifications and the devices paired right now, on a host that
+    /// paired phones reach.
+    pub(crate) fn push(&self) -> Option<(Arc<crate::push::Push>, Vec<String>)> {
+        #[cfg(unix)]
+        if let Some((gateway, _)) = self.gateway.get() {
+            let paired = gateway
+                .devices()
+                .into_iter()
+                .map(|device| device.fingerprint)
+                .collect();
+            return Some((gateway.push(), paired));
+        }
+        None
+    }
+
     #[cfg(unix)]
     pub fn use_gateway(&self, gateway: Arc<crate::gateway::Gateway>, port: u16) {
         let _ = self.gateway.set((gateway, port));

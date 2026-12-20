@@ -56,10 +56,14 @@ coordinator ──(new attention item)──▶ push relay ──▶ APNs / FCM 
    tells the caller when a token is no longer valid, limits how much one
    caller and one token may send, and is deployed beside the Marketplace's
    sign-up service.
-2. **P2 Server.** A paired device registers and removes its push token; the
-   coordinator sends to the relay when a notifying attention item appears,
-   once per item and device, drops tokens the relay calls invalid, and has
-   the relay's address as a server setting.
+2. **P2 Server.** The host knows the paired devices, so it does this: a
+   paired device leaves its push token at the gateway (`PUT /push/token`,
+   `DELETE` to stop), kept apart from the device list so no other device
+   reads it. The host already watches the coordinator's attention list; when
+   an item that notifies appears it sends it once to every phone, drops a
+   token the relay calls gone, and forgets a revoked device's. The relay's
+   address is the publisher's unless `COMMITARIUM_PUSH_RELAY` names another,
+   or says `off`.
 3. **P3 iPhone.** The app registers for remote notifications and hands its
    token to the server; a tap, on a cold start too, opens the project, work
    order or chat. The notification plugin ignores push notifications on

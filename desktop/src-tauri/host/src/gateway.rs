@@ -35,6 +35,7 @@ use crate::device_keys::{
     fingerprint, pake_answer, proof, proof_matches, provider, Identity, PairDone, PairFinish,
     PairStart, DEVICE_SIDE, HOST_SIDE, TUNNEL_PREFIX, TUNNEL_PROTOCOL,
 };
+use crate::push::{Push, Target};
 
 pub const DEFAULT_PORT: u16 = 7443;
 const IDENTITY_FILE: &str = "host-identity.json";
@@ -44,6 +45,8 @@ const PAIRING_WINDOW: Duration = Duration::from_secs(5 * 60);
 const PAIRING_ATTEMPTS: u8 = 3;
 const HANDSHAKE_PATIENCE: Duration = Duration::from_secs(10);
 const MAX_PAIRING_BODY: usize = 16 * 1024;
+/// Where a paired phone leaves its push token (PUSH_PLAN.md).
+const PUSH_TOKEN_PATH: &str = "/push/token";
 /// Crockford's alphabet: no letters that read as numbers.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -87,6 +90,8 @@ pub struct Gateway {
     /// Ticks when a device is revoked, so its connections look again.
     revoked: watch::Sender<u64>,
     client: Client<HttpConnector, Incoming>,
+    /// Where each paired phone is reached with a push notification.
+    push: Arc<Push>,
 }
 
 /// Where to pair: the code and how long it lasts.
@@ -118,6 +123,7 @@ impl Gateway {
             window: Mutex::new(None),
             revoked: watch::channel(0).0,
             client: Client::builder(TokioExecutor::new()).build_http(),
+            push: Arc::new(Push::open(dir)),
         }))
     }
 
@@ -127,6 +133,10 @@ impl Gateway {
 
     pub fn devices(&self) -> Vec<Device> {
         self.devices_held().clone()
+    }
+
+    pub fn push(&self) -> Arc<Push> {
+        self.push.clone()
     }
 
     fn devices_held(&self) -> std::sync::MutexGuard<'_, Vec<Device>> {
@@ -172,12 +182,17 @@ impl Gateway {
     /// Removes a device and ends its open connections.
     pub fn revoke(&self, device: &str) -> Result<(), String> {
         let mut devices = self.devices_held();
-        let before = devices.len();
-        devices.retain(|d| d.fingerprint != device && d.name != device);
-        if devices.len() == before {
+        let (gone, kept): (Vec<Device>, Vec<Device>) = devices
+            .drain(..)
+            .partition(|d| d.fingerprint == device || d.name == device);
+        *devices = kept;
+        if gone.is_empty() {
             return Err(format!("no device matches {device}"));
         }
         write_private(&self.dir.join(DEVICES_FILE), &*devices)?;
+        for device in &gone {
+            self.push.forget(&device.fingerprint);
+        }
         drop(devices);
         self.revoked.send_modify(|tick| *tick += 1);
         Ok(())
@@ -277,10 +292,11 @@ impl Gateway {
         }
         let mut revoked = self.revoked.subscribe();
         let gateway = self.clone();
-        let is_paired = paired.is_some();
+        let asking = paired.clone();
         let service = service_fn(move |request| {
             let gateway = gateway.clone();
-            async move { Ok::<_, hyper::Error>(gateway.answer(request, is_paired).await) }
+            let asking = asking.clone();
+            async move { Ok::<_, hyper::Error>(gateway.answer(request, asking.as_deref()).await) }
         });
         let connection = hyper::server::conn::http1::Builder::new()
             .serve_connection(TokioIo::new(stream), service)
@@ -298,9 +314,10 @@ impl Gateway {
         }
     }
 
-    async fn answer(&self, request: Request<Incoming>, paired: bool) -> Reply {
+    /// `device` is the paired device asking, by its fingerprint.
+    async fn answer(&self, request: Request<Incoming>, device: Option<&str>) -> Reply {
         let path = request.uri().path().to_string();
-        if !paired {
+        let Some(device) = device else {
             return match (request.method(), path.as_str()) {
                 (&Method::POST, "/pair/start") => {
                     self.pairing_step(request, |start| self.start_pairing(start))
@@ -312,6 +329,9 @@ impl Gateway {
                 }
                 _ => plain(StatusCode::NOT_FOUND),
             };
+        };
+        if path == PUSH_TOKEN_PATH {
+            return self.push_token(request, device).await;
         }
         if let Some(port) = path.strip_prefix(TUNNEL_PREFIX) {
             return self.tunnel(request, port);
@@ -343,6 +363,34 @@ impl Gateway {
         headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
         headers.insert(UPGRADE, HeaderValue::from_static(TUNNEL_PROTOCOL));
         response
+    }
+
+    /// A phone says where push notifications reach it, or that they should
+    /// stop. The gateway answers this itself, since only it knows which
+    /// device is asking.
+    async fn push_token(&self, request: Request<Incoming>, device: &str) -> Reply {
+        match *request.method() {
+            Method::DELETE => {
+                self.push.forget(device);
+                plain(StatusCode::NO_CONTENT)
+            }
+            Method::PUT => {
+                let Ok(body) = Limited::new(request.into_body(), MAX_PAIRING_BODY)
+                    .collect()
+                    .await
+                else {
+                    return plain(StatusCode::BAD_REQUEST);
+                };
+                let registered = serde_json::from_slice::<Target>(&body.to_bytes())
+                    .is_ok_and(|target| self.push.register(device, target));
+                plain(if registered {
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::BAD_REQUEST
+                })
+            }
+            _ => plain(StatusCode::METHOD_NOT_ALLOWED),
+        }
     }
 
     async fn pairing_step<B, A>(
