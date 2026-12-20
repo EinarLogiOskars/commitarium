@@ -69,3 +69,25 @@ export class Reader {
     this.said = "";
   }
 }
+
+const words = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s']/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+/**
+ * Whether what was heard is her own voice coming back through the
+ * microphone: the same words, in the same order, as something she just said.
+ * The phone takes most of her voice out of what it hears, not all of it. A
+ * word at either end may be cut in half, so those may differ.
+ */
+export function echoes(heard: string, said: string[]): boolean {
+  const mine = ` ${words(said.join(" ")).join(" ")} `;
+  const theirs = words(heard);
+  if (!theirs.length || mine.length < 3) return false;
+  const within = (part: string[]) => part.length > 0 && mine.includes(` ${part.join(" ")} `);
+  if (within(theirs)) return true;
+  return theirs.length >= 3 && (within(theirs.slice(1)) || within(theirs.slice(0, -1)));
+}

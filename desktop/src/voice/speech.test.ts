@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Reader, speakable } from "./speech";
+import { Reader, echoes, speakable } from "./speech";
 
 describe("speakable", () => {
   it("takes out what a voice would stumble on", () => {
@@ -45,5 +45,22 @@ describe("Reader", () => {
   it("says a reply that was never shown while written", () => {
     const reader = new Reader();
     expect(reader.next("Done. It is merged.", true)).toEqual(["Done.", "It is merged."]);
+  });
+});
+
+describe("echoes", () => {
+  const said = ["Sorry, I didn't quite catch that.", "Tell me a bit more about what you'd like it to do."];
+
+  it("knows her own words coming back", () => {
+    expect(echoes("Sorry, I", said)).toBe(true);
+    expect(echoes("tell me a bit more about", said)).toBe(true);
+    expect(echoes("or I didn't quite catch", said)).toBe(true);
+  });
+
+  it("lets the user's own words through", () => {
+    expect(echoes("No wait", said)).toBe(false);
+    expect(echoes("I'd like a to-do app", said)).toBe(false);
+    expect(echoes("catch me later", said)).toBe(false);
+    expect(echoes("Hi", [])).toBe(false);
   });
 });

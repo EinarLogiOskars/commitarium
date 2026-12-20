@@ -22,8 +22,15 @@ import Speech
 final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
     @objc static let shared = CommitariumVoice()
 
-    /// How long a silence ends what the user is saying.
-    private static let pause: TimeInterval = 1.2
+    /// How long a silence ends what the user is saying. A silence is no
+    /// sound of a voice and no new word: the words alone arrive in bursts,
+    /// with gaps of their own in the middle of a sentence.
+    private static let pause: TimeInterval = 1.6
+    /// With no new word for this long a remark is over whatever the sound,
+    /// so a noisy room cannot hold it open.
+    private static let longest: TimeInterval = 4
+    /// How loud the microphone is when someone speaks, of a full signal 1.
+    private static let voiceLevel: Float = 0.02
 
     private var tell: ((NSString, NSString) -> Void)?
     private let engine = AVAudioEngine()
@@ -33,6 +40,9 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
     private var task: SFSpeechRecognitionTask?
     private var quiet: Timer?
     private var heard = ""
+    /// When the last new word came, and when a voice last sounded.
+    private var lastWord = Date.distantPast
+    private var lastSound = Date.distantPast
     private var active = false
     /// Counts the rounds of listening, so a late answer to an earlier round
     /// is left alone.
@@ -146,14 +156,29 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
         center.addObserver(self, selector: #selector(rerouted(_:)),
                            name: .AVAudioEngineConfigurationChange, object: engine)
         listen()
+        quiet = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.checkForSilence()
+        }
         say("started")
     }
 
     private func listenToTheMicrophone() throws {
         let input = engine.inputNode
         input.removeTap(onBus: 0)
+        var told = Date.distantPast
         input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self] buffer, _ in
             self?.request?.append(buffer)
+            // A voice sounding keeps a remark open; told at most ten times
+            // a second.
+            guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+            var sum: Float = 0
+            for index in 0..<Int(buffer.frameLength) { sum += samples[index] * samples[index] }
+            let level = (sum / Float(buffer.frameLength)).squareRoot()
+            let now = Date()
+            if level > Self.voiceLevel, now.timeIntervalSince(told) > 0.1 {
+                told = now
+                DispatchQueue.main.async { self?.lastSound = now }
+            }
         }
         engine.prepare()
         try engine.start()
@@ -162,7 +187,6 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
     /// Starts a round of listening: one thing the user says.
     private func listen() {
         guard let recognizer else { return }
-        quiet?.invalidate()
         task?.cancel()
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -183,11 +207,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
                     let text = result.bestTranscription.formattedString
                     if text != self.heard {
                         self.heard = text
+                        self.lastWord = Date()
                         self.say("hearing", text)
-                        self.quiet?.invalidate()
-                        self.quiet = Timer.scheduledTimer(withTimeInterval: Self.pause, repeats: false) { [weak self] _ in
-                            self?.finish()
-                        }
                     }
                     if result.isFinal { self.finish() }
                 } else if error != nil {
@@ -207,6 +228,15 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
                     }
                 }
             }
+        }
+    }
+
+    private func checkForSilence() {
+        guard active, !heard.isEmpty else { return }
+        let now = Date()
+        let sinceWord = now.timeIntervalSince(lastWord)
+        if min(sinceWord, now.timeIntervalSince(lastSound)) >= Self.pause || sinceWord >= Self.longest {
+            finish()
         }
     }
 

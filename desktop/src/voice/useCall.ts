@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../api/assistant";
 import { onVoice, voiceAvailable, voiceHush, voiceSpeak, voiceStart, voiceStop } from "../ipc";
-import { Reader } from "./speech";
+import { Reader, echoes } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
 // is sent as an ordinary message, marked spoken, and her reply is said aloud
@@ -25,6 +25,10 @@ export interface Call {
 
 /** How many words talked over her stop her; fewer is likely a noise. */
 const INTERRUPTS = 2;
+/** How long after she stops her voice can still come back as heard. */
+const ECHO_MS = 2500;
+/** How many of her last sentences what is heard is held against. */
+const REMEMBERED = 12;
 
 const DENIED =
   "Commitarium may not use the microphone or speech recognition. Allow both in the iPhone's Settings, under Commitarium, to call Mayka.";
@@ -46,6 +50,10 @@ export function useCall(
   const [problem, setProblem] = useState<string | null>(null);
   const reader = useRef(new Reader());
   const speakingNow = useRef(false);
+  // What she said last and when she stopped, to know her own voice when the
+  // microphone hears it.
+  const said = useRef<string[]>([]);
+  const spokeAt = useRef(0);
   // The last reply of hers the call has dealt with, so each is said once.
   const lastReply = useRef<string | null>(null);
   // The turn the user talked over: the rest of it goes unsaid.
@@ -68,6 +76,7 @@ export function useCall(
     if (!sentences.length) return;
     speakingNow.current = true;
     setSpeaking(true);
+    said.current = [...said.current, ...sentences].slice(-REMEMBERED);
     for (const sentence of sentences) void voiceSpeak(sentence).catch(() => undefined);
   }, []);
 
@@ -83,6 +92,11 @@ export function useCall(
   useEffect(() => {
     if (!on) return;
     const stop = onVoice((event) => {
+      const herOwn =
+        (event.kind === "hearing" || event.kind === "heard") &&
+        (speakingNow.current || Date.now() - spokeAt.current < ECHO_MS) &&
+        echoes(event.text, said.current);
+      if (herOwn) return;
       switch (event.kind) {
         case "started":
           setListening(true);
@@ -110,6 +124,7 @@ export function useCall(
           });
           break;
         case "spoke":
+          spokeAt.current = Date.now();
           speakingNow.current = false;
           setSpeaking(false);
           break;
