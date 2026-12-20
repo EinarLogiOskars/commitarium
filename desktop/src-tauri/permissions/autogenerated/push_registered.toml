@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-push-registered"
+description = "Enables the push_registered command without any pre-configured scope."
+commands.allow = ["push_registered"]
+
+[[permission]]
+identifier = "deny-push-registered"
+description = "Denies the push_registered command without any pre-configured scope."
+commands.deny = ["push_registered"]

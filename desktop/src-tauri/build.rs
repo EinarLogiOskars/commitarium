@@ -5,6 +5,10 @@
 const COMMANDS: &[&str] = &[
     "open_app_window",
     "leave_app_page",
+    "push_register",
+    "push_unregister",
+    "push_registered",
+    "push_take_tap",
     "app_chat_shown",
     "app_chat_hidden",
     "open_in_app",

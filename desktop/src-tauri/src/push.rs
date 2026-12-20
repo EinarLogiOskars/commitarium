@@ -22,11 +22,12 @@ static TAP: Mutex<Option<Tap>> = Mutex::new(None);
 /// notifying, and while it is the one shown the app makes none of its own.
 static REGISTERED: Mutex<Option<String>> = Mutex::new(None);
 
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 const TAPPED: &str = "push-tap";
 const CHANGED: &str = "push-registered";
 
 /// A notification was tapped.
-#[cfg_attr(not(mobile), allow(dead_code))]
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(crate) fn tapped(app: &AppHandle, tap: Tap) {
     if tap.project_id.is_empty() {
         return;
@@ -36,7 +37,7 @@ pub(crate) fn tapped(app: &AppHandle, tap: Tap) {
 }
 
 /// The system gave this phone a token: leave it with the server shown.
-#[cfg_attr(not(mobile), allow(dead_code))]
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(crate) fn token(app: &AppHandle, platform: &'static str, token: String, sandbox: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
