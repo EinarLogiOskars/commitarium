@@ -979,6 +979,8 @@ progress {
 }
 .md a {
   color: var(--blue);
+  /* A bare address has no place to break, and pushed the page wider than a phone. */
+  overflow-wrap: anywhere;
 }
 .md h1,
 .md h2,
