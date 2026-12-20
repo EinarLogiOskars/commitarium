@@ -83,7 +83,8 @@ func TestAttentionAggregatesProjectsAndPrefersEnvironmentRequest(t *testing.T) {
 	}}}
 	executions := &recordingExecutionService{runs: []execution.Run{{
 		ID: "run_one", FeatureID: "fea_one", Status: execution.RunStatusWaitingForUser,
-		WaitKind: execution.RunWaitKindBlocker, Reason: "missing jq", StartedAt: now, UpdatedAt: now,
+		WaitKind: execution.RunWaitKindBlocker, Reason: execution.EnvironmentWaitReason([]string{"jq"}),
+		StartedAt: now, UpdatedAt: now,
 	}}}
 	environments := &attentionEnvironmentService{requests: []projectenvironment.Request{{
 		ID: "env_one", ProjectID: "prj_one", FeatureID: "fea_one", RunID: "run_one",
@@ -409,42 +410,52 @@ func TestAttentionQuietsABlockerAutopilotIsHandling(t *testing.T) {
 	}
 }
 
-// A question, or a plan to approve, on work autopilot is on is Mayka's to
-// look at first: the user hears of it only once she leaves it to them.
-func TestAttentionQuietsAQuestionAutopilotIsHandling(t *testing.T) {
+// An environment change the lead asked for, on work autopilot is on, is
+// Mayka's to look at first; a run she continued past it no longer shows it.
+func TestAttentionLeavesAnEnvironmentRequestToAutopilotFirst(t *testing.T) {
 	now := time.Now().UTC()
-	for _, wait := range []execution.RunWaitKind{
-		execution.RunWaitKindClarification, execution.RunWaitKindPhaseCheckpoint,
-	} {
-		for _, handling := range []bool{true, false} {
-			projects := &recordingProjectService{listResult: []project.Project{{ID: "prj_one", Name: "One"}}}
-			features := &recordingFeatureService{listResult: []feature.Feature{{
-				ID: "fea_one", ProjectID: "prj_one", Title: "Polish mobile", State: feature.StateImplementing,
-			}}}
-			executions := &recordingExecutionService{runs: []execution.Run{{
-				ID: "run_one", FeatureID: "fea_one", Status: execution.RunStatusWaitingForUser,
-				WaitKind: wait, Reason: "Which of the two?", StartedAt: now, UpdatedAt: now,
-			}}}
-			stub := &conversationStub{handling: map[string]bool{"fea_one": handling}}
-			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(
-				projects, features, nil, executions, nil, nil, nil, nil, nil, nil, nil, nil, stub,
-			)
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/attention", nil))
-			var response attentionResponse
-			if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-				t.Fatalf("decode attention response: %v", err)
-			}
-			if len(response.Items) != 1 {
-				t.Fatalf("%s handling=%t: items = %+v", wait, handling, response.Items)
-			}
-			item := response.Items[0]
-			if handling && (item.Kind != "autopilot_handling" || item.Notify != notifyQuiet || item.Actionable) {
-				t.Fatalf("%s: autopilot is on it, yet item = %+v", wait, item)
-			}
-			if !handling && (item.Kind != string(wait) || item.Notify != notifyAttention || !item.Actionable) {
-				t.Fatalf("%s: it is the user's, yet item = %+v", wait, item)
-			}
+	asked := execution.EnvironmentWaitReason([]string{"jq"})
+	cases := []struct {
+		name     string
+		reason   string
+		wait     execution.RunWaitKind
+		handling bool
+		kind     string
+		notify   string
+	}{
+		{"autopilot is on it", asked, execution.RunWaitKindBlocker, true, "autopilot_handling", notifyQuiet},
+		{"the user's", asked, execution.RunWaitKindBlocker, false, "environment_approval", notifyAttention},
+		{"continued past it", "Ready to merge.", execution.RunWaitKindMergeGate, false, "merge_approval", notifyAttention},
+	}
+	for _, c := range cases {
+		projects := &recordingProjectService{listResult: []project.Project{{ID: "prj_one", Name: "One", App: true}}}
+		features := &recordingFeatureService{listResult: []feature.Feature{{
+			ID: "fea_one", ProjectID: "prj_one", Title: "Ship it", State: feature.StateImplementing,
+		}}}
+		executions := &recordingExecutionService{runs: []execution.Run{{
+			ID: "run_one", FeatureID: "fea_one", Status: execution.RunStatusWaitingForUser,
+			WaitKind: c.wait, Reason: c.reason, StartedAt: now, UpdatedAt: now,
+		}}}
+		environments := &attentionEnvironmentService{requests: []projectenvironment.Request{{
+			ID: "env_one", ProjectID: "prj_one", FeatureID: "fea_one", RunID: "run_one",
+			Status: projectenvironment.StatusRequested, Reason: "Install jq", UpdatedAt: now,
+		}}}
+		stub := &conversationStub{handling: map[string]bool{"fea_one": c.handling}}
+		handler := NewWithWorkspaceRealWorkflowDeletionAndModels(
+			projects, features, nil, executions, nil, nil, nil, nil, nil, nil, nil, nil, environments, stub,
+		)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/attention", nil))
+		var response attentionResponse
+		if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+			t.Fatalf("decode attention response: %v", err)
+		}
+		if len(response.Items) != 1 || response.Items[0].Kind != c.kind || response.Items[0].Notify != c.notify {
+			t.Fatalf("%s: items = %+v", c.name, response.Items)
+		}
+		if item := response.Items[0]; c.kind == "environment_approval" &&
+			(item.EnvironmentRequestID != "env_one" || item.Detail != "Install jq") {
+			t.Fatalf("%s: the request lost its own words: %+v", c.name, item)
 		}
 	}
 }
