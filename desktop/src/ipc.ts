@@ -1326,9 +1326,20 @@ export const onPushRegistered = (handler: (registered: boolean) => void): Promis
   listen<boolean>("push-registered", (event) => handler(event.payload));
 /** Where a tapped notification leads; taken once. */
 export interface PushTap {
+  /** The server that sent it, by fingerprint; the one shown may be another. */
+  server: string;
   project_id: string;
   feature_id: string;
+  /** The chat the work came from: where it is, and which one there, empty
+   * for the most recently used. */
+  chat_scope: string;
+  chat_id: string;
 }
+/** The tap, left waiting: looked at before switching to its server. */
+export const pushPeekTap = (): Promise<PushTap | null> => invoke("push_peek_tap");
+/** What is on screen (work orders by id, chats as `scope/chat`), so a push
+ * about it is not shown; nothing while the app is hidden. */
+export const pushOnScreen = (shown: string[]): Promise<void> => invoke("push_on_screen", { shown });
 export const pushTakeTap = (): Promise<PushTap | null> => invoke("push_take_tap");
 export const onPushTap = (handler: () => void): Promise<UnlistenFn> =>
   listen("push-tap", () => handler());

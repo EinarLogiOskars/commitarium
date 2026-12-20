@@ -22,11 +22,16 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val said = message.notification ?: return
         val title = said.title ?: return
+        // Not what the user is looking at already.
+        val shown = PushPlugin.onScreen
+        val chat = message.data[Push.CHAT]
+        if (message.data[Push.FEATURE] in shown ||
+            (!chat.isNullOrEmpty() && "${message.data[Push.CHAT_SCOPE]}/$chat" in shown)
+        ) return
         val event = (message.data["event_id"] ?: message.messageId ?: title).hashCode()
         val open = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(Push.PROJECT, message.data[Push.PROJECT] ?: "")
-            .putExtra(Push.FEATURE, message.data[Push.FEATURE] ?: "")
+        for (key in Push.LEADS) open.putExtra(key, message.data[key] ?: "")
         val tap = PendingIntent.getActivity(
             this,
             event,

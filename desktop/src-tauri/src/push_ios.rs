@@ -165,7 +165,9 @@ define_class!(
             // SAFETY: on the main thread, with the system's own objects.
             unsafe {
                 if is_push(notification) {
-                    return done.call((SHOWN,));
+                    // Not what the user is looking at already.
+                    let shown = crate::push::on_screen(&about(notification));
+                    return done.call((if shown { 0 } else { SHOWN },));
                 }
                 match behind(sel!(userNotificationCenter:willPresentNotification:withCompletionHandler:)) {
                     Some(plugin) => {
@@ -188,17 +190,8 @@ define_class!(
             unsafe {
                 let notification: *mut AnyObject = msg_send![response, notification];
                 if is_push(notification) {
-                    let request: *mut AnyObject = msg_send![notification, request];
-                    let content: *mut AnyObject = msg_send![request, content];
-                    let sent: *mut AnyObject = msg_send![content, userInfo];
                     if let Some(app) = APP.get() {
-                        crate::push::tapped(
-                            app,
-                            Tap {
-                                project_id: value(sent, "project_id"),
-                                feature_id: value(sent, "feature_id"),
-                            },
-                        );
+                        crate::push::tapped(app, about(notification));
                     }
                     return done.call(());
                 }
@@ -260,6 +253,20 @@ unsafe fn is_push(notification: *mut AnyObject) -> bool {
     };
     let is: Bool = msg_send![trigger, isKindOfClass: push];
     is.as_bool()
+}
+
+/// What a push is about, as the server sent it along.
+unsafe fn about(notification: *mut AnyObject) -> Tap {
+    let request: *mut AnyObject = msg_send![notification, request];
+    let content: *mut AnyObject = msg_send![request, content];
+    let sent: *mut AnyObject = msg_send![content, userInfo];
+    Tap {
+        server: value(sent, "server"),
+        project_id: value(sent, "project_id"),
+        feature_id: value(sent, "feature_id"),
+        chat_scope: value(sent, "chat_scope"),
+        chat_id: value(sent, "chat_id"),
+    }
 }
 
 /// A text the server sent along with the notification, or nothing.

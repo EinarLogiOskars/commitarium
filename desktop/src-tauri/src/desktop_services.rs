@@ -64,6 +64,22 @@ impl Default for DesktopSettings {
     }
 }
 
+/// The kinds of notice the user wants, as the server names them: what a
+/// phone's server is told to send it (PUSH_PLAN.md).
+pub(crate) fn wanted_kinds(app: &AppHandle) -> Vec<&'static str> {
+    let settings: DesktopSettings = app_data_dir(app)
+        .and_then(|data| read_json_or_default(&data.join(SETTINGS_FILE)))
+        .unwrap_or_default();
+    [
+        (settings.notify_attention, "attention"),
+        (settings.notify_failures, "failure"),
+        (settings.notify_auto_merges, "auto_merge"),
+    ]
+    .into_iter()
+    .filter_map(|(wanted, kind)| wanted.then_some(kind))
+    .collect()
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeNotification {

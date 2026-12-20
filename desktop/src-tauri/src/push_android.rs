@@ -30,15 +30,7 @@ struct Start {
 #[derive(Deserialize)]
 struct Event {
     token: Option<String>,
-    tap: Option<Tap>,
-}
-
-#[derive(Deserialize)]
-struct Tap {
-    #[serde(default)]
-    project_id: String,
-    #[serde(default)]
-    feature_id: String,
+    tap: Option<crate::push::Tap>,
 }
 
 pub(crate) fn init() -> TauriPlugin<Wry> {
@@ -73,13 +65,7 @@ fn heard(body: InvokeResponseBody) -> tauri::Result<()> {
     };
     tauri::async_runtime::spawn(async move {
         if let Some(tap) = event.tap {
-            crate::push::tapped(
-                app,
-                crate::push::Tap {
-                    project_id: tap.project_id,
-                    feature_id: tap.feature_id,
-                },
-            );
+            crate::push::tapped(app, tap);
         }
         if let Some(token) = event.token {
             if WANTED.load(Ordering::Relaxed) {
@@ -114,4 +100,21 @@ pub(crate) async fn register() -> Result<(), String> {
 /// Notifications are off: a renewed token stays on the phone.
 pub(crate) fn stop() {
     WANTED.store(false, Ordering::Relaxed);
+}
+
+#[derive(Serialize)]
+struct Shown {
+    shown: Vec<String>,
+}
+
+/// Tells the plugin what is on screen: it shows no push about that while
+/// the app is in front.
+pub(crate) async fn on_screen(shown: Vec<String>) {
+    let Some(handle) = HANDLE.get() else {
+        return;
+    };
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = handle.run_mobile_plugin::<serde_json::Value>("screen", Shown { shown });
+    })
+    .await;
 }

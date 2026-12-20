@@ -1082,6 +1082,22 @@ func routeWorkOrder(at eventsFor, workOrderID string) route {
 	return at.recent()
 }
 
+// WorkOrderChats answers, for a project's work orders, the chat each one's
+// news belongs in, as events about it are routed: the scope, and the chat
+// there, which is empty for the scope's most recently used one. A tapped
+// notification opens it. A project whose chats cannot be read answers with
+// the project's most recently used chat.
+func (service *Service) WorkOrderChats(ctx context.Context, project string) func(workOrderID string) (scope, chat string) {
+	at, err := service.eventsAt(ctx, project)
+	if err != nil {
+		return func(string) (string, string) { return project, "" }
+	}
+	return func(workOrderID string) (string, string) {
+		found := routeWorkOrder(at, workOrderID)
+		return found.scope, found.chat
+	}
+}
+
 // recent is where a project's events with no chat of their own go: its
 // most recently used chat, or its workspace's when it has no open chat of
 // its own and is in one (W3).

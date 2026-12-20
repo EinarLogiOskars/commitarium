@@ -20,6 +20,11 @@ object Push {
     /** Where a push leads, as the server names it in the message's data. */
     const val PROJECT = "project_id"
     const val FEATURE = "feature_id"
+    const val CHAT_SCOPE = "chat_scope"
+    const val CHAT = "chat_id"
+
+    /** What a push says of where it leads, as the server names it. */
+    val LEADS = listOf(PROJECT, FEATURE, CHAT_SCOPE, CHAT, "server")
 
     private val configured: Boolean
         get() = BuildConfig.FIREBASE_PROJECT_ID.isNotEmpty() &&

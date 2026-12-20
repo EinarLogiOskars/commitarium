@@ -33,6 +33,10 @@ pub struct Target {
     /// An iPhone development build, which Apple reaches through its sandbox.
     #[serde(default)]
     pub sandbox: bool,
+    /// The kinds of notice this phone wants, as its owner chose; none named
+    /// means every kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<String>>,
 }
 
 impl Target {
@@ -40,6 +44,13 @@ impl Target {
     /// characters, a Google one at least 20 of its own alphabet. Anything
     /// else it would refuse on every notification.
     fn valid(&self) -> bool {
+        if self
+            .kinds
+            .as_ref()
+            .is_some_and(|kinds| kinds.len() > 8 || kinds.iter().any(|kind| kind.len() > 32))
+        {
+            return false;
+        }
         let token = self.token.as_bytes();
         match self.platform.as_str() {
             "apns" => (64..=200).contains(&token.len()) && token.iter().all(u8::is_ascii_hexdigit),
@@ -53,6 +64,12 @@ impl Target {
             _ => false,
         }
     }
+
+    fn wants(&self, kind: &str) -> bool {
+        self.kinds
+            .as_ref()
+            .is_none_or(|kinds| kinds.iter().any(|wanted| wanted == kind))
+    }
 }
 
 /// Something to tell the user's phones about, and where a tap leads.
@@ -64,6 +81,10 @@ pub struct Notice {
     pub body: String,
     pub project_id: String,
     pub feature_id: String,
+    /// The chat the work came from, which a tap opens: where it is, and
+    /// which one there, empty for the most recently used.
+    pub chat_scope: String,
+    pub chat_id: String,
 }
 
 pub struct Push {
@@ -194,7 +215,8 @@ impl Push {
     /// whose token no longer works is forgotten, and so is one that is no
     /// longer paired; anything else that goes wrong is logged and let go,
     /// since the app shows what is waiting when it is opened.
-    pub async fn deliver(&self, notices: &[Notice], paired: &[String]) {
+    /// `server` names this server to the phone, which may show another.
+    pub async fn deliver(&self, notices: &[Notice], paired: &[String], server: &str) {
         let Some(relay) = &self.relay else {
             return;
         };
@@ -210,7 +232,7 @@ impl Push {
         for notice in notices {
             let title = clamp(&notice.title, MAX_TITLE);
             let body = clamp(&notice.body, MAX_BODY);
-            for target in &targets {
+            for target in targets.iter().filter(|target| target.wants(&notice.kind)) {
                 let message = Message {
                     platform: &target.platform,
                     token: &target.token,
@@ -221,6 +243,9 @@ impl Push {
                         ("kind", notice.kind.as_str()),
                         ("project_id", notice.project_id.as_str()),
                         ("feature_id", notice.feature_id.as_str()),
+                        ("chat_scope", notice.chat_scope.as_str()),
+                        ("chat_id", notice.chat_id.as_str()),
+                        ("server", server),
                     ]),
                     sandbox: target.sandbox,
                 };
@@ -325,6 +350,8 @@ mod tests {
             body: "Editor".to_string(),
             project_id: "prj_1".to_string(),
             feature_id: "fea_1".to_string(),
+            chat_scope: "prj_1".to_string(),
+            chat_id: "chat_1".to_string(),
         }
     }
 
@@ -333,6 +360,7 @@ mod tests {
             platform: "apns".to_string(),
             token: token.to_string(),
             sandbox: false,
+            kinds: None,
         }
     }
 
@@ -374,7 +402,8 @@ mod tests {
             Target {
                 platform: "sms".to_string(),
                 token: "abc".to_string(),
-                sandbox: false
+                sandbox: false,
+                kinds: None,
             }
         ));
         // The same phone paired again is one phone.
@@ -426,7 +455,8 @@ mod tests {
         let token = "ab".repeat(32);
         assert!(push.register("one", apns(&token)));
         assert!(push.register("gone", apns(&"cd".repeat(32))));
-        push.deliver(&[notice("a")], &["one".to_string()]).await;
+        push.deliver(&[notice("a")], &["one".to_string()], "srv")
+            .await;
         let sent = received.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(sent["path"], PUSH_PATH);
         assert_eq!(
@@ -434,7 +464,7 @@ mod tests {
             serde_json::json!({
                 "platform": "apns", "token": token,
                 "title": "Review is waiting", "body": "Editor",
-                "data": { "event_id": "a", "kind": "attention", "project_id": "prj_1", "feature_id": "fea_1" },
+                "data": { "event_id": "a", "kind": "attention", "project_id": "prj_1", "feature_id": "fea_1", "chat_scope": "prj_1", "chat_id": "chat_1", "server": "srv" },
             })
         );
         // The device that is no longer paired got nothing and is forgotten.
@@ -444,12 +474,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_phone_hears_only_the_kinds_it_wants() {
+        let dir = dir("kinds");
+        let (address, received) = relay(200);
+        let push = Push::with_relay(&dir, Some(address));
+        let mut target = apns(&"ab".repeat(32));
+        target.kinds = Some(vec!["failure".to_string()]);
+        assert!(push.register("one", target));
+        let mut failed = notice("b");
+        failed.kind = "failure".to_string();
+        push.deliver(&[notice("a"), failed], &["one".to_string()], "srv")
+            .await;
+        let sent = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(sent["body"]["data"]["event_id"], "b");
+        assert!(received.try_recv().is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn a_token_the_relay_calls_gone_is_forgotten() {
         let dir = dir("gone");
         let (address, _received) = relay(410);
         let push = Push::with_relay(&dir, Some(address));
         assert!(push.register("one", apns(&"ab".repeat(32))));
-        push.deliver(&[notice("a")], &["one".to_string()]).await;
+        push.deliver(&[notice("a")], &["one".to_string()], "srv")
+            .await;
         assert!(!push.has("one"));
         let _ = fs::remove_dir_all(dir);
     }

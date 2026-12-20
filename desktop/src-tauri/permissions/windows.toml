@@ -10,6 +10,8 @@ permissions = [
   "allow-push-unregister",
   "allow-push-registered",
   "allow-push-take-tap",
+  "allow-push-peek-tap",
+  "allow-push-on-screen",
   "allow-app-chat-shown",
   "allow-app-chat-hidden",
   "allow-open-in-app",

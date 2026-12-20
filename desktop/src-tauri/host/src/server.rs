@@ -256,7 +256,7 @@ impl Shared {
 
     /// Push notifications and the devices paired right now, on a host that
     /// paired phones reach.
-    pub(crate) fn push(&self) -> Option<(Arc<crate::push::Push>, Vec<String>)> {
+    pub(crate) fn push(&self) -> Option<(Arc<crate::push::Push>, Vec<String>, String)> {
         #[cfg(unix)]
         if let Some((gateway, _)) = self.gateway.get() {
             let paired = gateway
@@ -264,7 +264,11 @@ impl Shared {
                 .into_iter()
                 .map(|device| device.fingerprint)
                 .collect();
-            return Some((gateway.push(), paired));
+            return Some((
+                gateway.push(),
+                paired,
+                gateway.fingerprint().unwrap_or_default(),
+            ));
         }
         None
     }

@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "push_unregister",
     "push_registered",
     "push_take_tap",
+    "push_peek_tap",
+    "push_on_screen",
     "app_chat_shown",
     "app_chat_hidden",
     "open_in_app",

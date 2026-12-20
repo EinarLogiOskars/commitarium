@@ -24,21 +24,30 @@ import (
 // "failure" or "auto_merge"; empty is quiet), set with the kind, so the
 // coordinator alone decides what interrupts the user.
 type attentionItem struct {
-	ID                   string    `json:"id"`
-	Kind                 string    `json:"kind"`
-	Severity             string    `json:"severity"`
-	Actionable           bool      `json:"actionable"`
-	Notify               string    `json:"notify,omitempty"`
-	ProjectID            string    `json:"project_id"`
-	ProjectName          string    `json:"project_name"`
-	FeatureID            string    `json:"feature_id"`
-	FeatureTitle         string    `json:"feature_title"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Severity     string `json:"severity"`
+	Actionable   bool   `json:"actionable"`
+	Notify       string `json:"notify,omitempty"`
+	ProjectID    string `json:"project_id"`
+	ProjectName  string `json:"project_name"`
+	FeatureID    string `json:"feature_id"`
+	FeatureTitle string `json:"feature_title"`
+	// ChatScope and ChatID name the chat the work came from, which a tapped
+	// notification opens; an empty ChatID is the scope's most recent chat.
+	ChatScope            string    `json:"chat_scope,omitempty"`
+	ChatID               string    `json:"chat_id,omitempty"`
 	RunID                string    `json:"run_id,omitempty"`
 	EnvironmentRequestID string    `json:"environment_request_id,omitempty"`
 	ValidationJobID      string    `json:"validation_job_id,omitempty"`
 	Title                string    `json:"title"`
 	Detail               string    `json:"detail"`
 	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+// workOrderChats says which chat a project's work orders came from.
+type workOrderChats interface {
+	WorkOrderChats(ctx context.Context, project string) func(workOrderID string) (scope, chat string)
 }
 
 type attentionResponse struct {
@@ -86,10 +95,20 @@ func (api *API) collectAttention(ctx context.Context) ([]attentionItem, []runnin
 		if err != nil {
 			return nil, nil, err
 		}
+		// Read once for the project, and only when something in it shows.
+		var chatOf func(string) (string, string)
 		for _, currentFeature := range features {
 			featureItems, runningWork, err := api.attentionForFeature(ctx, currentProject, currentFeature, environmentsByRun)
 			if err != nil {
 				return nil, nil, err
+			}
+			if chats, ok := api.conversations.(workOrderChats); ok && len(featureItems) > 0 {
+				if chatOf == nil {
+					chatOf = chats.WorkOrderChats(ctx, currentProject.ID)
+				}
+				for index := range featureItems {
+					featureItems[index].ChatScope, featureItems[index].ChatID = chatOf(currentFeature.ID)
+				}
 			}
 			items = append(items, featureItems...)
 			if runningWork != nil {
