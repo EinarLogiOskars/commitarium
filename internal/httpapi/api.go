@@ -581,6 +581,7 @@ func newAPI(
 		mux.HandleFunc("PUT /api/v1/assistant/settings", api.saveAssistantSettingsHandler)
 		mux.HandleFunc("GET /api/v1/assistant/conversations/{scope}", api.getConversationHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/messages", api.sendConversationHandler)
+		mux.HandleFunc("POST /api/v1/voice/speech", api.speechHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/retry", api.retryConversationTurnHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/messages/{messageID}/questions/{questionID}/answer",
 			api.answerQuestionHandler)

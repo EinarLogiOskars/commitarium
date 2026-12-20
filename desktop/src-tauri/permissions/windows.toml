@@ -16,6 +16,7 @@ permissions = [
   "allow-voice-start",
   "allow-voice-stop",
   "allow-voice-speak",
+  "allow-voice-play",
   "allow-voice-hush",
   "allow-app-chat-shown",
   "allow-app-chat-hidden",

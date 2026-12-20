@@ -49,6 +49,24 @@ pub fn voice_speak(text: String) -> Result<(), String> {
     }
 }
 
+/// Plays a sentence the server's voice recorded (the request's body, as
+/// audio), after the ones already waiting.
+#[tauri::command]
+pub fn voice_play(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(sound) = request.body() else {
+        return Err("expected the audio as the request's body".into());
+    };
+    #[cfg(target_os = "ios")]
+    {
+        crate::voice_ios::play(sound)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = sound;
+        Err(NOT_HERE.into())
+    }
+}
+
 /// Stops her mid-word and drops what she had yet to say.
 #[tauri::command]
 pub fn voice_hush() {

@@ -1352,6 +1352,8 @@ export const voiceAvailable = (): Promise<boolean> => invoke("voice_available");
 export const voiceStart = (): Promise<void> => invoke("voice_start");
 export const voiceStop = (): Promise<void> => invoke("voice_stop");
 export const voiceSpeak = (text: string): Promise<void> => invoke("voice_speak", { text });
+/** Plays a recorded sentence (audio bytes) after what is waiting. */
+export const voicePlay = (sound: Uint8Array): Promise<void> => invoke("voice_play", sound);
 export const voiceHush = (): Promise<void> => invoke("voice_hush");
 /** What the phone's speech tells the call: a kind and its text. */
 export interface VoiceEvent {

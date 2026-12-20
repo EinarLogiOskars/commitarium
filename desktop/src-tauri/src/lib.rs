@@ -149,6 +149,7 @@ pub fn run() {
             voice::voice_start,
             voice::voice_stop,
             voice::voice_speak,
+            voice::voice_play,
             voice::voice_hush,
             apps::open_app_window,
             apps::leave_app_page,

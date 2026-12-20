@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "voice_start",
     "voice_stop",
     "voice_speak",
+    "voice_play",
     "voice_hush",
     "app_chat_shown",
     "app_chat_hidden",

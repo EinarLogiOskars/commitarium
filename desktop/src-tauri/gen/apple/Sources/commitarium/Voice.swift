@@ -19,7 +19,7 @@ import Speech
 ///   failed  <why>      the call could not start, or cannot go on
 ///   ended   <why>      the call is over
 @objc(CommitariumVoice)
-final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
+final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @objc static let shared = CommitariumVoice()
 
     /// How long a silence ends what the user is saying. A silence is no
@@ -47,7 +47,15 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
     /// Counts the rounds of listening, so a late answer to an earlier round
     /// is left alone.
     private var round = 0
-    private var speaking = 0
+    /// What she has yet to say, in order: words for the phone's own voice,
+    /// or a recording of a sentence from the server's voice.
+    private enum Line {
+        case words(String)
+        case sound(Data)
+    }
+    private var lines: [Line] = []
+    private var saying = false
+    private var player: AVAudioPlayer?
     /// Rounds in a row that ended in an error with nothing heard.
     private var misses = 0
 
@@ -93,19 +101,62 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
     @objc func speak(_ text: NSString) {
         DispatchQueue.main.async {
             guard self.active else { return }
-            let utterance = AVSpeechUtterance(attributedString: Self.pronounced(text as String))
-            utterance.voice = self.voice
-            self.speaking += 1
-            self.synthesizer.speak(utterance)
+            self.lines.append(.words(text as String))
+            self.sayNext()
         }
+    }
+
+    /// Plays a sentence the server's voice recorded, after what is waiting.
+    @objc func play(_ sound: NSData) {
+        let sound = sound as Data
+        DispatchQueue.main.async {
+            guard self.active else { return }
+            self.lines.append(.sound(sound))
+            self.sayNext()
+        }
+    }
+
+    private func sayNext() {
+        guard active, !saying else { return }
+        guard !lines.isEmpty else {
+            say("spoke")
+            return
+        }
+        saying = true
+        switch lines.removeFirst() {
+        case .words(let text):
+            let utterance = AVSpeechUtterance(attributedString: Self.pronounced(text))
+            utterance.voice = voice
+            synthesizer.speak(utterance)
+        case .sound(let sound):
+            guard let player = try? AVAudioPlayer(data: sound) else {
+                said()
+                return
+            }
+            player.delegate = self
+            self.player = player
+            player.play()
+        }
+    }
+
+    private func said() {
+        guard saying else { return }
+        saying = false
+        player = nil
+        sayNext()
     }
 
     /// Stops her mid-word and drops what she had yet to say.
     @objc func hush() {
-        DispatchQueue.main.async {
-            self.speaking = 0
-            self.synthesizer.stopSpeaking(at: .immediate)
-        }
+        DispatchQueue.main.async { self.silence() }
+    }
+
+    private func silence() {
+        lines.removeAll()
+        saying = false
+        player?.stop()
+        player = nil
+        synthesizer.stopSpeaking(at: .immediate)
     }
 
     private func say(_ kind: String, _ text: String = "") {
@@ -255,8 +306,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
         round += 1
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        speaking = 0
-        synthesizer.stopSpeaking(at: .immediate)
+        silence()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -288,17 +338,13 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func spoken() {
-        guard speaking > 0 else { return }
-        speaking -= 1
-        if speaking == 0 { say("spoke") }
-    }
-
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.spoken() }
+        DispatchQueue.main.async { self.said() }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.spoken() }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        DispatchQueue.main.async {
+            if player === self.player { self.said() }
+        }
     }
 }

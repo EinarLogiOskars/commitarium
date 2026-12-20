@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../api/assistant";
-import { onVoice, voiceAvailable, voiceHush, voiceSpeak, voiceStart, voiceStop } from "../ipc";
+import { onVoice, voiceAvailable, voiceHush, voicePlay, voiceSpeak, voiceStart, voiceStop } from "../ipc";
+import { serverSpeech } from "../api/voice";
 import { Reader, echoes } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
@@ -72,12 +73,35 @@ export function useCall(
       .catch(() => undefined);
   }, []);
 
+  // Sentences are recorded by the server's voice all at once and handed to
+  // the phone in order; a server without a voice leaves them to the phone's.
+  const handOver = useRef<Promise<void>>(Promise.resolve());
+  const hushes = useRef(0);
+  const serverVoice = useRef(true);
+  // Sentences on their way to the phone: she is not done while any is.
+  const coming = useRef(0);
   const say = useCallback((sentences: string[]) => {
     if (!sentences.length) return;
     speakingNow.current = true;
     setSpeaking(true);
     said.current = [...said.current, ...sentences].slice(-REMEMBERED);
-    for (const sentence of sentences) void voiceSpeak(sentence).catch(() => undefined);
+    for (const sentence of sentences) {
+      const sound = serverVoice.current ? serverSpeech(sentence) : Promise.resolve(null);
+      const hushed = hushes.current;
+      coming.current += 1;
+      handOver.current = handOver.current.then(async () => {
+        const recorded = await sound;
+        if (hushed !== hushes.current) return;
+        coming.current -= 1;
+        if (!recorded) serverVoice.current = false;
+        await (recorded ? voicePlay(recorded) : voiceSpeak(sentence)).catch(() => undefined);
+      });
+    }
+  }, []);
+  const hush = useCallback(() => {
+    hushes.current += 1;
+    coming.current = 0;
+    void voiceHush();
   }, []);
 
   const over = useCallback(() => {
@@ -107,7 +131,7 @@ export function useCall(
             speakingNow.current = false;
             setSpeaking(false);
             talkedOver.current = turn.current;
-            void voiceHush();
+            hush();
           }
           break;
         case "heard":
@@ -117,13 +141,15 @@ export function useCall(
             speakingNow.current = false;
             setSpeaking(false);
             talkedOver.current = turn.current;
-            void voiceHush();
+            hush();
           }
           void sendRef.current(event.text).catch(() => {
             say(["That did not reach me. Say it again?"]);
           });
           break;
         case "spoke":
+          // A pause while the next sentence is recorded is not the end.
+          if (coming.current > 0) break;
           spokeAt.current = Date.now();
           speakingNow.current = false;
           setSpeaking(false);
@@ -144,7 +170,7 @@ export function useCall(
     return () => {
       void stop.then((unlisten) => unlisten());
     };
-  }, [on, over, say]);
+  }, [on, over, say, hush]);
 
   // Her reply, said as it is written and once more when it is whole.
   useEffect(() => {
@@ -169,6 +195,7 @@ export function useCall(
   const start = useCallback(() => {
     if (on) return;
     setProblem(null);
+    serverVoice.current = true;
     // What she said before the call stays unsaid.
     const replies = conversation?.messages.filter((message) => message.role === "assistant") ?? [];
     lastReply.current = replies[replies.length - 1]?.id ?? null;
