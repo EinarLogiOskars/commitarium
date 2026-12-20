@@ -3,6 +3,7 @@ import { ReconnectingNotice } from "./views/ReconnectingNotice";
 import { coordinatorReachable } from "./api/health";
 import { useAttention } from "./attention/useAttention";
 import { useNotifier } from "./attention/useNotifier";
+import { usePush } from "./attention/usePush";
 import { useDesktopSettings } from "./settings/useDesktopSettings";
 import { useBoot } from "./boot/useBoot";
 import { BootScreen } from "./views/BootScreen";
@@ -11,6 +12,7 @@ import {
   exitPromptShown,
   onExitConfirmationRequested,
   restartApp,
+  type PushTap,
   type BackupUnderway,
   type ExitConfirmationRequested,
 } from "./ipc";
@@ -214,11 +216,19 @@ function App() {
   // A swipe in from the left edge opens the phone's sidebar.
   useEdgeSwipe("left", phone && !drawer, () => setDrawer(true));
   const drawerSwipe = useSwipeToClose(() => setDrawer(false));
+  const followPush = useRef<(tap: PushTap) => void>(() => {});
+  const pushed = usePush({
+    phone,
+    enabled: desktop.settings.notifications_enabled,
+    ready: desktop.loaded && boot.phase === "ready",
+    onTap: (tap) => followPush.current(tap),
+  });
   useNotifier({
     items: attention.items,
     loaded: attention.loaded,
     foreground,
-    enabled: desktop.settings.notifications_enabled,
+    // A phone its server notifies makes none of its own.
+    enabled: desktop.settings.notifications_enabled && !pushed,
   });
 
   // One missed answer is a blip (a busy server, a moment on the network): the
@@ -436,6 +446,16 @@ function App() {
     }
     setOrderTarget({ projectId: targetProject, featureId, nonce: Date.now() });
     setShowInbox(false);
+  };
+
+  // A tapped notification leads where its line in the inbox would.
+  followPush.current = (tap) => {
+    closeSheets();
+    if (tap.feature_id) return openFromInbox(tap.project_id, tap.feature_id);
+    if (tap.project_id !== projectId) {
+      setProjectId(tap.project_id);
+      setProjectName(null);
+    }
   };
 
   // The app's own controls. With a project open they sit at the bottom of the

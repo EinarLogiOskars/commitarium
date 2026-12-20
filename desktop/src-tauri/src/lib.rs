@@ -24,6 +24,9 @@ mod preview;
 mod preview_check;
 mod process;
 mod profiles;
+mod push;
+#[cfg(target_os = "ios")]
+mod push_ios;
 mod remote;
 mod snapshot;
 mod store;
@@ -101,6 +104,8 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "ios")]
             keyboard_ios::hide_form_bar();
+            #[cfg(target_os = "ios")]
+            push_ios::install(app.handle());
             #[cfg(desktop)]
             app.on_menu_event(|app, event| {
                 if event.id() == QUIT_MENU_ITEM {
@@ -126,6 +131,10 @@ pub fn run() {
         // set is the trust boundary: no arbitrary shell, Docker, or filesystem
         // access reaches the untrusted UI.
         .invoke_handler(tauri::generate_handler![
+            push::push_register,
+            push::push_unregister,
+            push::push_registered,
+            push::push_take_tap,
             apps::open_app_window,
             apps::leave_app_page,
             apps::app_chat_shown,

@@ -190,6 +190,31 @@ pub(crate) fn active_host(app: &AppHandle) -> Result<Option<PairedHost>, String>
         .and_then(|saved| saved.active_host().cloned()))
 }
 
+/// Leaves this device's push token with the server shown, or with `None`
+/// takes it back (PUSH_PLAN.md). The gateway knows who is asking.
+pub(crate) async fn push_token(
+    app: &AppHandle,
+    target: Option<serde_json::Value>,
+) -> Result<(), String> {
+    let host = active_host(app)?.ok_or("no server is shown")?;
+    let client = host_client(&device_identity()?, &host.fingerprint)?;
+    let url = format!("https://{}/push/token", host.address);
+    let request = match &target {
+        Some(target) => client.put(url).json(target),
+        None => client.delete(url),
+    };
+    let answer = request
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if answer.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("the server answered {}", answer.status()))
+    }
+}
+
 pub(crate) async fn open_bridge(
     host: &PairedHost,
     token: String,
