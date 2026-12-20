@@ -516,6 +516,7 @@ fn with_optional_body<B: DeserializeOwned + Default, T: Serialize>(
 fn respond_to_get(url: &str, shared: &Shared) -> Reply {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     match path {
+        "/v1/name" => respond_with(Ok(crate::name::read(&shared.data_dir))),
         "/v1/stack/status" => respond_with(docker::stack_status()),
         "/v1/stack/state" => respond_with(shared.stack_state()),
         "/v1/docker/probe" => respond_with(Ok(docker::docker_probe())),
@@ -721,11 +722,19 @@ struct ViewerPassword {
     password: String,
 }
 
+#[derive(serde::Deserialize)]
+struct NewName {
+    name: String,
+}
+
 fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
     let events = || shared.events.clone();
     let logins = &shared.profiles;
     let previews = &shared.previews;
     match path {
+        "/v1/name" => with_body(body, |new: NewName| {
+            crate::name::write(&shared.data_dir, &new.name)
+        }),
         #[cfg(unix)]
         "/v1/host/update" => respond_with(
             shared

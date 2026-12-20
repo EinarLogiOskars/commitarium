@@ -1746,6 +1746,9 @@ function Servers() {
   const [known, setKnown] = useState<Places | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const [name, setName] = useState("");
+  // What the box opened with: a name left as it was is not sent, since the
+  // server would take it as given and hand it to every other device.
+  const [nameBefore, setNameBefore] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
@@ -1763,6 +1766,7 @@ function Servers() {
   const act = (work: Promise<unknown>) => work.then(changed).catch((e) => setError(String(e)));
   const save = (fingerprint: string) => {
     setNaming(null);
+    if (name.trim() === nameBefore.trim()) return;
     act(renameServer(fingerprint, name));
   };
   const forget = async (fingerprint: string, label: string) => {
@@ -1806,7 +1810,9 @@ function Servers() {
           <button
             className="ghost"
             onClick={() => {
-              setName(server.name === server.address ? "" : server.name);
+              const shown = server.name === server.address ? "" : server.name;
+              setName(shown);
+              setNameBefore(shown);
               setNaming(server.fingerprint);
             }}
           >

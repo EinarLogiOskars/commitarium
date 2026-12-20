@@ -207,6 +207,7 @@ pub fn run() {
             remote::use_server,
             remote::places,
             remote::rename_server,
+            remote::sync_server_name,
             remote::forget_server,
             remote::move_server,
             preview::start_preview,

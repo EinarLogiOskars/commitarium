@@ -37,6 +37,7 @@ const COMMANDS: &[&str] = &[
     "use_server",
     "places",
     "rename_server",
+    "sync_server_name",
     "forget_server",
     "get_forgejo_viewer_status",
     "configure_forgejo_viewer",

@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import {
   diskSpaceProbe,
   dockerProbe,
+  places,
   restartApp,
   stackStatus,
   type DiskSpaceProbe,
@@ -59,6 +60,14 @@ export function AppSettings({
 }) {
   const { settings, loaded, error, save, enableNotifications } = desktop;
   const on = settings.notifications_enabled;
+  // A phone's servers do the notifying, and each is told when it is shown.
+  const [servers, setServers] = useState(0);
+  useEffect(() => {
+    if (!onPhone()) return;
+    void places()
+      .then((known) => setServers(known.servers.length))
+      .catch(() => {});
+  }, []);
   // Whether the system said no when the switch was turned on.
   const [refused, setRefused] = useState(false);
   // Turning notifications on asks the system again: a refusal earlier, or
@@ -242,6 +251,11 @@ export function AppSettings({
               />
               <span>Automatic merges</span>
             </label>
+            {onPhone() && servers > 1 && (
+              <p className="muted">
+                Each server learns of a change here the next time you open it in the app.
+              </p>
+            )}
           </>
         )}
 
