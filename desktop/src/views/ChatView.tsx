@@ -105,6 +105,7 @@ import {
   type QuietLine,
 } from "./quietLines";
 import { QuietRow, QuietRun, QuietText } from "./QuietRow";
+import { RunningStrip, type RunningItem } from "./RunningStrip";
 import { ASSISTANT_CHANGED, OPEN_PLAN, WORK_CHANGED, WRITE_PLAN } from "./chatEvents";
 import {
   chatPlanning,
@@ -507,7 +508,9 @@ export function ChatView({
         });
       if (live) {
         listFeatures(scope)
-          .then((features) => setOrders(new Map(features.map((f) => [f.id, f]))))
+          .then((features) => {
+            if (shown.current === targetKey) setOrders(new Map(features.map((f) => [f.id, f])));
+          })
           .catch(() => undefined);
       }
     } else {
@@ -773,12 +776,51 @@ export function ChatView({
   const passedOver = passedOverQuestions(conversation?.messages ?? []);
   // Cards a newer one replaced, or that wait for Mayka's answer to a
   // message written after them, cannot be acted on.
-  // The project's work orders under way, for the live line while Mayka is
-  // not answering.
-  const runningTitles = work
-    ? [...orders.values()].filter((order) => work.running.has(order.id)).map((o) => o.title)
-    : [];
-  const liveNow = conversation ? liveLabel(conversation, runningTitles) : "";
+  // What runs right now, pinned above the chat box: the project's work
+  // orders under way, the helpers Mayka briefed and what she is looking up.
+  // A work order counts from the project's list and from the chat's own
+  // cards, so one runs here even before, or without, the list.
+  const runningOrders = new Map<string, { title: string; state?: string; projectId?: string }>();
+  if (work) {
+    for (const action of conversation?.actions ?? []) {
+      const id = action.work_order_id;
+      if (id && work.running.has(id) && !orders.has(id)) {
+        runningOrders.set(id, {
+          title: appliedWhat(action.title) || action.title || id,
+          projectId: action.project_id || undefined,
+        });
+      }
+    }
+    for (const order of orders.values()) {
+      if (work.running.has(order.id)) {
+        runningOrders.set(order.id, {
+          title: order.title,
+          state: ORDER_STATE_LABEL[order.state],
+          projectId: order.project_id || undefined,
+        });
+      }
+    }
+  }
+  const runningNow: RunningItem[] = [
+    ...[...runningOrders].map(([id, order]) => ({
+      key: id,
+      text: order.title,
+      // In a workspace's chat, the project it runs in.
+      state: [order.state, inGroup && order.projectId && projectNameOf?.(order.projectId)]
+        .filter(Boolean)
+        .join(" · "),
+      onOpen: onOpenOrder && (() => onOpenOrder(id, order.projectId)),
+    })),
+    ...(conversation?.helping ?? []).map((title, index) => ({
+      key: `helper:${index}:${title}`,
+      text: `Helper: ${title}`,
+    })),
+    ...(conversation?.researching ?? []).map((title, index) => ({
+      key: `research:${index}:${title}`,
+      text: `Looking up: ${title}`,
+    })),
+  ];
+  const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
   const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
 
   // What Mayka took is a line from the moment she proposes it, with no card
@@ -825,12 +867,12 @@ export function ChatView({
     (turnPieces.get(messageId) ?? [])
       .map((piece): QuietEntry<ReactElement> | null => {
         if (piece.kind === "helpers") {
+          // Still at work: the strip above the chat box says so.
           const line: QuietLine = {
-            tone: "busy",
+            tone: "done",
             kind: "helper",
             count: piece.items.length,
             text: piece.summary,
-            live: true,
           };
           return {
             quiet: line,
@@ -839,32 +881,21 @@ export function ChatView({
                 key={piece.actions[0].id}
                 summary={piece.summary}
                 items={piece.items}
-                tone="busy"
-                pulse
+                tone="done"
               />
             ),
           };
         }
         if (piece.kind === "group") {
           const line = groupLine(piece);
-          // Its work orders still running pulse the line, as one does alone.
-          const working = work
-            ? piece.items.filter((item) => item.workOrderId && work.running.has(item.workOrderId))
-                .length
-            : 0;
-          const summary = working > 0 ? `${piece.summary} · ${working} working` : piece.summary;
           return {
-            quiet:
-              working > 0
-                ? { ...line, tone: "busy", text: summary.replace(/^✓ /, ""), live: true }
-                : line,
+            quiet: line,
             node: (
               <AppliedGroup
                 key={piece.actions[0].id}
-                summary={summary}
+                summary={piece.summary}
                 items={piece.items}
-                tone={working > 0 ? "busy" : line.tone}
-                pulse={working > 0}
+                tone={line.tone}
                 onOpenOrder={onOpenOrder}
                 projectNameOf={inGroup ? projectNameOf : undefined}
               />
@@ -880,18 +911,26 @@ export function ChatView({
           const waiting = !running && work.waiting.has(id);
           const title = order?.title ?? (appliedWhat(action.title) || action.title || id);
           const state = waiting ? "Waits for you" : order ? ORDER_STATE_LABEL[order.state] : "";
-          const line = orderLine(title, state, {
-            running,
-            waiting,
-            done: order?.state === "completed" || order?.state === "cancelled",
-          });
+          const flagsOff = { running: false, waiting: false, done: false };
+          // While it runs the line only marks where it started; the strip
+          // above the chat box shows it running and where it stands.
+          const line = running
+            ? {
+                ...orderLine(`Started: ${title}`, "", flagsOff),
+                // Not folded away with what is done.
+                pinned: true,
+              }
+            : orderLine(title, state, {
+                running,
+                waiting,
+                done: order?.state === "completed" || order?.state === "cancelled",
+              });
           return {
             quiet: line,
             node: (
               <QuietRow
                 key={action.id}
                 tone={line.tone}
-                pulse={running}
                 title={action.reason ? `Why: ${action.reason}` : undefined}
               >
                 {onOpenOrder ? (
@@ -1255,6 +1294,7 @@ export function ChatView({
           . Nothing new is built from the plan until you press Build it there.
         </p>
       )}
+      <RunningStrip items={runningNow} />
       <div
         className={`composer${attachments.dragging ? " composer--drop" : ""}`}
         {...attachments.dropProps}
@@ -2181,7 +2221,6 @@ function AppliedLine({
   return (
     <QuietRow
       tone={line.tone}
-      pulse={running}
       live={line.live}
       title={
         running

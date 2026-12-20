@@ -96,19 +96,20 @@ describe("applied lines", () => {
         true,
       ),
     ).toMatchObject({
-      tone: "busy",
-      text: "Looking up: CSV libraries… You can keep answering meanwhile.",
+      tone: "info",
+      text: "Started looking up: CSV libraries",
     });
   });
 
-  it("pulse a helper's line while it works, and settle once it is done", () => {
+  it("keep a helper's line still while it works: the strip shows it running", () => {
     const deck = action({ type: "delegate", title: "Pitch deck" });
-    expect(appliedLine(deck, undefined, true)).toMatchObject({
-      tone: "busy",
+    const working = appliedLine(deck, undefined, true);
+    expect(working).toMatchObject({
+      tone: "done",
       kind: "helper",
-      text: "A helper is working on: Pitch deck",
-      live: true,
+      text: "Briefed a helper: Pitch deck",
     });
+    expect(working.live).toBeUndefined();
     const done = appliedLine(deck);
     expect(done).toMatchObject({ tone: "done", text: "Briefed a helper: Pitch deck" });
     expect(done.live).toBeUndefined();

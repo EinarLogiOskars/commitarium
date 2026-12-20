@@ -117,7 +117,7 @@ describe("a turn's helpers", () => {
     const folded = groupHelpers(pieces, (a) => working.has(a.title));
     expect(folded.map((piece) => piece.kind)).toEqual(["one", "helpers", "one"]);
     const group = folded[1];
-    expect(group.kind === "helpers" && group.summary).toBe("2 helpers working");
+    expect(group.kind === "helpers" && group.summary).toBe("Briefed 2 helpers");
     expect(group.kind === "helpers" && group.items.map((item) => item.title)).toEqual([
       "Deck",
       "Logo",
