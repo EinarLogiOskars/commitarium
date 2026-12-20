@@ -8437,3 +8437,42 @@ button.shell-agent:hover {
 .shell--phone .set__actions > button {
   white-space: nowrap;
 }
+
+/* What runs right now, pinned above the chat box (RunningStrip). */
+.running-strip {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.running-strip__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* Under the folded line, in line with its text. */
+.running-strip__list--under {
+  margin-top: 4px;
+  padding-left: 16px;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.running-strip__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.running-strip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.running-strip__state {
+  color: var(--muted);
+}

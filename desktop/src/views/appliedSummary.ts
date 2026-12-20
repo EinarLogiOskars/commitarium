@@ -89,7 +89,7 @@ export function groupHelpers(
           state: "working…",
           bucket: "busy",
         })),
-        summary: `${busy.length} helpers working`,
+        summary: `Briefed ${busy.length} helpers`,
       });
     }
   }

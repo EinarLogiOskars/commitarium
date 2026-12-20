@@ -102,21 +102,19 @@ export function TurnFailureControls({
 /** What goes on in the chat's project while Mayka is not answering: the new
  * app's launch, its work orders running, or, only for a goal the user handed
  * her, autopilot between them, picking the next or waiting on the user once
- * Mayka answered what happened. Empty when nothing does. Running titles are
- * the work orders under way. A goal's progress counts its items; those she
- * dropped are not among them. */
-export function liveLabel(conversation: Conversation, runningTitles: string[]): string {
+ * Mayka answered what happened. Empty when nothing does. The work orders
+ * under way are named in the strip above the chat box (RunningStrip), so
+ * while any runs this says only how far a goal is. A goal's progress counts
+ * its items; those she dropped are not among them. */
+export function liveLabel(conversation: Conversation, runningOrders: number): string {
   const stage = conversation.launch?.stage;
   if (stage === "vision") return "Writing the app's vision…";
   if (stage === "setup") return "Setting the app up…";
   const goal = conversation.goal?.status === "active" ? conversation.goal : null;
-  const progress = goal
-    ? ` · autopilot ${goal.items.filter((item) => item.done).length} of ${goal.items.length} done`
-    : "";
-  if (runningTitles.length === 1) return `Waiting on “${runningTitles[0]}”${progress}`;
-  if (runningTitles.length > 1)
-    return `Waiting on work orders · ${runningTitles.length} active${progress}`;
   if (!goal) return "";
+  const count = `autopilot ${goal.items.filter((item) => item.done).length} of ${goal.items.length} done`;
+  if (runningOrders > 0) return `A${count.slice(1)}`;
+  const progress = ` · ${count}`;
   // Autopilot picks only after news reaches the chat: once Mayka has
   // answered it and nothing runs, what is left waits on the user.
   const messages = conversation.messages ?? [];

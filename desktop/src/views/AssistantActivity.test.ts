@@ -43,13 +43,12 @@ describe("the chat's live line", () => {
   };
 
   it("says what the launch, the work orders or autopilot are doing", () => {
-    expect(liveLabel(chat({ launch: { stage: "vision", started_at: "" } }), [])).toBe(
+    expect(liveLabel(chat({ launch: { stage: "vision", started_at: "" } }), 0)).toBe(
       "Writing the app's vision…",
     );
-    expect(liveLabel(chat({}), ["Editor"])).toBe("Waiting on “Editor”");
-    expect(liveLabel(chat({ goal }), ["Editor", "Search", "Tags"])).toBe(
-      "Waiting on work orders · 3 active · autopilot 1 of 2 done",
-    );
+    // Work orders under way are named in the strip above the chat box.
+    expect(liveLabel(chat({}), 1)).toBe("");
+    expect(liveLabel(chat({ goal }), 3)).toBe("Autopilot 1 of 2 done");
     const merged = { id: "m1", role: "event" as const, text: "“Editor” merged.", occurred_at: "" };
     const answer = {
       id: "m2",
@@ -57,21 +56,19 @@ describe("the chat's live line", () => {
       text: "Tell me which you want.",
       occurred_at: "",
     };
-    expect(liveLabel(chat({ goal, messages: [merged] }), [])).toBe(
+    expect(liveLabel(chat({ goal, messages: [merged] }), 0)).toBe(
       "Autopilot is picking the next work order · autopilot 1 of 2 done",
     );
-    expect(liveLabel(chat({ goal, messages: [merged, answer] }), [])).toBe(
+    expect(liveLabel(chat({ goal, messages: [merged, answer] }), 0)).toBe(
       "Autopilot is waiting on you · autopilot 1 of 2 done",
     );
-    expect(liveLabel(chat({}), [])).toBe("");
+    expect(liveLabel(chat({}), 0)).toBe("");
   });
   it("says only what runs without a goal the user handed her", () => {
     const merged = { id: "m1", role: "event" as const, text: "“Editor” merged.", occurred_at: "" };
-    expect(liveLabel(chat({ messages: [merged] }), [])).toBe("");
-    expect(liveLabel(chat({ goal: { ...goal, status: "done" } }), ["Editor", "Search"])).toBe(
-      "Waiting on work orders · 2 active",
-    );
-    expect(liveLabel(chat({ goal: { ...goal, status: "stopped" }, messages: [merged] }), [])).toBe(
+    expect(liveLabel(chat({ messages: [merged] }), 0)).toBe("");
+    expect(liveLabel(chat({ goal: { ...goal, status: "done" } }), 2)).toBe("");
+    expect(liveLabel(chat({ goal: { ...goal, status: "stopped" }, messages: [merged] }), 0)).toBe(
       "",
     );
   });
@@ -81,8 +78,6 @@ describe("the chat's live line", () => {
       items: [{ id: "1", label: "P1.1", title: "a", done: true }],
       dropped: [{ id: "2", label: "P1.2", title: "b", reason: "The user skips it" }],
     };
-    expect(liveLabel(chat({ goal: skipped }), ["Editor"])).toBe(
-      "Waiting on “Editor” · autopilot 1 of 1 done",
-    );
+    expect(liveLabel(chat({ goal: skipped }), 1)).toBe("Autopilot 1 of 1 done");
   });
 });

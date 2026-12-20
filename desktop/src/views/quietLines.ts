@@ -149,15 +149,9 @@ export function appliedLine(
       }
       return line(done ? "done" : "busy", "plan", done ? "Updated the plan" : "Updating the plan…");
     case "research":
-      // Research runs in the background: while it does, the line says so
-      // and that the user can carry on, instead of a tick that reads as done.
-      if (running) {
-        return line(
-          "busy",
-          "research",
-          `Looking up: ${action.title}… You can keep answering meanwhile.`,
-        );
-      }
+      // Research runs in the background: the line says it started, and the
+      // strip above the chat box shows it running.
+      if (running) return line("info", "research", `Started looking up: ${action.title}`);
       return line(
         done ? "done" : "busy",
         "research",
@@ -172,11 +166,10 @@ export function appliedLine(
         `${done ? "Sent a change" : "Sending a change"}: ${action.guidance ?? ""}`,
       );
     case "delegate":
-      // The helper works in the background: while it does, the line pulses;
-      // its own event line says when it is done and carries its files.
-      if (running) {
-        return { ...line("busy", "helper", `A helper is working on: ${action.title}`), live: true };
-      }
+      // The helper works in the background: the strip above the chat box
+      // shows it running; its own event line says when it is done and
+      // carries its files.
+      if (running) return line("done", "helper", `Briefed a helper: ${action.title}`);
       return line(
         done ? "done" : "busy",
         "helper",
