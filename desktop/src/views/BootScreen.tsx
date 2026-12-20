@@ -6,7 +6,7 @@ import "./BootScreen.css";
 import { BrandMark } from "./BrandMark";
 import { useEffect, useState } from "react";
 import { ConnectForm } from "./StartChoice";
-import { showPlace } from "./PlaceSwitch";
+import { showPlace, usePlaceName } from "./PlaceSwitch";
 
 /** How long connecting to a server may take before the ways out show. */
 const SLOW_CONNECT_MS = 5000;
@@ -17,6 +17,7 @@ function WaysOut() {
   const [others, setOthers] = useState<PairedServer[]>([]);
   const [shown, setShown] = useState<PairedServer | null>(null);
   const [problem, setProblem] = useState("");
+  const [trying, setTrying] = useState(false);
   useEffect(() => {
     void places()
       .then((known) => {
@@ -25,20 +26,26 @@ function WaysOut() {
       })
       .catch(() => {});
   }, []);
-  const before = shown?.previous_address;
+  const before = shown && shown.previous_address !== shown.address ? shown.previous_address : null;
   return (
     <>
       {/* The address it had before it moved, such as the one at home when
           Tailscale is off: used from now on if the server answers there. */}
       {shown && before && (
         <button
-          onClick={() =>
+          disabled={trying}
+          onClick={() => {
+            setTrying(true);
+            setProblem("");
             void moveServer(shown.fingerprint, before)
               .then(() => window.location.reload())
-              .catch(() => setProblem(`It does not answer at ${before} either.`))
-          }
+              .catch(() => {
+                setTrying(false);
+                setProblem(`It does not answer at ${before} either.`);
+              });
+          }}
         >
-          Try {before}
+          {trying ? "Trying…" : `Try its earlier address (${before})`}
         </button>
       )}
       {others.map((server) => (
@@ -84,11 +91,19 @@ export function BootScreen({
   const server = connectedServer();
   // A server that takes its time (asleep, or Tailscale off on either end)
   // must not hold the user on a splash with nothing to press.
+  // Only while it has not answered at all: once it has, the splash is its
+  // services starting, or the held welcome of a healthy start.
+  const waiting = phase === "probing";
   const [slow, setSlow] = useState(false);
   useEffect(() => {
+    if (!waiting) return;
     const timer = setTimeout(() => setSlow(true), SLOW_CONNECT_MS);
-    return () => clearTimeout(timer);
-  }, []);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [waiting]);
+  const name = usePlaceName();
   const actionMessage = (() => {
     if (server) {
       if (!probe)
@@ -165,10 +180,10 @@ export function BootScreen({
                 <div className="boot__bar-fill" style={{ width: `${progress}%` }} />
               </div>
               <p className="boot__detail">{detail}</p>
-              {server && slow && (
+              {server && waiting && slow && (
                 <>
                   <p className="boot__detail">
-                    {server} is taking a while to answer.
+                    {name} is taking a while to answer.
                     {throughTailscale(server) ? ` ${TAILSCALE_HINT}` : ""}
                   </p>
                   <div className="boot__actions">
