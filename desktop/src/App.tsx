@@ -72,8 +72,16 @@ function readArea(): Area {
   }
 }
 
+/** How long a switch may show the plain background before the splash. */
+const QUIET_BOOT_MS = 1500;
+
 function App() {
   const boot = useBoot();
+  const [quietOver, setQuietOver] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuietOver(true), QUIET_BOOT_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const placeName = usePlaceName();
   const [dismissedWarning, setDismissedWarning] = useState<string | null>(null);
   const [reachable, setReachable] = useState(false);
@@ -313,7 +321,11 @@ function App() {
   if (boot.phase !== "ready") {
     // Just after a switch the first check usually opens the side at once, so
     // the splash would only flash: the plain background stands in for it.
-    if (boot.switched && boot.phase === "probing") return <div className="boot-quiet" />;
+    // Only for a moment: a server that does not answer (Tailscale off) would
+    // otherwise leave a blank window with nothing to press.
+    if (boot.switched && boot.phase === "probing" && !quietOver) {
+      return <div className="boot-quiet" />;
+    }
     return (
       <>
         {compatBanner}
