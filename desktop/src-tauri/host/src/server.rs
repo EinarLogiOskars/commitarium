@@ -254,6 +254,15 @@ impl Shared {
         Err("publishing works on a server only".to_string())
     }
 
+    /// Push notifications, on a host that paired phones reach.
+    pub(crate) fn push(&self) -> Option<Arc<crate::push::Push>> {
+        #[cfg(unix)]
+        if let Some((gateway, _)) = self.gateway.get() {
+            return Some(gateway.push());
+        }
+        None
+    }
+
     #[cfg(unix)]
     pub fn use_gateway(&self, gateway: Arc<crate::gateway::Gateway>, port: u16) {
         let _ = self.gateway.set((gateway, port));

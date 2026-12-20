@@ -491,3 +491,53 @@ async fn a_port_that_is_no_preview_stays_closed() {
         .unwrap();
     assert_eq!(answer.status(), 404);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_phone_leaves_its_push_token_and_takes_it_back() {
+    let fixture = start().await;
+    let (device, client) = fixture.paired("phone").await;
+    let fingerprint = device.fingerprint().unwrap();
+    let push = fixture.gateway.push();
+
+    let refused = client
+        .put(fixture.url("/push/token"))
+        .json(&serde_json::json!({ "platform": "sms", "token": "abc" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 400);
+    assert!(!push.has(&fingerprint));
+
+    let taken = client
+        .put(fixture.url("/push/token"))
+        .json(&serde_json::json!({ "platform": "apns", "token": "ab12cd34", "sandbox": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(taken.status(), 204);
+    assert!(push.has(&fingerprint));
+
+    let dropped = client
+        .delete(fixture.url("/push/token"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dropped.status(), 204);
+    assert!(!push.has(&fingerprint));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_phone_gets_no_more_push() {
+    let fixture = start().await;
+    let (device, client) = fixture.paired("phone").await;
+    let fingerprint = device.fingerprint().unwrap();
+    client
+        .put(fixture.url("/push/token"))
+        .json(&serde_json::json!({ "platform": "fcm", "token": "token-of-a-phone" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(fixture.gateway.push().has(&fingerprint));
+    fixture.gateway.revoke(&fingerprint).unwrap();
+    assert!(!fixture.gateway.push().has(&fingerprint));
+}
