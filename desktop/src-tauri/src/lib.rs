@@ -140,6 +140,8 @@ pub fn run() {
             push::push_unregister,
             push::push_registered,
             push::push_take_tap,
+            push::push_peek_tap,
+            push::push_on_screen,
             apps::open_app_window,
             apps::leave_app_page,
             apps::app_chat_shown,

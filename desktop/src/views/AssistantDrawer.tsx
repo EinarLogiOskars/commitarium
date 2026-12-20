@@ -21,6 +21,7 @@ export {
 // a dot for a reply not yet seen.
 export function AssistantDrawer({
   scope,
+  chat,
   scopeLabel,
   onOpenOrder,
   open,
@@ -31,6 +32,9 @@ export function AssistantDrawer({
   screenshot = false,
 }: {
   scope: string;
+  /** A chat of the scope to show, as a tapped notification asks; without
+   * one, a project's most recently used. */
+  chat?: string;
   scopeLabel: string;
   onOpenOrder?: (featureId: string) => void;
   open: boolean;
@@ -103,7 +107,7 @@ export function AssistantDrawer({
       <ChatView
         variant="drawer"
         scope={scope}
-        chat={scope === TOP_LEVEL ? MAYKA_CHAT : undefined}
+        chat={scope === TOP_LEVEL ? MAYKA_CHAT : chat}
         title={scopeLabel}
         open={open}
         onOpenChange={setOpen}

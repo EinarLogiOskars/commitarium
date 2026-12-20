@@ -4,14 +4,58 @@
 
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 /// Where a tapped notification leads.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Tap {
+    /// The server that sent it, by fingerprint; the one shown may be another.
+    #[serde(default)]
+    pub server: String,
+    #[serde(default)]
     pub project_id: String,
+    #[serde(default)]
     pub feature_id: String,
+    /// The chat the work came from: where it is, and which one there, empty
+    /// for the most recently used.
+    #[serde(default)]
+    pub chat_scope: String,
+    #[serde(default)]
+    pub chat_id: String,
+}
+
+/// What the page says is on screen: work orders by id, chats as
+/// `scope/chat`. A push about one of them is not shown.
+static ON_SCREEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whether what a push is about is on screen already.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn on_screen(tap: &Tap) -> bool {
+    let shown = ON_SCREEN.lock().unwrap_or_else(|held| held.into_inner());
+    shown.iter().any(|shown| {
+        *shown == tap.feature_id
+            || (!tap.chat_id.is_empty() && *shown == format!("{}/{}", tap.chat_scope, tap.chat_id))
+    })
+}
+
+/// The page says what is on screen, and nothing when it is hidden.
+#[tauri::command]
+pub async fn push_on_screen(shown: Vec<String>) -> Result<(), String> {
+    if shown.len() > 16 || shown.iter().any(|shown| shown.len() > 256) {
+        return Err("too much is on screen".into());
+    }
+    #[cfg(target_os = "android")]
+    crate::push_android::on_screen(shown.clone()).await;
+    *ON_SCREEN.lock().unwrap_or_else(|held| held.into_inner()) = shown;
+    Ok(())
+}
+
+/// The tap waiting to be followed, left where it is: the page looks before
+/// it switches to the tap's server, and takes it once it is there.
+#[tauri::command]
+pub fn push_peek_tap() -> Option<Tap> {
+    TAP.lock().unwrap_or_else(|held| held.into_inner()).clone()
 }
 
 /// A tap the page has not taken yet: the one that opened the app, before
@@ -41,7 +85,12 @@ pub(crate) fn tapped(app: &AppHandle, tap: Tap) {
 pub(crate) fn token(app: &AppHandle, platform: &'static str, token: String, sandbox: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let body = serde_json::json!({ "platform": platform, "token": token, "sandbox": sandbox });
+        let body = serde_json::json!({
+            "platform": platform,
+            "token": token,
+            "sandbox": sandbox,
+            "kinds": crate::desktop_services::wanted_kinds(&app),
+        });
         match crate::remote::push_token(&app, Some(body)).await {
             Ok(server) => registered(&app, Some(server)),
             // A server without push, or one not reached: the app goes on

@@ -217,10 +217,31 @@ function App() {
   useEdgeSwipe("left", phone && !drawer, () => setDrawer(true));
   const drawerSwipe = useSwipeToClose(() => setDrawer(false));
   const followPush = useRef<(tap: PushTap) => void>(() => {});
+  // The chat a tapped notification asked for: Developer mode's shell opens
+  // it, and elsewhere Mayka's drawer shows it.
+  const [chatTarget, setChatTarget] = useState<{
+    scope: string;
+    chat?: string;
+    nonce: number;
+  } | null>(null);
+  const [chatShown, setChatShown] = useState<string | null>(null);
+  const clearChatTarget = useCallback(() => setChatTarget(null), []);
+  // Outside Developer mode the drawer shows the asked-for chat until it is
+  // closed; after that a project shows its most recently used chat again.
+  const drawerOpen = layout.assistantOpen;
+  useEffect(() => {
+    if (!drawerOpen) setChatTarget((target) => (target && !devMode ? null : target));
+  }, [drawerOpen, devMode]);
   const pushed = usePush({
     phone,
     enabled: desktop.settings.notifications_enabled,
     ready: desktop.loaded && boot.phase === "ready",
+    kinds: [
+      desktop.settings.notify_attention,
+      desktop.settings.notify_failures,
+      desktop.settings.notify_auto_merges,
+    ].join(),
+    shown: [foreground, chatShown].filter((shown): shown is string => shown !== null),
     onTap: (tap) => followPush.current(tap),
   });
   useNotifier({
@@ -451,11 +472,24 @@ function App() {
   // A tapped notification leads where its line in the inbox would.
   followPush.current = (tap) => {
     closeSheets();
-    if (tap.feature_id) return openFromInbox(tap.project_id, tap.feature_id);
+    const chat = tap.chat_id || undefined;
+    if (devMode) {
+      setArea("projects");
+      setChatTarget({ scope: tap.chat_scope || tap.project_id, chat, nonce: Date.now() });
+      return;
+    }
+    // Outside Developer mode a project's chat is Mayka's drawer over it; a
+    // workspace's chat has no place there, so the project's own shows.
     if (tap.project_id !== projectId) {
       setProjectId(tap.project_id);
       setProjectName(null);
     }
+    setChatTarget({
+      scope: tap.project_id,
+      chat: tap.chat_scope === tap.project_id ? chat : undefined,
+      nonce: Date.now(),
+    });
+    layout.setAssistantOpen(true);
   };
 
   // The app's own controls. With a project open they sit at the bottom of the
@@ -754,6 +788,7 @@ function App() {
       {!chatShell && (
         <AssistantDrawer
           scope={projectId ?? "commitarium"}
+          chat={chatTarget && chatTarget.scope === projectId ? chatTarget.chat : undefined}
           scopeLabel={projectId ? (projectName ?? "") : "Mayka"}
           onOpenOrder={projectId ? (featureId) => openFromInbox(projectId, featureId) : undefined}
           open={layout.assistantOpen}
@@ -773,6 +808,9 @@ function App() {
             onProjectChange={setProjectId}
             openOrder={orderTarget}
             onOrderOpened={() => setOrderTarget(null)}
+            openChat={chatTarget}
+            onChatOpened={clearChatTarget}
+            onChatShown={setChatShown}
             onForeground={setForeground}
             areaNav={(["apps", "marketplace"] as const).map((value) => (
               <button

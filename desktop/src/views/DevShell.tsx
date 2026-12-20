@@ -143,6 +143,9 @@ export function DevShell({
   onProjectChange,
   openOrder,
   onOrderOpened,
+  openChat,
+  onChatOpened,
+  onChatShown,
   onForeground,
   areaNav,
   systemNav,
@@ -161,6 +164,13 @@ export function DevShell({
   openOrder: { projectId: string; featureId: string; nonce: number } | null;
   /** The asked-for work order is open, so it isn't opened again. */
   onOrderOpened: () => void;
+  /** A chat a tapped notification asked for; without a chat, the scope's
+   * most recently used one. The nonce re-triggers a repeat open. */
+  openChat: { scope: string; chat?: string; nonce: number } | null;
+  onChatOpened: () => void;
+  /** Reports the chat on screen, as `scope/chat`, so its own news isn't
+   * also notified; null while a page lies over it. */
+  onChatShown: (chat: string | null) => void;
   /** Reports the work order on screen, so its own news isn't also notified. */
   onForeground: (featureId: string | null) => void;
   /** The way to the Apps and Marketplace areas. */
@@ -174,8 +184,14 @@ export function DevShell({
   /** Closes the phone's sidebar once something in it was chosen. */
   onCloseDrawer?: () => void;
 }) {
+  // A chat asked for as the shell opens is where it opens: selecting it a
+  // moment later would fight the project the window reports back.
   const [selection, setSelection] = useState<Selection>(() =>
-    focusProject ? { scope: focusProject } : readSelection(),
+    openChat
+      ? { scope: openChat.scope, chat: openChat.chat }
+      : focusProject
+        ? { scope: focusProject }
+        : readSelection(),
   );
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   // The chat the scope's own routes answered, for a selection without one.
@@ -378,6 +394,13 @@ export function DevShell({
     setPage({ scope: projectId, mode: "order", orderId: featureId });
     onOrderOpened();
   }, [openOrder, onOrderOpened, expand]);
+  // The chat a tapped notification is about opens, with no page over it.
+  useEffect(() => {
+    if (!openChat) return;
+    if (openChat.scope !== TOP) expand(openChat.scope);
+    select({ scope: openChat.scope, chat: openChat.chat });
+    onChatOpened();
+  }, [openChat, onChatOpened, expand, select]);
   // A project the assistant created to plan opens on its vision; asking the
   // assistant something goes back to the chat. A page that only opens the
   // assistant beside it stays.
@@ -537,6 +560,12 @@ export function DevShell({
     [selection.scope],
   );
   const currentChat = selection.chat ?? shownChat ?? undefined;
+  const chatShown =
+    !page && !showProjects && currentChat ? `${selection.scope}/${currentChat}` : null;
+  useEffect(() => {
+    onChatShown(chatShown);
+    return () => onChatShown(null);
+  }, [chatShown, onChatShown]);
   const loose = selection.scope === TOP;
   const inGroup = isGroupScope(selection.scope);
   const group = inGroup ? groups?.find((g) => g.id === selection.scope) : undefined;

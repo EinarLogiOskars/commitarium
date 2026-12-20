@@ -93,9 +93,15 @@ coordinator ──(new attention item)──▶ push relay ──▶ APNs / FCM 
 
    While any of them is empty the app is built without push: registering is
    refused and the phone notifies by itself while it is open, as before.
-5. **P5 Settings and a test.** The phone's notification switches act on what
-   the server sends to it, and a "Send a test notification" row shows the
-   whole path works.
+5. **P5 What the phone hears, and where a tap leads.** No settings screen of
+   its own: the phone uses the notification switch and the three kinds the
+   computer has. The kinds go to the server with the token, and the server
+   sends that phone only those. Each notification names its server, and the
+   chat the work came from (as events about the work are routed). A tap opens
+   that chat, not the work order, switching to the notification's server
+   first when another is shown. While the app is in front, nothing is shown
+   for the work order or chat already on screen. There is no test
+   notification: one can be sent through the relay by hand.
 
 ## What the publisher sets up once
 

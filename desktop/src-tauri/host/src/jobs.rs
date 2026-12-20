@@ -48,6 +48,10 @@ struct AttentionItem {
     feature_id: String,
     #[serde(default)]
     feature_title: String,
+    #[serde(default)]
+    chat_scope: String,
+    #[serde(default)]
+    chat_id: String,
 }
 
 #[derive(Deserialize)]
@@ -190,12 +194,12 @@ async fn pending<T: for<'de> Deserialize<'de>>(
 
 /// Tells the paired phones what newly needs the user, once (PUSH_PLAN.md).
 fn notify_phones(shared: &Arc<Shared>, attention: &Attention) {
-    let Some((push, paired)) = shared.push() else {
+    let Some((push, paired, server)) = shared.push() else {
         return;
     };
     let fresh = push.unannounced(notices(attention));
     if !fresh.is_empty() {
-        thread::spawn(move || block_on(push.deliver(&fresh, &paired)));
+        thread::spawn(move || block_on(push.deliver(&fresh, &paired, &server)));
     }
 }
 
@@ -212,6 +216,8 @@ fn notices(attention: &Attention) -> Vec<Notice> {
             body: format!("{} — {}", item.feature_title, item.detail),
             project_id: item.project_id.clone(),
             feature_id: item.feature_id.clone(),
+            chat_scope: item.chat_scope.clone(),
+            chat_id: item.chat_id.clone(),
         })
         .collect()
 }

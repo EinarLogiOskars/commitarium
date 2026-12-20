@@ -13,6 +13,11 @@ import app.tauri.plugin.Plugin
 import com.google.firebase.messaging.FirebaseMessaging
 
 @InvokeArg
+class PushScreenArgs {
+    var shown: Array<String> = emptyArray()
+}
+
+@InvokeArg
 class PushStartArgs {
     lateinit var events: Channel
 }
@@ -49,13 +54,17 @@ class PushPlugin(private val activity: Activity) : Plugin(activity) {
             val project = intent.getStringExtra(Push.PROJECT)
             if (project.isNullOrEmpty()) return
             val tap = JSObject()
-                .put("project_id", project)
-                .put("feature_id", intent.getStringExtra(Push.FEATURE) ?: "")
+            for (key in Push.LEADS) tap.put(key, intent.getStringExtra(key) ?: "")
             // Followed once.
             intent.removeExtra(Push.PROJECT)
             val events = events
             if (events == null) waiting = tap else events.send(JSObject().put("tap", tap))
         }
+
+        /** What the page says is on screen: work orders by id, chats as
+         *  scope/chat. PushService shows no push about one of them. */
+        @Volatile
+        var onScreen: Set<String> = emptySet()
 
         @Synchronized
         private fun listen(channel: Channel) {
@@ -63,6 +72,13 @@ class PushPlugin(private val activity: Activity) : Plugin(activity) {
             waiting?.let { channel.send(JSObject().put("tap", it)) }
             waiting = null
         }
+    }
+
+    /** The page says what is on screen. */
+    @Command
+    fun screen(invoke: Invoke) {
+        onScreen = invoke.parseArgs(PushScreenArgs::class.java).shown.toSet()
+        invoke.resolve()
     }
 
     /** The Rust side listens from here on. */
