@@ -26,6 +26,8 @@ import { OutputPanel } from "./OutputPanel";
 import { type PanelTarget, autoOpenTarget } from "./panelTargets";
 import { ComposerBox } from "./Composer";
 import { useCall } from "../voice/useCall";
+import { useDictation } from "../voice/useDictation";
+import { MicButton } from "../voice/MicButton";
 import { CallBar } from "../voice/CallBar";
 import { CallScreen } from "../voice/CallScreen";
 import { CALL_ASKED, takeCallAsked } from "../voice/asked";
@@ -651,6 +653,17 @@ export function ChatView({
     ),
   );
   const calling = call.state !== "off";
+  // Saying a message: each remark joins the draft, to read over and send.
+  const dictation = useDictation(
+    useCallback((text: string) => {
+      setDraft((draft) => (draft.trim() ? `${draft.trimEnd()} ${text}` : text));
+    }, []),
+  );
+  const stopDictation = dictation.stop;
+  useEffect(() => {
+    if (calling || !open || sending) stopDictation();
+  }, [calling, open, sending, stopDictation]);
+  const dictated = dictation.on && dictation.hearing;
   // A notification's Call Mayka button opens this chat on a call.
   const startCall = call.start;
   const canCall = call.available && !calling && open && conversation !== null;
@@ -1404,6 +1417,7 @@ export function ChatView({
           </p>
         )}
         {call.problem && <p className="note composer__problem">{call.problem}</p>}
+        {dictation.problem && <p className="note composer__problem">{dictation.problem}</p>}
         {calling && callInChat && (
           <CallBar
             call={call}
@@ -1435,7 +1449,13 @@ export function ChatView({
         )}
         <ComposerBox
           textareaRef={composerRef}
-          value={draft}
+          // What is being said shows after the draft until it lands in it.
+          value={dictated ? (draft.trim() ? `${draft.trimEnd()} ${dictated}` : dictated) : draft}
+          trailing={
+            dictation.available && !calling ? (
+              <MicButton dictation={dictation} disabled={sending} />
+            ) : null
+          }
           // A phone's keyboard comes up with the focus, shifting the page:
           // there the user taps the box when they want to write.
           autoFocus={!phone}
@@ -1448,7 +1468,9 @@ export function ChatView({
                   ? "Talk it through…"
                   : "Ask Mayka…"
           }
-          onChange={setDraft}
+          onChange={(text) => {
+            if (!dictated) setDraft(text);
+          }}
           onPaste={attachments.onPaste}
           onKeyDown={(e) => {
             if (e.key === "Escape") onOpenChange?.(false);

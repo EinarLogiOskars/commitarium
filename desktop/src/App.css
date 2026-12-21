@@ -1637,6 +1637,7 @@ progress {
   box-shadow: none;
 }
 .composer-box__plus,
+.composer-box__mic,
 .composer-box__send {
   flex: none;
   display: inline-flex;
@@ -1658,6 +1659,25 @@ progress {
 .composer-box__send:disabled {
   opacity: 0.4;
   cursor: default;
+}
+.composer-box__mic:hover:not(:disabled) {
+  color: var(--text);
+}
+.composer-box__mic--on,
+.composer-box__mic--on:hover:not(:disabled) {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  animation: mic-listening 1.6s ease-in-out infinite;
+}
+@keyframes mic-listening {
+  50% {
+    background: color-mix(in srgb, var(--blue) 26%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-box__mic--on {
+    animation: none;
+  }
 }
 .composer-box .seg {
   align-self: center;
@@ -8350,6 +8370,7 @@ button.shell-agent:hover {
   border-radius: 26px;
 }
 .shell--phone .composer-box__plus,
+.shell--phone .composer-box__mic,
 .shell--phone .composer-box__send {
   width: 40px;
   height: 40px;
