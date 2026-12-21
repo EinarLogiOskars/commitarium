@@ -27,7 +27,7 @@ export interface Call {
 /** How many words talked over her stop her; fewer is likely a noise. */
 const INTERRUPTS = 2;
 /** How long after she stops her voice can still come back as heard. */
-const ECHO_MS = 2500;
+const ECHO_MS = 1500;
 /** How many of her last sentences what is heard is held against. */
 const REMEMBERED = 12;
 
@@ -63,6 +63,10 @@ export function useCall(
   // The turn the user talked over: the rest of it goes unsaid.
   const talkedOver = useRef<string | null>(null);
   const turn = useRef<string | null>(null);
+  // The reply as last looked at, to tell when she has stopped writing.
+  const snapshot = useRef("");
+  // The failed turn the call has already spoken of.
+  const failed = useRef<string | null>(null);
   const sendRef = useRef(send);
   sendRef.current = send;
 
@@ -89,15 +93,17 @@ export function useCall(
     setSpeaking(true);
     said.current = [...said.current, ...sentences].slice(-REMEMBERED);
     for (const sentence of sentences) {
-      const sound = serverVoice.current ? serverSpeech(sentence) : Promise.resolve(null);
+      const sound = serverVoice.current ? serverSpeech(sentence) : Promise.resolve("none" as const);
       const hushed = hushes.current;
       coming.current += 1;
       handOver.current = handOver.current.then(async () => {
         const recorded = await sound;
         if (hushed !== hushes.current) return;
         coming.current -= 1;
-        if (!recorded) serverVoice.current = false;
-        await (recorded ? voicePlay(recorded) : voiceSpeak(sentence)).catch(() => undefined);
+        if (recorded === "none") serverVoice.current = false;
+        await (recorded instanceof Uint8Array ? voicePlay(recorded) : voiceSpeak(sentence)).catch(
+          () => undefined,
+        );
       });
     }
   }, []);
@@ -113,6 +119,9 @@ export function useCall(
     setSpeaking(false);
     setHearing("");
     speakingNow.current = false;
+    // Sentences still on their way belong to the call that ended.
+    hushes.current += 1;
+    coming.current = 0;
     reader.current.reset();
   }, []);
 
@@ -122,7 +131,7 @@ export function useCall(
       const herOwn =
         (event.kind === "hearing" || event.kind === "heard") &&
         (speakingNow.current || Date.now() - spokeAt.current < ECHO_MS) &&
-        echoes(event.text, said.current);
+        echoes(event.text, said.current, speakingNow.current);
       if (herOwn) return;
       switch (event.kind) {
         case "started":
@@ -172,6 +181,14 @@ export function useCall(
           break;
       }
     });
+    // Only once the call can hear the phone's speech is it started: a quick
+    // answer (the microphone already refused, say) would otherwise be lost.
+    void stop
+      .then(() => voiceStart())
+      .catch((error) => {
+        setProblem(String(error));
+        over();
+      });
     return () => {
       void stop.then((unlisten) => unlisten());
     };
@@ -185,8 +202,18 @@ export function useCall(
     if (conversation.status === "running") {
       turn.current = conversation.turn_started_at ?? null;
       if (talkedOver.current && talkedOver.current === turn.current) return;
-      say(reader.current.next(conversation.activity?.reply ?? "", false));
+      const reply = conversation.activity?.reply ?? "";
+      // Unchanged since the last look: she has turned to work, and her last
+      // sentence is whole.
+      say(reply === snapshot.current ? reader.current.settled() : reader.current.next(reply, false));
+      snapshot.current = reply;
       return;
+    }
+    snapshot.current = "";
+    const failure = conversation.failure?.message_id ?? null;
+    if (failure && failure !== failed.current) {
+      failed.current = failure;
+      say(["Something went wrong on my side, and I could not answer. The chat shows what happened."]);
     }
     if (last && last !== lastReply.current) {
       lastReply.current = last;
@@ -206,12 +233,9 @@ export function useCall(
     lastReply.current = replies[replies.length - 1]?.id ?? null;
     talkedOver.current = null;
     reader.current.reset();
+    failed.current = conversation?.failure?.message_id ?? null;
     setOn(true);
-    void voiceStart().catch((error) => {
-      setProblem(String(error));
-      over();
-    });
-  }, [on, conversation, over]);
+  }, [on, conversation]);
 
   const end = useCallback(() => {
     void voiceStop();

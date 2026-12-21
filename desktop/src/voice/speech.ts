@@ -57,18 +57,24 @@ export function clauses(sentence: string): string[] {
  */
 export class Reader {
   private said = "";
+  /** The reply as last seen, and the last words said in this turn. */
+  private last = "";
+  private tail = "";
 
   /** The sentences to say now. `done` hands over the unfinished rest too. */
   next(text: string, done: boolean): string[] {
     // A snapshot cut short ends in an ellipsis that is not hers.
     if (!done && text.endsWith("…")) text = text.slice(0, -1);
+    const out: string[] = [];
     let from = this.said.length;
-    if (!text.startsWith(this.said)) {
-      // The finished reply can differ from what was shown of it; carry on
-      // after the last words said if they are in it, or start over.
-      const tail = this.said.slice(-48);
-      const at = tail ? text.lastIndexOf(tail) : -1;
-      from = at >= 0 ? at + tail.length : 0;
+    if (done ? !text.startsWith(this.said) : !text.startsWith(this.last)) {
+      // She stopped to work and writes again, or the finished reply differs
+      // from what was shown of it. What was left of the earlier stretch is
+      // said first; the new text carries on after the last words said if
+      // they are in it, or starts over.
+      if (!done) out.push(this.last.slice(this.said.length));
+      const at = this.tail ? text.lastIndexOf(this.tail) : -1;
+      from = at >= 0 ? at + this.tail.length : 0;
     }
     const rest = text.slice(from);
     let end = 0;
@@ -78,23 +84,41 @@ export class Reader {
       SENTENCE_END.lastIndex = 0;
       while (SENTENCE_END.exec(rest)) end = SENTENCE_END.lastIndex;
     }
-    this.said = text.slice(0, from + end);
-    if (!end) return [];
+    this.last = text;
+    this.keep(text.slice(0, from + end));
     const whole = rest.slice(0, end);
-    const sentences: string[] = [];
     let start = 0;
     SENTENCE_END.lastIndex = 0;
     while (SENTENCE_END.exec(whole)) {
-      sentences.push(whole.slice(start, SENTENCE_END.lastIndex));
+      out.push(whole.slice(start, SENTENCE_END.lastIndex));
       start = SENTENCE_END.lastIndex;
     }
-    if (start < whole.length) sentences.push(whole.slice(start));
-    return sentences.map(speakable).filter(Boolean).flatMap(clauses);
+    if (start < whole.length) out.push(whole.slice(start));
+    return out.map(speakable).filter(Boolean).flatMap(clauses);
+  }
+
+  /**
+   * What she has written and not said, once she has stopped writing for a
+   * moment: the last sentence before she turns to work has nothing after it
+   * to show it is whole, and would otherwise wait in silence.
+   */
+  settled(): string[] {
+    const rest = this.last.slice(this.said.length);
+    if (!/[.!?…]["')\]]*\s*$/.test(rest)) return [];
+    this.keep(this.last);
+    return [rest].map(speakable).filter(Boolean).flatMap(clauses);
+  }
+
+  private keep(said: string): void {
+    this.said = said;
+    if (said.trim()) this.tail = said.slice(-48);
   }
 
   /** Forgets the reply, for the next one. */
   reset(): void {
     this.said = "";
+    this.last = "";
+    this.tail = "";
   }
 }
 
@@ -108,14 +132,23 @@ const words = (text: string): string[] =>
 /**
  * Whether what was heard is her own voice coming back through the
  * microphone: the same words, in the same order, as something she just said.
- * The phone takes most of her voice out of what it hears, not all of it. A
- * word at either end may be cut in half, so those may differ.
+ * The phone takes most of her voice out of what it hears, not all of it.
+ *
+ * While she speaks any run of her words counts. Once she has stopped, the
+ * user may well answer with her words ("merge it" to "Shall I merge it?"),
+ * so only a longer run does. A long remark with a word misheard still
+ * counts when nearly all of it is hers.
  */
-export function echoes(heard: string, said: string[]): boolean {
-  const mine = ` ${words(said.join(" ")).join(" ")} `;
+export function echoes(heard: string, said: string[], speaking: boolean): boolean {
+  const hers = words(said.join(" "));
+  const mine = ` ${hers.join(" ")} `;
   const theirs = words(heard);
-  if (!theirs.length || mine.length < 3) return false;
-  const within = (part: string[]) => part.length > 0 && mine.includes(` ${part.join(" ")} `);
+  if (!theirs.length || !hers.length) return false;
+  if (!speaking && theirs.length < 3) return false;
+  const within = (part: string[]) => mine.includes(` ${part.join(" ")} `);
   if (within(theirs)) return true;
-  return theirs.length >= 3 && (within(theirs.slice(1)) || within(theirs.slice(0, -1)));
+  if (theirs.length < 5) return false;
+  if (within(theirs.slice(1)) || within(theirs.slice(0, -1))) return true;
+  const known = new Set(hers);
+  return theirs.filter((word) => known.has(word)).length / theirs.length >= 0.8;
 }

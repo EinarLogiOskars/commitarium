@@ -62,7 +62,9 @@ func (api *API) speechHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice could not say that")
+		// The server has a voice, and it could not say this one thing: the
+		// app says it with the phone's voice and keeps asking for the rest.
+		writeError(w, http.StatusBadGateway, "voice_failed", "this server's voice could not say that")
 		return
 	}
 	w.Header().Set("Content-Type", "audio/wav")

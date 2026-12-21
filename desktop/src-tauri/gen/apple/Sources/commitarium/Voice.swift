@@ -44,6 +44,10 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private var lastWord = Date.distantPast
     private var lastSound = Date.distantPast
     private var active = false
+    /// A call is wanted: asked for and not hung up. Starting takes a while
+    /// (the phone may ask for the microphone first), and a call hung up in
+    /// the meantime must not begin.
+    private var wanted = false
     /// Counts the rounds of listening, so a late answer to an earlier round
     /// is left alone.
     private var round = 0
@@ -58,6 +62,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private var player: AVAudioPlayer?
     /// Rounds in a row that ended in an error with nothing heard.
     private var misses = 0
+    private var lastMiss = Date.distantPast
 
     private lazy var voice: AVSpeechSynthesisVoice? = {
         func rank(_ voice: AVSpeechSynthesisVoice) -> Int {
@@ -89,13 +94,20 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     @objc func start(_ tell: @escaping @convention(block) (NSString, NSString) -> Void) {
         DispatchQueue.main.async {
             self.tell = tell
-            guard !self.active else { return }
+            self.wanted = true
+            guard !self.active else {
+                self.say("started")
+                return
+            }
             self.ask()
         }
     }
 
     @objc func stop() {
-        DispatchQueue.main.async { self.end("") }
+        DispatchQueue.main.async {
+            self.wanted = false
+            self.end("")
+        }
     }
 
     @objc func speak(_ text: NSString) {
@@ -135,7 +147,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
             }
             player.delegate = self
             self.player = player
-            player.play()
+            if !player.play() { said() }
         }
     }
 
@@ -183,6 +195,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     }
 
     private func begin() {
+        guard wanted, !active else { return }
         guard let recognizer, recognizer.isAvailable else {
             say("failed", "Speech recognition is not available right now.")
             return
@@ -269,7 +282,11 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                         self.finish()
                         return
                     }
-                    self.misses += 1
+                    // Only errors on each other's heels mean recognition
+                    // is gone; a long silence gives one now and then.
+                    let now = Date()
+                    self.misses = now.timeIntervalSince(self.lastMiss) < 3 ? self.misses + 1 : 1
+                    self.lastMiss = now
                     if self.misses > 5 {
                         self.end("Speech recognition stopped.", failed: true)
                         return
@@ -340,6 +357,12 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async { self.said() }
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        DispatchQueue.main.async {
+            if player === self.player { self.said() }
+        }
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

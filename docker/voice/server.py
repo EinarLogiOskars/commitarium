@@ -69,7 +69,12 @@ class Handler(BaseHTTPRequestHandler):
         if not text or len(text) > MAX_TEXT:
             self.answer(400, "text/plain", b"text is empty or too long")
             return
-        self.answer(200, "audio/wav", speech(text))
+        try:
+            sound = speech(text)
+        except Exception as error:  # noqa: BLE001 - whatever the model trips on
+            self.answer(500, "text/plain", str(error).encode()[:500])
+            return
+        self.answer(200, "audio/wav", sound)
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         pass

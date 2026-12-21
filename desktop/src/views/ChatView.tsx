@@ -621,8 +621,17 @@ export function ChatView({
     targetKey,
     conversation,
     useCallback(
-      async (text: string) =>
-        setConversation(await sendToAssistant(target, text, crypto.randomUUID(), [], true)),
+      async (text: string) => {
+        const key = crypto.randomUUID();
+        try {
+          setConversation(await sendToAssistant(target, text, key, [], true));
+        } catch (e) {
+          // A server from before calls refuses the mark: the words still
+          // reach her, as written ones.
+          if (!(e instanceof ApiError) || e.status !== 400) throw e;
+          setConversation(await sendToAssistant(target, text, key));
+        }
+      },
       [target, setConversation],
     ),
   );

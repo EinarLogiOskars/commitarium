@@ -44,11 +44,17 @@ func TestSpeechWithoutAVoiceIsUnavailable(t *testing.T) {
 	voice := httptest.NewServer(http.NotFoundHandler())
 	gone := voice.URL
 	voice.Close()
-	for _, at := range []string{gone, httptest.NewServer(http.NotFoundHandler()).URL} {
-		recorder := sayThrough(t, at, `{"text": "Hi"}`)
-		if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "voice_unavailable") {
-			t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
-		}
+	recorder := sayThrough(t, gone, `{"text": "Hi"}`)
+	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "voice_unavailable") {
+		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
+	}
+	// A voice that is there and fails is another matter: only that sentence
+	// goes to the phone's voice.
+	failing := httptest.NewServer(http.NotFoundHandler())
+	defer failing.Close()
+	recorder = sayThrough(t, failing.URL, `{"text": "Hi"}`)
+	if recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "voice_failed") {
+		t.Fatalf("got %d %s", recorder.Code, recorder.Body.String())
 	}
 	if recorder := sayThrough(t, gone, `{"text": "  "}`); recorder.Code != http.StatusBadRequest {
 		t.Fatalf("empty text got %d", recorder.Code)
