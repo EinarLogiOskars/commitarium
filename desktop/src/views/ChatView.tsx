@@ -27,6 +27,7 @@ import { type PanelTarget, autoOpenTarget } from "./panelTargets";
 import { ComposerBox } from "./Composer";
 import { useCall } from "../voice/useCall";
 import { CallBar } from "../voice/CallBar";
+import { CallScreen } from "../voice/CallScreen";
 import { CALL_ASKED, takeCallAsked } from "../voice/asked";
 import {
   useCallback,
@@ -857,15 +858,14 @@ export function ChatView({
   // What waits for the user, for the call's picture: her cards not yet
   // approved, and the questions of her latest reply.
   const lastOfHers = conversation?.messages.filter((message) => message.role === "assistant").pop();
+  const waitingCard = conversation?.actions?.find(
+    (action) => action.status === "proposed" && !action.queued,
+  );
+  // A call has its own screen; the chat shows under a bar when asked for.
+  const [callInChat, setCallInChat] = useState(false);
   const waitingForUser =
     (conversation?.actions?.filter((action) => action.status === "proposed" && !action.queued)
       .length ?? 0) + (lastOfHers?.questions?.some((question) => !question.answer) ? 1 : 0);
-  const showWaiting = () => {
-    const cards = document.querySelectorAll(
-      ".assistant-action--proposed, .qcard:not(.qcard--answered):not(.qcard--stale)",
-    );
-    cards[cards.length - 1]?.scrollIntoView({ block: "center", behavior: "smooth" });
-  };
   const runningNow: RunningItem[] = [
     ...[...runningOrders].map(([id, order]) => ({
       key: id,
@@ -1404,12 +1404,33 @@ export function ChatView({
           </p>
         )}
         {call.problem && <p className="note composer__problem">{call.problem}</p>}
-        {calling && (
+        {calling && callInChat && (
           <CallBar
             call={call}
             running={runningNow.length}
             waiting={waitingForUser}
-            onWaiting={showWaiting}
+            onOpen={() => setCallInChat(false)}
+          />
+        )}
+        {calling && !callInChat && (
+          <CallScreen
+            call={call}
+            running={runningNow.length}
+            waiting={waitingForUser}
+            decision={
+              waitingCard ? (
+                renderAction(waitingCard)
+              ) : lastOfHers?.questions?.some((question) => !question.answer) ? (
+                <QuestionCards
+                  target={chatId ? { scope, chat: chatId } : null}
+                  messageId={lastOfHers.id}
+                  questions={lastOfHers.questions}
+                  onChanged={setConversation}
+                />
+              ) : null
+            }
+            onChat={() => setCallInChat(true)}
+            onEnd={() => setCallInChat(false)}
           />
         )}
         <ComposerBox

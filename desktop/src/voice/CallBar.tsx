@@ -1,7 +1,7 @@
 import { CallGraphic } from "./CallGraphic";
 import type { Call } from "./useCall";
 
-const SAYS: Record<Call["state"], string> = {
+export const SAYS: Record<Call["state"], string> = {
   off: "",
   starting: "Starting the call…",
   listening: "Listening",
@@ -9,48 +9,46 @@ const SAYS: Record<Call["state"], string> = {
   speaking: "Mayka is speaking",
 };
 
-/** The call, where the message box was: who has the word, what she has
- * running, what waits for the user, and hanging up. */
+/** The call while the chat shows: a bar where the message box was. A tap on
+ * its picture goes back to the call's own screen (CallScreen). */
 export function CallBar({
   call,
   running,
   waiting,
-  onWaiting,
+  onOpen,
 }: {
   call: Call;
   /** How many things she has running. */
   running: number;
   /** How many of her cards and questions wait for the user. */
   waiting: number;
-  /** Shows what waits for the user. */
-  onWaiting: () => void;
+  /** Goes back to the call's screen. */
+  onOpen: () => void;
 }) {
   const graphic = (
     <CallGraphic state={call.state} heard={call.hearing} running={running} waiting={waiting} />
   );
   return (
     <div className={`call-bar call-bar--${call.state}`} role="status" aria-live="polite">
-      {waiting > 0 ? (
-        <button
-          className="call-bar__graphic"
-          onClick={onWaiting}
-          aria-label="Show what waits for you"
-        >
-          {graphic}
-        </button>
-      ) : (
-        <div className="call-bar__graphic">{graphic}</div>
-      )}
+      <button className="call-bar__graphic" onClick={onOpen} aria-label="Back to the call">
+        {graphic}
+      </button>
       <div className="call-bar__text">
         <strong>{SAYS[call.state]}</strong>
         {call.hearing && <span className="muted">{call.hearing}</span>}
         {waiting > 0 && (
-          <button className="call-bar__waiting" onClick={onWaiting}>
+          <button className="call-bar__waiting" onClick={onOpen}>
             {waiting === 1 ? "Something waits for you" : `${waiting} things wait for you`}
           </button>
         )}
       </div>
-      <button className="call-bar__end" onClick={call.end}>
+      <button
+        className="call-bar__end"
+        onClick={() => {
+          onOpen();
+          call.end();
+        }}
+      >
         End call
       </button>
     </div>

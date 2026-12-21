@@ -1504,6 +1504,79 @@ progress {
   width: 112px;
   height: 112px;
 }
+/* The call's own screen, over the chat (CallScreen). */
+.call-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 24px);
+  background: var(--bg);
+}
+.call-screen__chat {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 10px);
+  right: 14px;
+}
+.call-screen__picture {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.call-screen__graphic {
+  display: block;
+  width: min(78vw, 340px);
+  height: min(78vw, 340px);
+}
+.call-screen__says {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  text-align: center;
+}
+.call-screen__says .call-bar__waiting {
+  align-self: center;
+}
+.call-screen__end {
+  margin-top: 10px;
+  padding: 10px 26px;
+  border-radius: 999px;
+}
+.call-screen__sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 75%;
+  padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px);
+  border-top: 1px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  background: var(--surface-1);
+  box-shadow: 0 -8px 30px rgb(0 0 0 / 0.12);
+  animation: call-sheet 0.22s ease-out;
+}
+.call-screen__decision {
+  overflow-y: auto;
+}
+@keyframes call-sheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-screen__sheet {
+    animation: none;
+  }
+}
 .call-bar__waiting {
   align-self: flex-start;
   margin-top: 4px;

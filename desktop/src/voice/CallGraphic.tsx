@@ -33,11 +33,13 @@ function hexagon(x: CanvasRenderingContext2D, cx: number, cy: number, r: number)
 }
 
 export function CallGraphic({
+  className = "call-graphic",
   state,
   heard,
   running,
   waiting,
 }: {
+  className?: string;
   state: CallState;
   /** What the user is saying: each new word draws the sphere in. */
   heard: string;
@@ -68,6 +70,10 @@ export function CallGraphic({
       getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
     let ease = 0;
     let spin = 0;
+    // How lit each cell is, and how amber: eased, so a settled decision's
+    // cell fades back rather than jumping.
+    const lit = [0, 0, 0, 0, 0, 0];
+    const amberness = [0, 0, 0, 0, 0, 0];
     let frame = 0;
     const draw = (ms: number) => {
       const t = still ? 2 : ms / 1000;
@@ -88,15 +94,28 @@ export function CallGraphic({
         const py = cy + Math.sin(a) * apart;
         const waits = i < waiting;
         const runs = !waits && i < waiting + running;
+        const pace = still ? 1 : 0.06;
+        lit[i] += ((waits || runs ? 1 : 0) - lit[i]) * pace;
+        amberness[i] += ((waits ? 1 : 0) - amberness[i]) * pace;
         const beat = 0.5 + 0.5 * Math.sin(t * 3 + i);
-        x.globalAlpha = waits || runs ? 1 : 0.18;
-        x.strokeStyle = waits ? amber : runs ? blue : line;
-        x.lineWidth = waits || runs ? 2 : 1;
         hexagon(x, px, py, R * 0.92);
+        x.globalAlpha = 0.18 * (1 - lit[i]);
+        x.strokeStyle = line;
+        x.lineWidth = 1;
         x.stroke();
-        if (waits || runs) {
-          x.globalAlpha = waits ? 0.25 + 0.35 * beat : 0.1 + 0.2 * beat;
-          x.fillStyle = waits ? amber : blue;
+        // Blue under amber: as the amber fades, the blue of running work
+        // (or nothing) is what is left.
+        for (const [shade, much] of [
+          [blue, lit[i] * (1 - amberness[i])],
+          [amber, amberness[i]],
+        ] as const) {
+          if (much < 0.01) continue;
+          x.globalAlpha = much;
+          x.strokeStyle = shade;
+          x.lineWidth = 2;
+          x.stroke();
+          x.globalAlpha = much * (shade === amber ? 0.25 + 0.35 * beat : 0.1 + 0.2 * beat);
+          x.fillStyle = shade;
           x.fill();
         }
       }
@@ -145,5 +164,5 @@ export function CallGraphic({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  return <canvas ref={canvas} className="call-graphic" aria-hidden="true" />;
+  return <canvas ref={canvas} className={className} aria-hidden="true" />;
 }
