@@ -1150,9 +1150,10 @@ mod tests {
             1,
             "the Codex agent worker template must allow the nested read-only bwrap sandbox"
         );
+        // Both agent worker templates, and the optional voice service.
         assert_eq!(
             EMBEDDED_COMPOSE.matches("no-new-privileges:true").count(),
-            2
+            3
         );
     }
 
