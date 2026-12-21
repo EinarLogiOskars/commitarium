@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import Speech
 
 /// The speech at both ends of a call with Mayka: what the user says, as
@@ -213,6 +214,9 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         }
         active = true
         misses = 0
+        // The phone stays awake through a call, so it can lie on a table
+        // with the call's screen showing.
+        UIApplication.shared.isIdleTimerDisabled = true
         synthesizer.delegate = self
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interrupted(_:)),
@@ -321,6 +325,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     }
 
     private func quietDown() {
+        UIApplication.shared.isIdleTimerDisabled = false
         quiet?.invalidate()
         task?.cancel()
         task = nil
