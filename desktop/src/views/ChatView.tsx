@@ -27,6 +27,7 @@ import { type PanelTarget, autoOpenTarget } from "./panelTargets";
 import { ComposerBox } from "./Composer";
 import { useCall } from "../voice/useCall";
 import { CallBar } from "../voice/CallBar";
+import { CALL_ASKED, takeCallAsked } from "../voice/asked";
 import {
   useCallback,
   useEffect,
@@ -626,6 +627,18 @@ export function ChatView({
     ),
   );
   const calling = call.state !== "off";
+  // A notification's Call Mayka button opens this chat on a call.
+  const startCall = call.start;
+  const canCall = call.available && !calling && open && conversation !== null;
+  useEffect(() => {
+    if (!canCall) return;
+    const take = () => {
+      if (takeCallAsked(scope)) startCall();
+    };
+    take();
+    window.addEventListener(CALL_ASKED, take);
+    return () => window.removeEventListener(CALL_ASKED, take);
+  }, [canCall, scope, startCall]);
   // Quickly while it answers; slowly otherwise, for the turns that project
   // events start on their own. A call reads her reply as it grows, so it
   // looks more often still.

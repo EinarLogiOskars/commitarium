@@ -1337,6 +1337,8 @@ export interface PushTap {
    * for the most recently used. */
   chat_scope: string;
   chat_id: string;
+  /** Its Call Mayka button was pressed: the chat opens on a call. */
+  call?: boolean;
 }
 /** The tap, left waiting: looked at before switching to its server. */
 export const pushPeekTap = (): Promise<PushTap | null> => invoke("push_peek_tap");

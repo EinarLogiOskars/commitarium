@@ -417,7 +417,7 @@ func TestPushSendsDevelopmentBuildsToTheSandbox(t *testing.T) {
 	if len(f.apns.requests) != 0 || len(f.sandbox.requests) != 1 {
 		t.Fatalf("apns got %d requests, sandbox %d", len(f.apns.requests), len(f.sandbox.requests))
 	}
-	if f.sandbox.bodies[0] != `{"aps":{"alert":{"title":"Needs you"},"sound":"default"}}` {
+	if f.sandbox.bodies[0] != `{"aps":{"alert":{"title":"Needs you"},"category":"work","sound":"default"}}` {
 		t.Errorf("payload = %s", f.sandbox.bodies[0])
 	}
 }

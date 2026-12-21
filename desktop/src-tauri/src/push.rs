@@ -23,6 +23,10 @@ pub struct Tap {
     pub chat_scope: String,
     #[serde(default)]
     pub chat_id: String,
+    /// The notification's Call Mayka button was pressed: the chat opens on a
+    /// call (src/voice).
+    #[serde(default)]
+    pub call: bool,
 }
 
 /// What the page says is on screen: work orders by id, chats as
