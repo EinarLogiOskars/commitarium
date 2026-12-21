@@ -62,3 +62,29 @@ export async function serverText(
     clearTimeout(timer);
   }
 }
+
+/** A recognition model's state on the server. */
+export type HearingState = "ready" | "downloading" | "failed" | "absent";
+
+export interface Hearing {
+  /** The model that comes with the server. */
+  built_in: string;
+  models: Record<string, HearingState>;
+}
+
+/**
+ * Which recognition models the server has. With `fetchChosen` the server
+ * first starts downloading the one chosen in Settings. Null where the server
+ * has no voice service.
+ */
+export async function serverHearing(fetchChosen = false): Promise<Hearing | null> {
+  try {
+    const response = await fetch(`${COORDINATOR_BASE}/api/v1/voice/hearing`, {
+      method: fetchChosen ? "POST" : "GET",
+      headers: await coordinatorAuth(),
+    });
+    return response.ok ? ((await response.json()) as Hearing) : null;
+  } catch {
+    return null;
+  }
+}

@@ -123,8 +123,14 @@ type Settings struct {
 	MaxRunning int `json:"max_running,omitempty"`
 	// ManualDeploys turns off deploying new work on its own on a server
 	// (deploy_latest.go): its deployed apps then change only when asked.
-	ManualDeploys bool      `json:"manual_deploys,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ManualDeploys bool `json:"manual_deploys,omitempty"`
+	// Voice is "off" when the server does no speaking or listening of its
+	// own: calls then use the phone's voice and recognition. Empty is on.
+	Voice string `json:"voice,omitempty"`
+	// Hearing is the recognition model the server listens with (voice.go);
+	// empty is the one that comes with it.
+	Hearing   string    `json:"hearing,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // DefaultMaxEffort caps the assistant's efforts until the user chooses.
@@ -744,6 +750,13 @@ func (service *Service) SaveSettings(ctx context.Context, settings Settings) (Se
 		return Settings{}, fmt.Errorf("%w: the highest effort must be low, medium, high, xhigh, max, or ultra", ErrInvalid)
 	}
 	settings.MaxRunning = 0
+	settings.Voice, settings.Hearing = strings.TrimSpace(settings.Voice), strings.TrimSpace(settings.Hearing)
+	if settings.Voice != "" && settings.Voice != VoiceOff {
+		return Settings{}, fmt.Errorf("%w: voice is on or off", ErrInvalid)
+	}
+	if settings.Hearing != "" && !slices.Contains(HearingModels, settings.Hearing) {
+		return Settings{}, fmt.Errorf("%w: choose one of the recognition models on offer", ErrInvalid)
+	}
 	agents, err := service.config.Agents.List(ctx)
 	if err != nil {
 		return Settings{}, err

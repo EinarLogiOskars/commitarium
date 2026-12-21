@@ -52,6 +52,25 @@ func userSays(spoken bool) string {
 // a tap, never by a word on a call: speech can be misheard, so what removes,
 // closes or moves something, opens access, turns Homelab or costs more keeps
 // the screen. A deploy the host sent back would move or drop an address.
+// VoiceOff is the Settings.Voice of a server that does no speaking or
+// listening of its own.
+const VoiceOff = "off"
+
+// HearingModels are the recognition models a server may listen with,
+// smallest first (docker/voice/server.py holds the same list). A larger one
+// hears better and takes longer and more memory.
+var HearingModels = []string{"tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo", "large-v3"}
+
+// VoiceChoice is what the user chose for the server's own voice: whether it
+// is off, and the recognition model it listens with (empty: its own).
+func (service *Service) VoiceChoice(ctx context.Context) (off bool, hearing string) {
+	settings, err := service.storedSettings(ctx)
+	if err != nil {
+		return false, ""
+	}
+	return settings.Voice == VoiceOff, settings.Hearing
+}
+
 func tapOnly(action Action) bool {
 	if len(action.Premium) > 0 {
 		return true

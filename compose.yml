@@ -119,12 +119,13 @@ services:
     expose:
       - "8081"
 
-  # Mayka's voice on a call (docker/voice.Dockerfile): the open Kokoro speech
-  # model. Optional, and so behind a profile: a stack without it speaks with
-  # the phone's own voice. The coordinator finds it by this name.
+  # Mayka's voice and ears on a call (docker/voice.Dockerfile): the open
+  # Kokoro speech model and Whisper recognition. It loads nothing until a call
+  # asks, so it costs little where voice is unused or turned off in Settings.
+  # The coordinator finds it by this name.
   voice:
     logging: *logging
-    profiles: ["voice"]
+    restart: unless-stopped
     build:
       context: .
       dockerfile: docker/voice.Dockerfile
@@ -132,6 +133,9 @@ services:
     tmpfs:
       # The speech library unpacks itself here and runs from it.
       - /tmp:exec
+    volumes:
+      # A recognition model chosen in Settings, downloaded once.
+      - voice-models:/models
     cap_drop:
       - ALL
     security_opt:
@@ -156,6 +160,7 @@ services:
       - "127.0.0.1:${COMMITARIUM_FORGEJO_PORT:-3001}:3000"
 
 volumes:
+  voice-models:
   coordinator-data:
   commitarium-credentials:
   forgejo-data:

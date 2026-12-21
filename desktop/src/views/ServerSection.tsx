@@ -54,6 +54,7 @@ import {
   saveAssistantSettings,
   type AssistantSettings,
 } from "../api/assistant";
+import { serverHearing, type Hearing } from "../api/voice";
 import { Agents } from "./Agents";
 import { assistantGuidance, GUIDANCE, type AssistantGuidance } from "./setupGuidance";
 import { reloadAgents, useAgentList } from "./useAgents";
@@ -1641,6 +1642,117 @@ function DeployNewWorkSection() {
   );
 }
 
+// The recognition models on offer, as the server lists them (smallest
+// first), in the user's words.
+const HEARING: Record<string, { name: string; note: string }> = {
+  "tiny.en": { name: "Smallest", note: "fastest, mishears most; about 75 MB" },
+  "base.en": { name: "Small", note: "fast; about 150 MB" },
+  "small.en": { name: "Standard", note: "a good balance; about 500 MB" },
+  "medium.en": { name: "Large", note: "hears better, slower; about 1.5 GB" },
+  "large-v3-turbo": { name: "Larger", note: "hears very well; about 1.6 GB" },
+  "large-v3": { name: "Largest", note: "hears best, slowest without a graphics card; about 3 GB" },
+};
+
+/** The server's own voice: whether it speaks and listens on a call at all,
+ * and how strong a recognition model it listens with. Kept with Mayka's
+ * settings, read afresh on saving so neither overwrites the other. */
+function VoiceSection() {
+  const [settings, setSettings] = useState<AssistantSettings | null>(null);
+  const [hearing, setHearing] = useState<Hearing | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getAssistantSettings()
+      .then(setSettings)
+      .catch((e) => setError(String(e)));
+    void serverHearing().then(setHearing);
+  }, []);
+
+  const chosen = settings?.hearing || hearing?.built_in || "";
+  const state = hearing?.models[chosen];
+  // A model on its way: look again until it is here.
+  useEffect(() => {
+    if (state !== "downloading") return;
+    const timer = setInterval(() => void serverHearing().then(setHearing), 3000);
+    return () => clearInterval(timer);
+  }, [state]);
+
+  const save = async (change: Pick<AssistantSettings, "voice" | "hearing">) => {
+    setError(null);
+    try {
+      const now = { ...(await getAssistantSettings()) };
+      delete now.voice;
+      delete now.hearing;
+      setSettings(await saveAssistantSettings({ ...now, ...change }));
+      // The chosen model is fetched now, not during the next call.
+      setHearing(await serverHearing(true));
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  // A server without the voice service has nothing to choose.
+  if (!settings || !hearing) return null;
+  const off = settings.voice === "off";
+  return (
+    <section className="set__section">
+      <h3 className="set__heading">Voice</h3>
+      <p className="muted set__note">
+        On a call, and when you say a message, this server speaks with its own voice and listens
+        with its own recognition, which hears better than a phone&apos;s. Nothing you say leaves the
+        server. Turned off, the phone&apos;s own voice and recognition are used and the server
+        spends nothing on it.
+      </p>
+      {error && <div className="banner banner--error">{error}</div>}
+      <label className="set__row">
+        <input
+          type="checkbox"
+          checked={!off}
+          onChange={(e) =>
+            void save({
+              voice: e.target.checked ? undefined : "off",
+              hearing: settings.hearing,
+            })
+          }
+        />
+        <span>Use this server&apos;s voice</span>
+      </label>
+      {!off && (
+        <>
+          <div className="set__row">
+            <label htmlFor="voice-hearing">Recognition</label>
+            <select
+              id="voice-hearing"
+              value={chosen}
+              onChange={(e) =>
+                void save({
+                  voice: undefined,
+                  hearing: e.target.value === hearing.built_in ? undefined : e.target.value,
+                })
+              }
+            >
+              {Object.keys(hearing.models).map((model) => (
+                <option key={model} value={model}>
+                  {HEARING[model] ? `${HEARING[model].name}: ${HEARING[model].note}` : model}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="muted set__note" aria-live="polite">
+            {state === "downloading"
+              ? "Downloading it once. Until it is here, the standard one listens."
+              : state === "failed"
+                ? "It could not be downloaded; the standard one listens. Choose it again to retry."
+                : state === "absent"
+                  ? "It is downloaded once, the first time it is used."
+                  : "Ready. A larger one hears better and takes longer and more memory."}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function DefaultPasswordSection() {
   const overview = usePublishing();
   const [password, setPassword] = useState("");
@@ -1924,6 +2036,7 @@ function ConnectedServer({
       </PerDomain>
       <DefaultPasswordSection key={server} />
       <DeployNewWorkSection key={`deploys-${server}`} />
+      <VoiceSection key={`voice-${server}`} />
 
       <section className="set__section">
         <h3 className="set__heading">Devices</h3>

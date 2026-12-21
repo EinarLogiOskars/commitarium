@@ -24,8 +24,12 @@ ADD --chmod=0755 --checksum=sha256:929c5252409436dce1b38a75d1abbcb5e132d170d8e32
 ADD --chmod=0755 --checksum=sha256:ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf \
     ${WHISPER}/vocabulary.txt /model/whisper/vocabulary.txt
 
+# Where a recognition model the owner chose is kept once downloaded: a volume,
+# which takes this folder's owner the first time it is mounted.
+RUN mkdir /models && chown 65532:65532 /models
+
 COPY --chmod=0755 docker/voice/server.py /app/server.py
 USER 65532:65532
-ENV HOME=/tmp
+ENV HOME=/tmp HF_HUB_DISABLE_TELEMETRY=1
 EXPOSE 8880
 CMD ["python", "/app/server.py"]

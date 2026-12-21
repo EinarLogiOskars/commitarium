@@ -594,6 +594,8 @@ func newAPI(
 		mux.HandleFunc("POST "+lookupRoute, api.lookUpHandler)
 		mux.HandleFunc("POST "+sayRoute, api.sayAloudHandler)
 		mux.HandleFunc("POST /api/v1/voice/text", api.voiceTextHandler)
+		mux.HandleFunc("GET /api/v1/voice/hearing", api.hearingHandler)
+		mux.HandleFunc("POST /api/v1/voice/hearing", api.hearingHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/actions/{actionID}/dismiss", api.dismissConversationActionHandler)
 		mux.HandleFunc("GET /api/v1/assistant/autopilot", api.listAutopilotHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/launch", api.startLaunchHandler)

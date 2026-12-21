@@ -1,4 +1,4 @@
-"""Mayka's voice and ears on a call. Nothing leaves the server.
+"""Mayka's voice and ears on a call. Nothing said leaves the server.
 
 Voice: turns a sentence into speech with the open Kokoro model. The
 coordinator asks for one sentence at a time (POST /speech) and hands the audio
@@ -8,44 +8,123 @@ came, so a reply's first sentence is never held up by its later ones.
 
 Ears: turns what the user said into text with the open Whisper model (POST
 /text, the remark as 16 kHz mono 16-bit samples). It hears through noise, a
-low voice and unusual names far better than a phone's own recognition.
+low voice and unusual names far better than a phone's own recognition. One
+size of the model comes with the image; the server's owner may choose a
+smaller or a larger one (the X-Hearing header, or POST /hearing), which is
+downloaded once and kept. Until it is there the built-in one listens.
+
+Nothing is loaded until it is asked for, and what has not been used for a
+while is let go, so a server that never takes a call spends no memory on one.
 """
 
+import gc
 import io
 import json
 import os
 import re
+import shutil
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 from faster_whisper import WhisperModel
+from faster_whisper.utils import download_model
 from kokoro_onnx import Kokoro
 
 VOICE = os.environ.get("COMMITARIUM_VOICE", "af_heart")
 MAX_TEXT = 2000
-
-kokoro = Kokoro("/model/kokoro-v1.0.onnx", "/model/voices-v1.0.bin")
-one_at_a_time = threading.Lock()
-
 # A minute of talk, at 16 kHz and two bytes a sample.
 MAX_REMARK = 60 * 16000 * 2
-whisper = WhisperModel("/model/whisper", device="cpu", compute_type="int8")
+# What is loaded and unused this long is let go.
+IDLE = 30 * 60
+
+# The recognition models on offer, smallest first. The built-in one is in the
+# image; the others are downloaded to STORE when chosen.
+OFFERED = ("tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo", "large-v3")
+BUILT_IN = "small.en"
+STORE = "/models"
+
+one_at_a_time = threading.Lock()
 one_remark_at_a_time = threading.Lock()
-# Names the model would not guess; it leans towards words it was shown.
+kokoro = None
+whisper = None
+whisper_name = None
+used = time.monotonic()
+# Models on their way, or that could not be had: name to "downloading" or
+# "failed".
+fetching: dict[str, str] = {}
+fetching_lock = threading.Lock()
+
+# Her name is Spanish, short for María del Carmen, and said like "mica". The
+# model reads it as English unless it is spelled the way it sounds.
+NAME = re.compile(r"\bMayka\b", re.IGNORECASE)
+# Names the recognition would not guess; it leans towards words it was shown.
 KNOWN = "Mayka, Commitarium."
 # Her name as it is still heard at times: it sounds like all of these.
 HEARD_NAME = re.compile(r"\b(Myka|Micah|Maika|Mica)\b", re.IGNORECASE)
 
 
-def text_of(remark: bytes, wait: bool = True) -> str | None:
+def where(name: str) -> str:
+    return "/model/whisper" if name == BUILT_IN else os.path.join(STORE, name)
+
+
+def ready(name: str) -> bool:
+    return name == BUILT_IN or os.path.exists(os.path.join(STORE, name, ".ready"))
+
+
+def fetch(name: str) -> None:
+    """Starts downloading a model on offer, unless it is here or on its way."""
+    if name not in OFFERED or ready(name):
+        return
+    with fetching_lock:
+        if fetching.get(name) == "downloading":
+            return
+        fetching[name] = "downloading"
+
+    def work() -> None:
+        target = where(name)
+        try:
+            shutil.rmtree(target, ignore_errors=True)
+            download_model(name, output_dir=target)
+            open(os.path.join(target, ".ready"), "w").close()
+            with fetching_lock:
+                fetching.pop(name, None)
+        except Exception:  # noqa: BLE001 - no network, no room, no such model
+            shutil.rmtree(target, ignore_errors=True)
+            with fetching_lock:
+                fetching[name] = "failed"
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def hearing() -> dict:
+    with fetching_lock:
+        on_their_way = dict(fetching)
+    return {
+        "built_in": BUILT_IN,
+        "loaded": whisper_name,
+        "models": {name: "ready" if ready(name) else on_their_way.get(name, "absent") for name in OFFERED},
+    }
+
+
+def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
     """The words in a remark; None when it would have to wait and may not."""
+    global whisper, whisper_name, used
     samples = np.frombuffer(remark[: len(remark) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    # The model the owner chose, once it is here; the built-in one until then.
+    fetch(wanted)
+    name = wanted if wanted in OFFERED and ready(wanted) else BUILT_IN
     # A look at a remark still being said gives way to a finished one.
     if not one_remark_at_a_time.acquire(blocking=wait):
         return None
     try:
+        if whisper_name != name:
+            whisper, whisper_name = None, None
+            gc.collect()
+            whisper, whisper_name = WhisperModel(where(name), device="cpu", compute_type="int8"), name
+        used = time.monotonic()
         # Each remark stands alone; the parts with no voice in them are left
         # out, since the model makes up words for silence.
         parts, _ = whisper.transcribe(
@@ -60,13 +139,13 @@ def text_of(remark: bytes, wait: bool = True) -> str | None:
     finally:
         one_remark_at_a_time.release()
 
-# Her name is Spanish, short for María del Carmen, and said like "mica". The
-# model reads it as English unless it is spelled the way it sounds.
-NAME = re.compile(r"\bMayka\b", re.IGNORECASE)
-
 
 def speech(text: str) -> bytes:
+    global kokoro, used
     with one_at_a_time:
+        if kokoro is None:
+            kokoro = Kokoro("/model/kokoro-v1.0.onnx", "/model/voices-v1.0.bin")
+        used = time.monotonic()
         samples, rate = kokoro.create(NAME.sub("Myka", text), voice=VOICE, speed=1.0, lang="en-us")
     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
     out = io.BytesIO()
@@ -76,6 +155,18 @@ def speech(text: str) -> bytes:
         audio.setframerate(rate)
         audio.writeframes(pcm.tobytes())
     return out.getvalue()
+
+
+def let_go_when_idle() -> None:
+    global kokoro, whisper, whisper_name
+    while True:
+        time.sleep(60)
+        if (kokoro is None and whisper is None) or time.monotonic() - used < IDLE:
+            continue
+        with one_at_a_time, one_remark_at_a_time:
+            if time.monotonic() - used >= IDLE:
+                kokoro, whisper, whisper_name = None, None, None
+        gc.collect()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -89,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/health":
             self.answer(200, "text/plain", b"ok")
+        elif self.path == "/hearing":
+            self.answer(200, "application/json", json.dumps(hearing()).encode())
         else:
             self.answer(404, "text/plain", b"not found")
 
@@ -101,7 +194,11 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(400, "text/plain", b"the remark is empty or too long")
             return
         try:
-            text = text_of(self.rfile.read(length), wait=not self.path.endswith("?live=1"))
+            text = text_of(
+                self.rfile.read(length),
+                wanted=self.headers.get("X-Hearing", "").strip(),
+                wait=not self.path.endswith("?live=1"),
+            )
         except Exception as error:  # noqa: BLE001 - whatever the model trips on
             self.answer(500, "text/plain", str(error).encode()[:500])
             return
@@ -110,19 +207,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.answer(200, "application/json", json.dumps({"text": text}).encode())
 
+    def body(self) -> dict | None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length))
+            return body if isinstance(body, dict) else None
+        except (ValueError, TypeError):
+            return None
+
     def do_POST(self) -> None:
         if self.path in ("/text", "/text?live=1"):
             self.hear()
             return
+        if self.path == "/hearing":
+            # The owner chose a model: have it here before the next call.
+            fetch(str((self.body() or {}).get("name", "")).strip())
+            self.answer(200, "application/json", json.dumps(hearing()).encode())
+            return
         if self.path != "/speech":
             self.answer(404, "text/plain", b"not found")
             return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            text = str(json.loads(self.rfile.read(length))["text"]).strip()
-        except (ValueError, KeyError, TypeError):
-            self.answer(400, "text/plain", b"expected {\"text\": ...}")
-            return
+        text = str((self.body() or {}).get("text", "")).strip()
         if not text or len(text) > MAX_TEXT:
             self.answer(400, "text/plain", b"text is empty or too long")
             return
@@ -138,7 +243,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    # Say something once, so the first sentence of a call is not the slow one.
-    speech("Ready.")
-    text_of(bytes(16000 * 2))
+    threading.Thread(target=let_go_when_idle, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8880), Handler).serve_forever()

@@ -37,7 +37,33 @@ var voiceURL = func() string {
 	return defaultVoiceURL
 }
 
+type voiceChooser interface {
+	VoiceChoice(ctx context.Context) (off bool, hearing string)
+}
+
+// voiceChoice is what the user chose in Settings: the server's voice off,
+// and the recognition model it listens with (empty: the one it comes with).
+func (api *API) voiceChoice(ctx context.Context) (off bool, hearing string) {
+	if chooser, ok := api.conversations.(voiceChooser); ok {
+		return chooser.VoiceChoice(ctx)
+	}
+	return false, ""
+}
+
+// voiceOff answers a request for the server's voice where the user turned it
+// off, as a server with none would: the app then uses the phone's.
+func (api *API) voiceOff(w http.ResponseWriter, r *http.Request) bool {
+	off, _ := api.voiceChoice(r.Context())
+	if off {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice is turned off")
+	}
+	return off
+}
+
 func (api *API) speechHandler(w http.ResponseWriter, r *http.Request) {
+	if api.voiceOff(w, r) {
+		return
+	}
 	var body struct {
 		Text string `json:"text"`
 	}
@@ -117,6 +143,11 @@ const maxRemarkBytes = 60 * 16000 * 2
 // as 16 kHz mono 16-bit samples. A server without the voice service answers
 // 503 and the app goes by the phone's recognition.
 func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
+	off, hearing := api.voiceChoice(r.Context())
+	if off {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice is turned off")
+		return
+	}
 	remark, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRemarkBytes))
 	if err != nil || len(remark) == 0 {
 		writeError(w, http.StatusBadRequest, "invalid_remark", "the remark is empty or longer than a minute")
@@ -135,6 +166,11 @@ func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.Header.Set("Content-Type", "application/octet-stream")
+	// The model the user chose; the voice service listens with its own
+	// until that one has been downloaded.
+	if hearing != "" {
+		request.Header.Set("X-Hearing", hearing)
+	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
@@ -155,4 +191,42 @@ func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"text": heard.Text}, "voice text")
+}
+
+// hearingHandler tells which recognition models the server's voice service
+// has: the one it comes with, and for each on offer whether it is ready,
+// downloading, failed or absent. A POST first has the model chosen in
+// Settings fetched, so it is there before the next call rather than during
+// it. 503 where the server has no voice service.
+func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	method, body := http.MethodGet, io.Reader(nil)
+	if r.Method == http.MethodPost {
+		_, hearing := api.voiceChoice(ctx)
+		payload, _ := json.Marshal(map[string]string{"name": hearing})
+		method, body = http.MethodPost, bytes.NewReader(payload)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, voiceURL()+"/hearing", body)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	defer response.Body.Close()
+	var hearing struct {
+		BuiltIn string            `json:"built_in"`
+		Loaded  *string           `json:"loaded"`
+		Models  map[string]string `json:"models"`
+	}
+	if response.StatusCode != http.StatusOK ||
+		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&hearing) != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice service has one voice and one recognition")
+		return
+	}
+	writeJSON(w, http.StatusOK, hearing, "voice hearing")
 }
