@@ -44,6 +44,12 @@ type session struct {
 	// replyBlocks are the stream's open StructuredOutput blocks, by index,
 	// with their tool call ID.
 	replyBlocks map[int]string
+	// asides are the stream's open text blocks, by index: what the
+	// assistant writes in plain words before it turns to a tool. In her
+	// turns they are previews too, so the user reads or hears "I'll look at
+	// the plan first" at once and not after the work it announces.
+	asides    map[int]*aside
+	asideSeen int
 
 	mu            sync.Mutex
 	finished      bool
@@ -84,6 +90,7 @@ func newSession(
 		previews:        make(chan worker.MessagePreview, 1),
 		previewBuffer:   worker.NewMessagePreviewAccumulator(outputContract, messagePreviewInterval),
 		replyBlocks:     map[int]string{},
+		asides:          map[int]*aside{},
 		tools:           make(map[string]pendingTool),
 	}
 }
@@ -653,8 +660,15 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 	switch partial.Type {
 	case "message_start":
 		clear(session.replyBlocks)
+		clear(session.asides)
 	case "content_block_start":
 		switch partial.ContentBlock.Type {
+		case "text":
+			if session.outputContract == worker.OutputContractAssistantTurn ||
+				session.outputContract == worker.OutputContractAssistantPlanningTurn {
+				session.asideSeen++
+				session.asides[partial.Index] = &aside{stream: fmt.Sprintf("aside:%d", session.asideSeen)}
+			}
 		case "thinking", "redacted_thinking":
 			return []worker.Event{{Type: worker.EventActivity, Text: "Claude started thinking."}}
 		case "tool_use":
@@ -668,19 +682,45 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 		if ok && partial.Delta.Type == "input_json_delta" {
 			session.offerPreview(id, partial.Delta.PartialJSON)
 		}
+		if said, ok := session.asides[partial.Index]; ok && partial.Delta.Type == "text_delta" {
+			said.text.WriteString(partial.Delta.Text)
+			if now := time.Now(); now.Sub(said.shown) >= messagePreviewInterval {
+				said.shown = now
+				session.showPreview(worker.MessagePreview{StreamID: said.stream, Text: said.text.String()})
+			}
+		}
 	case "content_block_stop":
 		delete(session.replyBlocks, partial.Index)
+		if said, ok := session.asides[partial.Index]; ok {
+			// Whole, whatever the last update left out.
+			if strings.TrimSpace(said.text.String()) != "" {
+				session.showPreview(worker.MessagePreview{StreamID: said.stream, Text: said.text.String()})
+			}
+			delete(session.asides, partial.Index)
+		}
 	}
 	return nil
 }
 
-// offerPreview keeps only the newest preview waiting: a reader that falls
-// behind skips to the latest text rather than holding up the stream.
+// aside is a text block as it is written.
+type aside struct {
+	stream string
+	text   strings.Builder
+	shown  time.Time
+}
+
+// offerPreview shows the reply so far, when there is more of it to show.
 func (session *session) offerPreview(streamID, delta string) {
 	preview, emit := session.previewBuffer.Add(streamID, delta, time.Now().UTC())
 	if !emit {
 		return
 	}
+	session.showPreview(preview)
+}
+
+// showPreview keeps only the newest preview waiting: a reader that falls
+// behind skips to the latest text rather than holding up the stream.
+func (session *session) showPreview(preview worker.MessagePreview) {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	if session.finished {

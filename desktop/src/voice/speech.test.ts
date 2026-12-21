@@ -81,6 +81,33 @@ describe("Reader", () => {
   });
 });
 
+describe("Reader, a reply's first words", () => {
+  it("says a short opening before its sentence is whole", () => {
+    const reader = new Reader();
+    expect(reader.next("Great, the wall tablet", false)).toEqual(["Great,"]);
+    expect(reader.next("Great, the wall tablet design is next. Before", false)).toEqual([
+      "the wall tablet design is next.",
+    ]);
+  });
+  it("splits the opening off a first sentence that arrives whole", () => {
+    const reader = new Reader();
+    const reply =
+      "Okay, I am cleaning up the plan now and will tell you when the new one is ready. Then we go on.";
+    expect(reader.next(reply, true)).toEqual([
+      "Okay,",
+      "I am cleaning up the plan now and will tell you when the new one is ready.",
+      "Then we go on.",
+    ]);
+  });
+  it("leaves a short first sentence and a later comma alone", () => {
+    const reader = new Reader();
+    expect(reader.next("Yes, I can. What next, then? ", false)).toEqual([
+      "Yes, I can.",
+      "What next, then?",
+    ]);
+  });
+});
+
 describe("echoes", () => {
   const said = [
     "Sorry, I didn't quite catch that.",

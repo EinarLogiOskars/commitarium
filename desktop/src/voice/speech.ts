@@ -50,6 +50,27 @@ export function clauses(sentence: string): string[] {
   return parts;
 }
 
+/** Her first words are said on their own when they end within this. */
+const OPENING = 60;
+const OPENING_END = /[,;]\s+/g;
+
+/**
+ * Where a reply's first words end, when it opens with a short clause
+ * ("Great, ...", "Okay, I'm on it; ..."): 0 when it does not. A voice needs
+ * time to record what it says, more the longer it is, so the wait before
+ * she is heard at all is shortest when the first thing recorded is short.
+ */
+function opening(text: string): number {
+  OPENING_END.lastIndex = 0;
+  const found = OPENING_END.exec(text);
+  if (!found || OPENING_END.lastIndex > OPENING) return 0;
+  // Not when the sentence is over that soon anyway.
+  SENTENCE_END.lastIndex = 0;
+  const sentence = SENTENCE_END.exec(text);
+  if (sentence && SENTENCE_END.lastIndex <= OPENING) return 0;
+  return OPENING_END.lastIndex;
+}
+
 /**
  * Follows one reply as it is written and gives back each sentence once it is
  * whole. The reply arrives as snapshots of all of it so far; when she stops
@@ -84,12 +105,20 @@ export class Reader {
       SENTENCE_END.lastIndex = 0;
       while (SENTENCE_END.exec(rest)) end = SENTENCE_END.lastIndex;
     }
+    // At the start of a reply her first words go ahead of their sentence.
+    const first = from === 0 && this.said === "" ? opening(rest) : 0;
+    if (first > end) end = first;
     this.last = text;
     this.keep(text.slice(0, from + end));
     const whole = rest.slice(0, end);
     let start = 0;
+    if (first) {
+      out.push(whole.slice(0, first));
+      start = first;
+    }
     SENTENCE_END.lastIndex = 0;
     while (SENTENCE_END.exec(whole)) {
+      if (SENTENCE_END.lastIndex <= start) continue;
       out.push(whole.slice(start, SENTENCE_END.lastIndex));
       start = SENTENCE_END.lastIndex;
     }

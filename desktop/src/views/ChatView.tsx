@@ -142,7 +142,7 @@ import {
 
 const IDLE_POLL_MS = 20_000;
 const POLL_MS = 2000;
-const CALL_POLL_MS = 700;
+const CALL_POLL_MS = 350;
 
 export { ASSISTANT_CHANGED, WORK_CHANGED };
 /** Asks the open project to show its Vision page. */
