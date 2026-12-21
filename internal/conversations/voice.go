@@ -1,6 +1,11 @@
 package conversations
 
-import "context"
+import (
+	"context"
+	"slices"
+
+	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+)
 
 // A call is the chat with speech at both ends: what the user says arrives as
 // an ordinary message marked spoken, and the app reads her reply aloud as she
@@ -29,7 +34,7 @@ const callManners = `The user is on a voice call with you: they said this aloud,
 - Before work that takes a while, say in a sentence what you are about to do, so they are not left in silence, and say so before you start work for them, since a word can be misheard. If what you heard makes no sense, ask rather than guess.
 - Ask what you need to know aloud, one question at a time, and take the answer they say. Leave question cards out on a call: they cannot see or tap one while talking.
 - When they ask you to end the call, or say goodbye, say goodbye in a few words and set hang_up; the call closes once you have said it. Never hang up on your own.
-- You can do everything you can in the written chat. What needs their approval still needs it on the screen; say that it is waiting there.`
+- You can do everything you can in the written chat. A card of yours that waits for their approval can be approved aloud: say what it does and ask, and when they clearly say yes, put its card ID in approve. A yes you are not sure you heard, or sure which card it was for, is not a yes: ask again. Cards marked "by a tap on the screen only" (closing or removing things, moving, access, Homelab, premium models) cannot be approved aloud; say that it waits on the screen.`
 
 // userSays opens the user's words in a turn's prompt.
 func userSays(spoken bool) string {
@@ -37,4 +42,42 @@ func userSays(spoken bool) string {
 		return callManners + "\n\nThe user says, aloud:\n"
 	}
 	return "The user says:\n"
+}
+
+// tapOnly says whether a card waiting for approval can be approved only by
+// a tap, never by a word on a call: speech can be misheard, so what removes,
+// closes or moves something, opens access, turns Homelab or costs more keeps
+// the screen. A deploy the host sent back would move or drop an address.
+func tapOnly(action Action) bool {
+	if len(action.Premium) > 0 {
+		return true
+	}
+	switch action.Type {
+	case featureartifact.AssistantCloseWorkOrder, featureartifact.AssistantDropGoalItem,
+		featureartifact.AssistantDeleteWorkspace, featureartifact.AssistantMoveProject,
+		featureartifact.AssistantSetHomelab, featureartifact.AssistantSetAppAccess,
+		featureartifact.AssistantInstallAuthentik, featureartifact.AssistantAddDomain,
+		featureartifact.AssistantChangeModels:
+		return true
+	case featureartifact.AssistantSetAppsPage:
+		return action.How == "off"
+	case featureartifact.AssistantListOnAppsPage:
+		return action.How == "hide"
+	case featureartifact.AssistantDeployApp:
+		return action.Result != ""
+	}
+	return false
+}
+
+// saidYesTo keeps, of the cards she says the user approved aloud, those that
+// wait for approval and may be approved by voice.
+func saidYesTo(actions []Action, ids []string) []string {
+	var kept []string
+	for _, action := range actions {
+		if action.Status == ActionProposed && !action.Queued && !tapOnly(action) &&
+			slices.Contains(ids, action.ID) && !slices.Contains(kept, action.ID) {
+			kept = append(kept, action.ID)
+		}
+	}
+	return kept
 }

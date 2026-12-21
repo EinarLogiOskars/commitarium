@@ -40,7 +40,7 @@ const ECHO_MS = 1500;
 const REMEMBERED = 12;
 
 /** What she says as a call connects, so the user hears the line is open. */
-const OPENING = "Hi, I'm here.";
+const OPENING = "Hey, what's up?";
 
 const DENIED =
   "Commitarium may not use the microphone or speech recognition. Allow both in the iPhone's Settings, under Commitarium, to call Mayka.";
@@ -53,6 +53,8 @@ export function useCall(
   conversation: Conversation | null,
   /** Sends what the user said to this chat. */
   send: (text: string) => Promise<void>,
+  /** Approves the cards the user said yes to aloud, as a tap would. */
+  approve: (cards: string[]) => Promise<void>,
 ): Call {
   const [available, setAvailable] = useState(canCall ?? false);
   const [on, setOn] = useState(false);
@@ -77,6 +79,8 @@ export function useCall(
   const failed = useRef<string | null>(null);
   // She was asked to hang up: the call ends once her goodbye is said.
   const closing = useRef(false);
+  const approveRef = useRef(approve);
+  approveRef.current = approve;
   const sendRef = useRef(send);
   sendRef.current = send;
 
@@ -248,6 +252,12 @@ export function useCall(
       lastReply.current = last;
       const unsaid = talkedOver.current !== null && talkedOver.current === turn.current;
       if (!unsaid) say(reader.current.next(replies[replies.length - 1].text, true));
+      const yes = replies[replies.length - 1].approve ?? [];
+      if (yes.length) {
+        void approveRef.current(yes).catch(() => {
+          say(["I could not apply that. It is still waiting on the screen."]);
+        });
+      }
       if (replies[replies.length - 1].hang_up && !unsaid) {
         // With nothing left to say the call ends here; otherwise after it.
         if (speakingNow.current) closing.current = true;

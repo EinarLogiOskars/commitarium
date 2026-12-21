@@ -376,6 +376,9 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			reply.Questions = asked(turn.Questions)
 			reply.HangUp = turn.HangUp
+			if heard := len(stored.Messages); heard > 0 && stored.Messages[heard-1].Role == "user" && stored.Messages[heard-1].Spoken {
+				reply.Approve = saidYesTo(stored.Actions, turn.Approve)
+			}
 		}
 		stored.Messages = append(stored.Messages, reply)
 		stored.linkActed(reply.ID)
@@ -847,6 +850,14 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 				// Raising her say handed the work back to her.
 				outcome = "dismissed before your say became Build everything; it no longer stands"
 			}
+		}
+		if outcome == "waiting for the user's approval" {
+			// What a call needs to take the user's spoken yes (voice.go).
+			outcome += " (card " + action.ID
+			if tapOnly(action) {
+				outcome += ", by a tap on the screen only"
+			}
+			outcome += ")"
 		}
 		line := fmt.Sprintf("- %s at %s: %s", actionName(action.AssistantAction),
 			action.UpdatedAt.UTC().Format("15:04 UTC"), outcome)

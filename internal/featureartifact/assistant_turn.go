@@ -35,6 +35,9 @@ type AssistantTurn struct {
 	// HangUp ends the voice call this reply is heard on, once it has been
 	// said: the user asked her to (conversations/voice.go).
 	HangUp bool `json:"hang_up,omitempty"`
+	// Approve are the IDs of her cards the user said yes to aloud on a voice
+	// call (conversations/voice.go).
+	Approve []string `json:"approve,omitempty"`
 }
 
 // MemoryNote is a fact Mayka keeps: a short title, a line of detail, whose

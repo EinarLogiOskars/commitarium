@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"strings"
 	"testing"
 )
@@ -37,5 +38,24 @@ func TestAWrittenMessageBringsNoCallManners(t *testing.T) {
 	}
 	if conversation.Messages[0].Spoken || strings.Contains(worker.puts[0].Instructions, "on a voice call") {
 		t.Fatal("a written message is treated as spoken")
+	}
+}
+
+func TestOnlyWaitingCardsAreApprovedAloud(t *testing.T) {
+	card := func(id string, kind featureartifact.AssistantActionType, status ActionStatus) Action {
+		return Action{ID: id, Status: status, AssistantAction: featureartifact.AssistantAction{Type: kind}}
+	}
+	premium := card("premium", featureartifact.AssistantStartWorkOrder, ActionProposed)
+	premium.Premium = []string{"a-model"}
+	actions := []Action{
+		card("start", featureartifact.AssistantStartWorkOrder, ActionProposed),
+		card("done", featureartifact.AssistantStartWorkOrder, ActionApplied),
+		card("close", featureartifact.AssistantCloseWorkOrder, ActionProposed),
+		card("homelab", featureartifact.AssistantSetHomelab, ActionProposed),
+		premium,
+	}
+	got := saidYesTo(actions, []string{"start", "start", "done", "close", "homelab", "premium", "unknown"})
+	if len(got) != 1 || got[0] != "start" {
+		t.Fatalf("approved aloud = %v, want only the waiting start", got)
 	}
 }

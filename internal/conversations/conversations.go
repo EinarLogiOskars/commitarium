@@ -180,7 +180,10 @@ type Message struct {
 	Questions []Question `json:"questions,omitempty"`
 	// HangUp ends the call an assistant's reply is heard on, once said: the
 	// user asked her to (voice.go).
-	HangUp     bool      `json:"hang_up,omitempty"`
+	HangUp bool `json:"hang_up,omitempty"`
+	// Approve are the cards the user said yes to aloud on a call, for the
+	// app to approve as a tap would (voice.go).
+	Approve    []string  `json:"approve,omitempty"`
 	OccurredAt time.Time `json:"occurred_at"`
 }
 

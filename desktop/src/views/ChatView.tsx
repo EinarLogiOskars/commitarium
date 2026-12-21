@@ -634,6 +634,20 @@ export function ChatView({
       },
       [target, setConversation],
     ),
+    useCallback(
+      async (cards: string[]) => {
+        // A spoken yes is the approve button's tap; what may be approved
+        // this way is the server's to say (conversations/voice.go).
+        for (const card of cards) {
+          // Deleting a workspace is never approved aloud, so a conversation.
+          setConversation(
+            (await approveAssistantAction(target, card, { start: true })) as Conversation,
+          );
+        }
+        window.dispatchEvent(new Event(WORK_CHANGED));
+      },
+      [target, setConversation],
+    ),
   );
   const calling = call.state !== "off";
   // A notification's Call Mayka button opens this chat on a call.

@@ -32,6 +32,9 @@ export interface AssistantMessage {
   questions?: AssistantQuestion[];
   /** She ends the call this reply is heard on, once said: the user asked. */
   hang_up?: boolean;
+  /** The cards the user said yes to aloud on a call; the app approves them
+   * as a tap would. */
+  approve?: string[];
   occurred_at: string;
 }
 
