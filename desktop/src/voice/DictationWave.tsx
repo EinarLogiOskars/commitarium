@@ -30,22 +30,34 @@ export function DictationWave() {
       const loud = ms - myVoice.at < 300 ? myVoice.level : 0;
       ease += (loud - ease) * (loud > ease ? 0.35 : 0.08);
       const reach = (height / 2 - 3) * (0.08 + 0.92 * ease);
-      x.strokeStyle = blue;
+      // Between the + and the microphone, fading out towards both, so the
+      // lines never run into the buttons or the box's edge.
+      const from = Math.min(52, width * 0.16);
+      const to = width - Math.min(112, width * 0.32);
+      const span = Math.max(to - from, 1);
+      const fade = x.createLinearGradient(from, 0, to, 0);
+      fade.addColorStop(0, "transparent");
+      fade.addColorStop(0.25, blue);
+      fade.addColorStop(0.75, blue);
+      fade.addColorStop(1, "transparent");
+      x.strokeStyle = fade;
       x.lineWidth = 1.5;
       for (let line = 0; line < 3; line++) {
-        x.globalAlpha = 0.3 - line * 0.08;
+        // Faint enough to read the words over, and fainter still in
+        // silence, when the lines lie flat behind them.
+        x.globalAlpha = (0.2 - line * 0.055) * (0.3 + 0.7 * ease);
         x.beginPath();
-        for (let px = 0; px <= width; px += 4) {
-          const along = px / width;
+        for (let px = from; px <= to; px += 4) {
+          const along = (px - from) / span;
           // Still at both ends, fullest in the middle.
           const shape = Math.sin(along * Math.PI);
           const y =
             height / 2 +
             shape *
               reach *
-              (Math.sin(along * (9 + line * 3) - t * (3.2 + line)) * 0.65 +
-                Math.sin(along * (17 - line * 2) + t * (2.1 + line * 0.7)) * 0.35);
-          if (px) x.lineTo(px, y);
+              (Math.sin(along * (7 + line * 2.5) - t * (3.2 + line)) * 0.65 +
+                Math.sin(along * (13 - line * 2) + t * (2.1 + line * 0.7)) * 0.35);
+          if (px > from) x.lineTo(px, y);
           else x.moveTo(px, y);
         }
         x.stroke();
