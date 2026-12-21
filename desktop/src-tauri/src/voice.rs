@@ -83,6 +83,29 @@ pub fn voice_audio(finished: bool) -> tauri::ipc::Response {
     }
 }
 
+/// Gets the phone ready to read a reply aloud outside a call: her voice and
+/// no microphone. The sentences then go through `voice_speak` and
+/// `voice_play`; each "spoke" event carries how many have been said.
+#[tauri::command]
+pub fn voice_read(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        crate::voice_ios::read(&app)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Err(NOT_HERE.into())
+    }
+}
+
+/// Stops the reading aloud.
+#[tauri::command]
+pub fn voice_read_stop() {
+    #[cfg(target_os = "ios")]
+    crate::voice_ios::read_stop();
+}
+
 /// Stops her mid-word and drops what she had yet to say.
 #[tauri::command]
 pub fn voice_hush() {

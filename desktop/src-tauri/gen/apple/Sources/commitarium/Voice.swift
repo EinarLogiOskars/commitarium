@@ -56,6 +56,11 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     /// (the phone may ask for the microphone first), and a call hung up in
     /// the meantime must not begin.
     private var wanted = false
+    /// A reply is being read aloud outside a call: her voice, and no
+    /// microphone. How many of its sentences have been said goes with
+    /// each "spoke".
+    private var reading = false
+    private var sentencesSaid = 0
     /// What she has yet to say, in order: words for the phone's own voice,
     /// or a recording of a sentence from the server's voice.
     private enum Line {
@@ -103,6 +108,10 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         DispatchQueue.main.async {
             self.tell = tell
             self.wanted = true
+            if self.reading {
+                self.reading = false
+                self.silence()
+            }
             guard !self.active else {
                 self.say("started")
                 return
@@ -118,9 +127,38 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         }
     }
 
+    /// Gets ready to read a reply aloud outside a call: the sentences then
+    /// come through `speak` and `play`, as on a call.
+    @objc func read(_ tell: @escaping @convention(block) (NSString, NSString) -> Void) {
+        DispatchQueue.main.async {
+            guard !self.active, !self.wanted else { return }
+            self.tell = tell
+            self.silence()
+            self.sentencesSaid = 0
+            if !self.reading {
+                // Heard with the phone's ringer switched off, like a call.
+                let session = AVAudioSession.sharedInstance()
+                try? session.setCategory(.playback, mode: .spokenAudio)
+                try? session.setActive(true)
+                self.reading = true
+            }
+        }
+    }
+
+    @objc func readStop() {
+        DispatchQueue.main.async {
+            guard self.reading else { return }
+            self.reading = false
+            self.silence()
+            if !self.active {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+    }
+
     @objc func speak(_ text: NSString) {
         DispatchQueue.main.async {
-            guard self.active else { return }
+            guard self.active || self.reading else { return }
             self.lines.append(.words(text as String))
             self.sayNext()
         }
@@ -130,16 +168,16 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     @objc func play(_ sound: NSData) {
         let sound = sound as Data
         DispatchQueue.main.async {
-            guard self.active else { return }
+            guard self.active || self.reading else { return }
             self.lines.append(.sound(sound))
             self.sayNext()
         }
     }
 
     private func sayNext() {
-        guard active, !saying else { return }
+        guard active || reading, !saying else { return }
         guard !lines.isEmpty else {
-            say("spoke")
+            say("spoke", String(sentencesSaid))
             return
         }
         saying = true
@@ -174,6 +212,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private func said() {
         guard saying else { return }
         saying = false
+        sentencesSaid += 1
         player = nil
         meter?.invalidate()
         meter = nil

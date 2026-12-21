@@ -28,6 +28,8 @@ import { ComposerBox } from "./Composer";
 import { useCall } from "../voice/useCall";
 import { useDictation } from "../voice/useDictation";
 import { MicButton } from "../voice/MicButton";
+import { useReadAloud } from "../voice/useReadAloud";
+import { MessageTools } from "../voice/MessageTools";
 import { CallBar } from "../voice/CallBar";
 import { CallScreen } from "../voice/CallScreen";
 import { CALL_ASKED, takeCallAsked } from "../voice/asked";
@@ -664,6 +666,15 @@ export function ChatView({
     if (calling || !open || sending) stopDictation();
   }, [calling, open, sending, stopDictation]);
   const dictated = dictation.on && dictation.hearing;
+  // Reading a reply aloud, when no call or dictation has the phone's voice.
+  const readAloud = useReadAloud();
+  const stopReading = readAloud.stop;
+  const isReading = readAloud.reading !== null;
+  const dictating = dictation.on;
+  useEffect(() => {
+    if (isReading && (calling || dictating)) stopReading();
+  }, [isReading, calling, dictating, stopReading]);
+  const aloud = readAloud.available && !calling && !dictating ? readAloud : null;
   // A notification's Call Mayka button opens this chat on a call.
   const startCall = call.start;
   const canCall = call.available && !calling && open && conversation !== null;
@@ -1128,6 +1139,9 @@ export function ChatView({
               <Markdown text={message.text} />
               <SentAttachments owner={scope} names={message.attachments} />
             </div>
+            {message.role === "assistant" && message.text.trim() && (
+              <MessageTools id={message.id} text={message.text} aloud={aloud} />
+            )}
           </div>
         ),
       });

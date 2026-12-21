@@ -152,6 +152,8 @@ pub fn run() {
             voice::voice_play,
             voice::voice_hush,
             voice::voice_audio,
+            voice::voice_read,
+            voice::voice_read_stop,
             apps::open_app_window,
             apps::leave_app_page,
             apps::app_chat_shown,

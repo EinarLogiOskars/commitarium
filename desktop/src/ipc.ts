@@ -1357,6 +1357,11 @@ export const voiceSpeak = (text: string): Promise<void> => invoke("voice_speak",
 /** Plays a recorded sentence (audio bytes) after what is waiting. */
 export const voicePlay = (sound: Uint8Array): Promise<void> => invoke("voice_play", sound);
 export const voiceHush = (): Promise<void> => invoke("voice_hush");
+/** Gets the phone ready to read a reply aloud outside a call; sentences
+ * then go through voiceSpeak and voicePlay, and each "spoke" event's text is
+ * how many have been said. */
+export const voiceRead = (): Promise<void> => invoke("voice_read");
+export const voiceReadStop = (): Promise<void> => invoke("voice_read_stop");
 /** The sound of what the user said, for the server's recognition: the
  * oldest finished remark (once per "closed"), or the one being said so far. */
 export const voiceAudio = (finished: boolean): Promise<Uint8Array> =>

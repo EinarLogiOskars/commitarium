@@ -1660,6 +1660,38 @@ progress {
   opacity: 0.4;
   cursor: default;
 }
+.msg__tools {
+  display: flex;
+  gap: 2px;
+  margin: 2px 0 0 -6px;
+}
+.msg__tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.7;
+}
+.msg__tool:hover {
+  opacity: 1;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.msg__tool--on,
+.msg__tool--on:hover {
+  opacity: 1;
+  color: var(--blue);
+}
+.shell--phone .msg__tool {
+  width: 34px;
+  height: 34px;
+}
 .composer-box__mic:hover:not(:disabled) {
   color: var(--text);
 }

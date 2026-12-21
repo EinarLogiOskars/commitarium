@@ -41,6 +41,42 @@ fn text_of(string: *mut AnyObject) -> String {
     }
 }
 
+/// What the Swift side calls with each thing it has to tell: an event to
+/// the app.
+fn teller(app: &AppHandle) -> RcBlock<dyn Fn(*mut AnyObject, *mut AnyObject)> {
+    let app = app.clone();
+    RcBlock::new(move |kind: *mut AnyObject, text: *mut AnyObject| {
+        let _ = app.emit(
+            "voice",
+            Heard {
+                kind: text_of(kind),
+                text: text_of(text),
+            },
+        );
+    })
+}
+
+/// Gets ready to read a reply aloud outside a call.
+pub fn read(app: &AppHandle) -> Result<(), String> {
+    let voice = voice()?;
+    let tell = teller(app);
+    // SAFETY: `read:` takes a block of two NSStrings, which it copies and
+    // keeps.
+    unsafe {
+        let _: () = msg_send![voice, read: &*tell];
+    }
+    Ok(())
+}
+
+pub fn read_stop() {
+    if let Ok(voice) = voice() {
+        // SAFETY: `readStop` takes nothing and returns nothing.
+        unsafe {
+            let _: () = msg_send![voice, readStop];
+        }
+    }
+}
+
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let voice = voice()?;
     let app = app.clone();
