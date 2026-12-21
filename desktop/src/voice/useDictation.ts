@@ -119,12 +119,15 @@ export function useDictation(
       // that starts next (a call, another message) is stopped by this one;
       // making the words out may take a while longer.
       const phones = phoneWords.current;
-      const sound = voiceAudio(false);
-      if (!takenOverRef.current()) void voiceStop();
+      const takenOver = takenOverRef.current();
+      const sound = takenOver ? null : voiceAudio(false);
+      if (!takenOver) void voiceStop();
       // The list as it is now, at the stop, is the one meant.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       for (const remark of madeOut.current.splice(0)) land(remark.made, remark.phones);
-      land(sound.then(madeOutBy), phones);
+      // A call that took the microphone over hears the open remark out
+      // itself: landed here too, it would be both typed and said.
+      if (sound) land(sound.then(madeOutBy), phones);
       phoneWords.current = "";
       setHearing("");
       void stop.then((unlisten) => unlisten());

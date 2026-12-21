@@ -797,7 +797,12 @@ pub async fn stack_down() -> Result<(), String> {
 pub fn stack_down_blocking() -> Result<(), String> {
     // Workers no longer defined (the pre-agent role workers, removed agents)
     // would otherwise keep the project network in use.
-    compose(PROVIDER_PROFILES, &["down", "--remove-orphans"]).map(|_| ())
+    // The voice service is behind a profile of its own (voice.rs), and down
+    // leaves what its profiles do not name: it would stay and hold the
+    // network.
+    let mut profiles = PROVIDER_PROFILES.to_vec();
+    profiles.push("voice");
+    compose(&profiles, &["down", "--remove-orphans"]).map(|_| ())
 }
 
 /// Update the stack: pull the latest images, then recreate in the background.

@@ -215,6 +215,8 @@ export function useCall(
       // remark is only whole a good while after its last word.
       const nearHer = speakingNow.current || Date.now() - spokeAt.current < ECHO_MS;
       if (event.kind === "hearing") {
+        // More words: what the server began on at a lull is not the whole.
+        early.current = null;
         if (nearHer) duringHers.current = speakingNow.current ? "speaking" : "after";
         if (nearHer && echoes(event.text, said.current, speakingNow.current)) return;
       }
@@ -237,6 +239,9 @@ export function useCall(
             talkedOver.current = turn.current;
             hush();
           }
+          break;
+        case "resumed":
+          early.current = null;
           break;
         case "lull":
           // A short silence that may be the end: the server starts on the

@@ -659,14 +659,24 @@ export function ChatView({
   // Saying a message: each remark joins the draft, to read over and send.
   const callingNow = useRef(calling);
   callingNow.current = calling;
+  // The chat a message is being said in. Words that land after another chat
+  // took its place (the last remark is made out a moment after the stop) go
+  // to the draft kept for their own chat.
+  const dictatedIn = useRef(draftKey);
   const dictation = useDictation(
     useCallback((text: string) => {
-      setDraft((draft) => (draft.trim() ? `${draft.trimEnd()} ${text}` : text));
+      const add = (draft: string) => (draft.trim() ? `${draft.trimEnd()} ${text}` : text);
+      if (dictatedIn.current === draftKeyNow.current) setDraft(add);
+      else keepDraft(dictatedIn.current, add(keptDrafts.get(dictatedIn.current) ?? ""));
     }, []),
     // A call that begins takes the microphone over as it is.
     useCallback(() => callingNow.current, []),
   );
   const stopDictation = dictation.stop;
+  const dictationOn = dictation.on;
+  useEffect(() => {
+    if (dictationOn) dictatedIn.current = draftKeyNow.current;
+  }, [dictationOn]);
   useEffect(() => {
     if (calling || !open) stopDictation();
   }, [calling, open, stopDictation]);

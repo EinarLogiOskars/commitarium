@@ -50,6 +50,8 @@ type session struct {
 	// the plan first" at once and not after the work it announces.
 	asides    map[int]*aside
 	asideSeen int
+	// replied is set once the reply itself has begun.
+	replied bool
 
 	mu            sync.Mutex
 	finished      bool
@@ -664,8 +666,10 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 	case "content_block_start":
 		switch partial.ContentBlock.Type {
 		case "text":
-			if session.outputContract == worker.OutputContractAssistantTurn ||
-				session.outputContract == worker.OutputContractAssistantPlanningTurn {
+			// Only what comes before the reply: words after it ("Done.")
+			// would be taken for a new start and the reply said twice.
+			if !session.replied && (session.outputContract == worker.OutputContractAssistantTurn ||
+				session.outputContract == worker.OutputContractAssistantPlanningTurn) {
 				session.asideSeen++
 				session.asides[partial.Index] = &aside{stream: fmt.Sprintf("aside:%d", session.asideSeen)}
 			}
@@ -674,6 +678,7 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 		case "tool_use":
 			if partial.ContentBlock.Name == structuredOutputTool && strings.TrimSpace(partial.ContentBlock.ID) != "" {
 				session.replyBlocks[partial.Index] = partial.ContentBlock.ID
+				session.replied = true
 				return []worker.Event{{Type: worker.EventActivity, Text: startedToolText(structuredOutputTool, "")}}
 			}
 		}
@@ -684,7 +689,7 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 		}
 		if said, ok := session.asides[partial.Index]; ok && partial.Delta.Type == "text_delta" {
 			said.text.WriteString(partial.Delta.Text)
-			if now := time.Now(); now.Sub(said.shown) >= messagePreviewInterval {
+			if now := time.Now(); !said.envelope() && now.Sub(said.shown) >= messagePreviewInterval {
 				said.shown = now
 				session.showPreview(worker.MessagePreview{StreamID: said.stream, Text: said.text.String()})
 			}
@@ -693,7 +698,7 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 		delete(session.replyBlocks, partial.Index)
 		if said, ok := session.asides[partial.Index]; ok {
 			// Whole, whatever the last update left out.
-			if strings.TrimSpace(said.text.String()) != "" {
+			if strings.TrimSpace(said.text.String()) != "" && !said.envelope() {
 				session.showPreview(worker.MessagePreview{StreamID: said.stream, Text: said.text.String()})
 			}
 			delete(session.asides, partial.Index)
@@ -707,6 +712,12 @@ type aside struct {
 	stream string
 	text   strings.Builder
 	shown  time.Time
+}
+
+// envelope reports whether the text is the reply's own form written out as
+// text, which is not for anyone's ears.
+func (said *aside) envelope() bool {
+	return strings.HasPrefix(strings.TrimSpace(said.text.String()), "{")
 }
 
 // offerPreview shows the reply so far, when there is more of it to show.

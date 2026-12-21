@@ -476,7 +476,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                         if current {
                             // A round that ended with nothing heard is no
                             // remark: there is nothing to make out.
-                            guard !text.isEmpty else {
+                            guard !text.isEmpty || !self.heard.isEmpty else {
                                 self.listen()
                                 return
                             }
@@ -525,9 +525,16 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         if silence >= pause || sinceWord >= Self.longest {
             lullAt = ""
             finish()
-        } else if silence >= Self.lull, lullAt != heard {
-            lullAt = heard
-            say("lull")
+        } else if silence >= Self.lull {
+            if lullAt != heard {
+                lullAt = heard
+                say("lull")
+            }
+        } else if !lullAt.isEmpty {
+            // A voice again after the lull, with or without a new word yet:
+            // what was begun on at the lull is not the whole remark.
+            lullAt = ""
+            say("resumed")
         }
     }
 
