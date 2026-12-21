@@ -23,6 +23,13 @@ import Speech
 final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @objc static let shared = CommitariumVoice()
 
+    private override init() {
+        super.init()
+        // The phone's own voice tells when a sentence is over, on a call
+        // and when a reply is read aloud outside one.
+        synthesizer.delegate = self
+    }
+
     /// How long a silence ends what the user is saying. A silence is no
     /// sound of a voice and no new word: the words alone arrive in bursts,
     /// with gaps of their own in the middle of a sentence.
@@ -44,6 +51,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private var request: SFSpeechAudioBufferRecognitionRequest?
     /// The remark being listened to.
     private var remark: Remark?
+    /// Remarks that are over and whose last wording is still awaited.
+    private var settling: [Remark] = []
     /// The sound of what the user says, for the server's own recognition.
     private let recording = Recording()
     private var quiet: Timer?
@@ -241,12 +250,20 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private func ask() {
         SFSpeechRecognizer.requestAuthorization { status in
             guard status == .authorized else {
-                DispatchQueue.main.async { self.say("denied", "speech") }
+                DispatchQueue.main.async {
+                    self.wanted = false
+                    self.say("denied", "speech")
+                }
                 return
             }
             let answer: (Bool) -> Void = { allowed in
                 DispatchQueue.main.async {
-                    if allowed { self.begin() } else { self.say("denied", "microphone") }
+                    if allowed {
+                        self.begin()
+                    } else {
+                        self.wanted = false
+                        self.say("denied", "microphone")
+                    }
                 }
             }
             if #available(iOS 17.0, *) {
@@ -279,7 +296,6 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         // The phone stays awake through a call, so it can lie on a table
         // with the call's screen showing.
         UIApplication.shared.isIdleTimerDisabled = true
-        synthesizer.delegate = self
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interrupted(_:)),
                            name: AVAudioSession.interruptionNotification, object: nil)
@@ -452,6 +468,12 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                         // what it looked like on the way.
                         mine.done = true
                         if current {
+                            // A round that ended with nothing heard is no
+                            // remark: there is nothing to make out.
+                            guard !text.isEmpty else {
+                                self.listen()
+                                return
+                            }
                             self.closed()
                             self.listen()
                         }
@@ -506,6 +528,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         guard let closing = remark, !closing.done else { return }
         remark = nil
         closing.request?.endAudio()
+        settling.removeAll { $0.done }
+        settling.append(closing)
         closed()
         listen()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) {
@@ -535,6 +559,12 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         remark?.done = true
         remark?.task?.cancel()
         remark = nil
+        // Nothing of this call is handed over to the next one.
+        for late in settling {
+            late.done = true
+            late.task?.cancel()
+        }
+        settling.removeAll()
         recording.clear()
         request = nil
         engine.inputNode.removeTap(onBus: 0)
@@ -546,6 +576,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private func end(_ why: String, failed: Bool = false) {
         guard active else { return }
         active = false
+        // Over, whoever ended it: reading aloud may have the voice again.
+        wanted = false
         NotificationCenter.default.removeObserver(self)
         quietDown()
         say(failed ? "failed" : "ended", why)

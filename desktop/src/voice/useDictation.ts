@@ -10,6 +10,8 @@ export interface Dictation {
   /** This device can listen. */
   available: boolean;
   on: boolean;
+  /** Words already said are still on their way into the message. */
+  landing: boolean;
   /** The words of the remark being said, as the phone hears them. */
   hearing: string;
   problem: string | null;
@@ -22,17 +24,27 @@ export interface Dictation {
  * as text, for the user to read over and send. It listens with the call's
  * ears (useCall): the phone's words show at once, and the server's own
  * recognition, where it has one, gives the wording that is kept.
+ *
+ * `takenOver` says a call has just begun on the same microphone: the
+ * dictation then ends without switching it off under the call.
  */
-export function useDictation(onText: (text: string) => void): Dictation {
+export function useDictation(
+  onText: (text: string) => void,
+  takenOver: () => boolean = () => false,
+): Dictation {
   const [available, setAvailable] = useState(false);
   const [on, setOn] = useState(false);
+  const [landing, setLanding] = useState(0);
   const [hearing, setHearing] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
+  const takenOverRef = useRef(takenOver);
+  takenOverRef.current = takenOver;
   const serverHearing = useRef(true);
-  // What the server made of each finished remark, in order.
-  const madeOut = useRef<Promise<string | null>[]>([]);
+  // Each finished remark, in order: what the server makes of it, and the
+  // phone's words for it should the server make nothing.
+  const madeOut = useRef<{ made: Promise<string | null>; phones: string }[]>([]);
   // Remarks land one after the other, as they were said.
   const inTurn = useRef<Promise<void>>(Promise.resolve());
   const phoneWords = useRef("");
@@ -51,9 +63,11 @@ export function useDictation(onText: (text: string) => void): Dictation {
   }, []);
 
   const land = useCallback((made: Promise<string | null>, phones: string) => {
+    setLanding((count) => count + 1);
     inTurn.current = inTurn.current.then(async () => {
       const text = ((await made.catch(() => null)) || phones).trim();
       if (text) onTextRef.current(text);
+      setLanding((count) => count - 1);
     });
   }, []);
 
@@ -69,13 +83,18 @@ export function useDictation(onText: (text: string) => void): Dictation {
           setHearing(event.text);
           break;
         case "closed":
+          madeOut.current.push({
+            made: voiceAudio(true).then(madeOutBy),
+            phones: phoneWords.current,
+          });
           phoneWords.current = "";
-          madeOut.current.push(voiceAudio(true).then(madeOutBy));
           break;
-        case "heard":
+        case "heard": {
           if (!phoneWords.current) setHearing("");
-          land(madeOut.current.shift() ?? Promise.resolve(null), event.text);
+          const remark = madeOut.current.shift();
+          land(remark?.made ?? Promise.resolve(null), event.text || remark?.phones || "");
           break;
+        }
         case "denied":
           setProblem(
             event.text === "speech"
@@ -90,18 +109,24 @@ export function useDictation(onText: (text: string) => void): Dictation {
           break;
       }
     });
-    void voiceStart().catch(() => setOn(false));
+    // Stopped before it could listen, it never starts.
+    let wanted = true;
+    void stop.then(() => (wanted ? voiceStart() : undefined)).catch(() => setOn(false));
     return () => {
-      // What was being said when it stopped still lands.
+      wanted = false;
+      // What was being said when it stopped still lands. Its sound is taken
+      // and the microphone switched off at once, in that order, so nothing
+      // that starts next (a call, another message) is stopped by this one;
+      // making the words out may take a while longer.
       const phones = phoneWords.current;
-      const open = voiceAudio(false).then(madeOutBy);
+      const sound = voiceAudio(false);
+      if (!takenOverRef.current()) void voiceStop();
       // The list as it is now, at the stop, is the one meant.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      for (const made of madeOut.current.splice(0)) land(made, "");
-      land(open, phones);
+      for (const remark of madeOut.current.splice(0)) land(remark.made, remark.phones);
+      land(sound.then(madeOutBy), phones);
       phoneWords.current = "";
       setHearing("");
-      void open.finally(() => voiceStop()).catch(() => undefined);
       void stop.then((unlisten) => unlisten());
     };
   }, [on, land, madeOutBy]);
@@ -113,5 +138,5 @@ export function useDictation(onText: (text: string) => void): Dictation {
   }, []);
   const stop = useCallback(() => setOn(false), []);
 
-  return { available, on, hearing, problem, start, stop };
+  return { available, on, landing: landing > 0, hearing, problem, start, stop };
 }

@@ -112,6 +112,10 @@ export function useCall(
   const phoneWords = useRef("");
   const better = useRef({ text: "", words: 0 });
   const calls = useRef(0);
+  // Whether the remark being said began while she spoke or just after, and
+  // the same for each finished remark, in order: her own voice heard back.
+  const duringHers = useRef<"speaking" | "after" | null>(null);
+  const heardDuringHers = useRef<("speaking" | "after" | null)[]>([]);
   const shown = () =>
     better.current.text
       ? [better.current.text, ...phoneWords.current.trim().split(/\s+/).slice(better.current.words)]
@@ -156,11 +160,13 @@ export function useCall(
       handOver.current = handOver.current.then(async () => {
         const recorded = await sound;
         if (hushed !== hushes.current) return;
-        coming.current -= 1;
         if (recorded === "none") serverVoice.current = false;
         await (recorded instanceof Uint8Array ? voicePlay(recorded) : voiceSpeak(sentence)).catch(
           () => undefined,
         );
+        // Counted as coming until the phone has it: the sentence before it
+        // ending in that moment must not pass for the end of what she says.
+        if (hushed === hushes.current) coming.current -= 1;
       });
     }
   }, []);
@@ -179,6 +185,8 @@ export function useCall(
     closing.current = false;
     calls.current += 1;
     madeOut.current = [];
+    heardDuringHers.current = [];
+    duringHers.current = null;
     phoneWords.current = "";
     better.current = { text: "", words: 0 };
     // Sentences still on their way belong to the call that ended.
@@ -194,10 +202,13 @@ export function useCall(
         heardHerVoice(Number(event.text));
         return;
       }
-      const herOwn = (text: string) =>
-        (speakingNow.current || Date.now() - spokeAt.current < ECHO_MS) &&
-        echoes(text, said.current, speakingNow.current);
-      if (event.kind === "hearing" && herOwn(event.text)) return;
+      // Her own voice, heard back: judged by when the words came, since a
+      // remark is only whole a good while after its last word.
+      const nearHer = speakingNow.current || Date.now() - spokeAt.current < ECHO_MS;
+      if (event.kind === "hearing") {
+        if (nearHer) duringHers.current = speakingNow.current ? "speaking" : "after";
+        if (nearHer && echoes(event.text, said.current, speakingNow.current)) return;
+      }
       switch (event.kind) {
         case "started":
           setListening(true);
@@ -222,6 +233,8 @@ export function useCall(
           remark.current += 1;
           phoneWords.current = "";
           better.current = { text: "", words: 0 };
+          heardDuringHers.current.push(duringHers.current);
+          duringHers.current = null;
           madeOut.current.push(
             voiceAudio(true)
               .then(async (sound) => {
@@ -236,13 +249,14 @@ export function useCall(
         }
         case "heard": {
           const made = madeOut.current.shift() ?? Promise.resolve(null);
+          const hers = heardDuringHers.current.shift() ?? null;
           const call = calls.current;
           inTurn.current = inTurn.current.then(async () => {
             // The server's wording, or the phone's when it has none.
             const text = (await made) || event.text;
             if (call !== calls.current) return;
             if (!phoneWords.current) setHearing("");
-            if (!text || herOwn(text)) return;
+            if (!text || (hers && echoes(text, said.current, hers === "speaking"))) return;
             if (speakingNow.current) {
               // A single word over her voice counts once it is a whole remark.
               speakingNow.current = false;
@@ -282,13 +296,16 @@ export function useCall(
     });
     // Only once the call can hear the phone's speech is it started: a quick
     // answer (the microphone already refused, say) would otherwise be lost.
+    // A call ended before that never starts.
+    let wanted = true;
     void stop
-      .then(() => voiceStart())
+      .then(() => (wanted ? voiceStart() : undefined))
       .catch((error) => {
         setProblem(String(error));
         over();
       });
     return () => {
+      wanted = false;
       void stop.then((unlisten) => unlisten());
     };
   }, [on, over, say, hush]);
@@ -303,12 +320,14 @@ export function useCall(
       const words = count(phoneWords.current);
       if (words < LOOK_FROM_WORDS || words === better.current.words) return;
       const of = remark.current;
+      const call = calls.current;
       looking = true;
       void voiceAudio(false)
         .then((sound) => (sound.length ? serverText(sound, LOOK_MS, true) : "failed"))
         .then((heard) => {
           if (heard === "none") serverHearing.current = false;
-          if (typeof heard !== "object" || !heard.text || of !== remark.current) return;
+          if (typeof heard !== "object" || !heard.text) return;
+          if (of !== remark.current || call !== calls.current) return;
           better.current = { text: heard.text, words };
           setHearing(shown());
         })

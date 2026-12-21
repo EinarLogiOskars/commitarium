@@ -657,15 +657,22 @@ export function ChatView({
   );
   const calling = call.state !== "off";
   // Saying a message: each remark joins the draft, to read over and send.
+  const callingNow = useRef(calling);
+  callingNow.current = calling;
   const dictation = useDictation(
     useCallback((text: string) => {
       setDraft((draft) => (draft.trim() ? `${draft.trimEnd()} ${text}` : text));
     }, []),
+    // A call that begins takes the microphone over as it is.
+    useCallback(() => callingNow.current, []),
   );
   const stopDictation = dictation.stop;
   useEffect(() => {
-    if (calling || !open || sending) stopDictation();
-  }, [calling, open, sending, stopDictation]);
+    if (calling || !open) stopDictation();
+  }, [calling, open, stopDictation]);
+  // A message being said belongs to its chat: another chat shown in its
+  // place ends it, so its words do not land in the wrong draft.
+  useEffect(() => () => stopDictation(), [draftKey, stopDictation]);
   const dictated = dictation.on && dictation.hearing;
   // Reading a reply aloud, when no call or dictation has the phone's voice.
   const readAloud = useReadAloud();
@@ -777,7 +784,10 @@ export function ChatView({
     };
   }, [loaded]);
 
-  const canSend = !!draft.trim() || attachments.items.length > 0;
+  // Not while a message is being said: its last words are not in yet. The
+  // microphone is stopped first, and what was said then lands to be sent.
+  const canSend =
+    (!!draft.trim() || attachments.items.length > 0) && !dictation.on && !dictation.landing;
   // A message from a control rather than the composer (Write the plan)
   // leaves the user's draft as it is.
   // A sent draft is cleared where it was written, even when the user went

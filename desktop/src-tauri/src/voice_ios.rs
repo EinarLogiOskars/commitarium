@@ -121,16 +121,19 @@ pub fn speak(text: &str) -> Result<(), String> {
 /// Plays a recorded sentence, after what is waiting.
 pub fn play(sound: &[u8]) -> Result<(), String> {
     let voice = voice()?;
-    // SAFETY: NSData copies the bytes before this returns; `play:` takes
-    // that object.
-    unsafe {
-        let data: *mut AnyObject = msg_send![
-            objc2::class!(NSData),
-            dataWithBytes: sound.as_ptr().cast::<std::ffi::c_void>(),
-            length: sound.len()
-        ];
-        let _: () = msg_send![voice, play: data];
-    }
+    // The data is the pool's; `play:` keeps what it needs of it.
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: NSData copies the bytes before this returns; `play:`
+        // takes that object.
+        unsafe {
+            let data: *mut AnyObject = msg_send![
+                objc2::class!(NSData),
+                dataWithBytes: sound.as_ptr().cast::<std::ffi::c_void>(),
+                length: sound.len()
+            ];
+            let _: () = msg_send![voice, play: data];
+        }
+    });
     Ok(())
 }
 
