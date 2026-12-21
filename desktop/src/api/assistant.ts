@@ -30,6 +30,8 @@ export interface AssistantMessage {
   /** The assistant's questions with suggested answers (ADR-039), each
    * answered once. */
   questions?: AssistantQuestion[];
+  /** She ends the call this reply is heard on, once said: the user asked. */
+  hang_up?: boolean;
   occurred_at: string;
 }
 

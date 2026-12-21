@@ -375,6 +375,7 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		}
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			reply.Questions = asked(turn.Questions)
+			reply.HangUp = turn.HangUp
 		}
 		stored.Messages = append(stored.Messages, reply)
 		stored.linkActed(reply.ID)

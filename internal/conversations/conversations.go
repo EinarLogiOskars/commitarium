@@ -177,8 +177,11 @@ type Message struct {
 	Outputs []string `json:"outputs,omitempty"`
 	// Questions are what an assistant's reply asks the user as cards
 	// (questions.go).
-	Questions  []Question `json:"questions,omitempty"`
-	OccurredAt time.Time  `json:"occurred_at"`
+	Questions []Question `json:"questions,omitempty"`
+	// HangUp ends the call an assistant's reply is heard on, once said: the
+	// user asked her to (voice.go).
+	HangUp     bool      `json:"hang_up,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
 }
 
 type ActionStatus string

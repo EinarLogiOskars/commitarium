@@ -32,6 +32,9 @@ type AssistantTurn struct {
 	// the IDs of memories to drop (MAYKA_MEMORY_PLAN.md, Decision 5).
 	Remember []MemoryNote `json:"remember,omitempty"`
 	Forget   []string     `json:"forget,omitempty"`
+	// HangUp ends the voice call this reply is heard on, once it has been
+	// said: the user asked her to (conversations/voice.go).
+	HangUp bool `json:"hang_up,omitempty"`
 }
 
 // MemoryNote is a fact Mayka keeps: a short title, a line of detail, whose

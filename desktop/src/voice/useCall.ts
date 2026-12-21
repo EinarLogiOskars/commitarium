@@ -75,6 +75,8 @@ export function useCall(
   const snapshot = useRef("");
   // The failed turn the call has already spoken of.
   const failed = useRef<string | null>(null);
+  // She was asked to hang up: the call ends once her goodbye is said.
+  const closing = useRef(false);
   const sendRef = useRef(send);
   sendRef.current = send;
 
@@ -135,6 +137,7 @@ export function useCall(
     setSpeaking(false);
     setHearing("");
     speakingNow.current = false;
+    closing.current = false;
     // Sentences still on their way belong to the call that ended.
     hushes.current += 1;
     coming.current = 0;
@@ -156,6 +159,8 @@ export function useCall(
           say([OPENING]);
           break;
         case "hearing":
+          // Still talking: the call stays.
+          closing.current = false;
           setHearing(event.text);
           if (speakingNow.current && event.text.trim().split(/\s+/).length >= INTERRUPTS) {
             speakingNow.current = false;
@@ -183,6 +188,10 @@ export function useCall(
           spokeAt.current = Date.now();
           speakingNow.current = false;
           setSpeaking(false);
+          if (closing.current) {
+            void voiceStop();
+            over();
+          }
           break;
         case "denied":
           setProblem(DENIED);
@@ -239,10 +248,18 @@ export function useCall(
       lastReply.current = last;
       const unsaid = talkedOver.current !== null && talkedOver.current === turn.current;
       if (!unsaid) say(reader.current.next(replies[replies.length - 1].text, true));
+      if (replies[replies.length - 1].hang_up && !unsaid) {
+        // With nothing left to say the call ends here; otherwise after it.
+        if (speakingNow.current) closing.current = true;
+        else {
+          void voiceStop();
+          over();
+        }
+      }
     }
     reader.current.reset();
     turn.current = null;
-  }, [on, conversation, say]);
+  }, [on, conversation, say, over]);
 
   const start = useCallback(() => {
     if (on) return;

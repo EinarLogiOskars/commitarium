@@ -512,6 +512,7 @@ func ResolveStructuredOutput(
 			Questions []featureartifact.AssistantQuestion `json:"questions"`
 			Remember  []featureartifact.MemoryNote        `json:"remember"`
 			Forget    []string                            `json:"forget"`
+			HangUp    bool                                `json:"hang_up"`
 			Plan      *struct {
 				Goal          string                     `json:"goal"`
 				Step          string                     `json:"step"`
@@ -534,6 +535,7 @@ func ResolveStructuredOutput(
 		turn, err := featureartifact.AssistantTurn{
 			Actions: response.Actions, Notes: response.Notes, ChatTitle: response.ChatTitle, Questions: response.Questions,
 			Overview: response.Overview, Remember: response.Remember, Forget: response.Forget,
+			HangUp: response.HangUp,
 		}.Normalize()
 		if err != nil {
 			return StructuredOutput{}, invalidStructuredOutput("assistant turn: %v", err)
@@ -808,7 +810,11 @@ func assistantTurnSchema(planning bool) map[string]any {
 		"type": "array", "items": text,
 		"description": "IDs of memories that are wrong or no longer hold, to drop. Usually empty.",
 	}
-	required := []string{"message", "actions", "notes", "chat_title", "overview", "questions", "remember", "forget"}
+	properties["hang_up"] = map[string]any{
+		"type":        "boolean",
+		"description": "True only on a voice call, when the user asks you to end the call. Otherwise false.",
+	}
+	required := []string{"message", "actions", "notes", "chat_title", "overview", "questions", "remember", "forget", "hang_up"}
 	if planning {
 		// The keys of both planning checklists (vision.PlanningChecklist and
 		// RoundChecklist), and review.
