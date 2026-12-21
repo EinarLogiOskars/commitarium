@@ -61,6 +61,8 @@ jobs:
             dockerfile: docker/codex-worker.Dockerfile
           - image: commitarium-claude-worker
             dockerfile: docker/claude-worker.Dockerfile
+          - image: commitarium-voice
+            dockerfile: docker/voice.Dockerfile
     steps:
       - uses: actions/checkout@v7
 

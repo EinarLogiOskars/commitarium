@@ -119,6 +119,26 @@ services:
     expose:
       - "8081"
 
+  # Mayka's voice on a call (docker/voice.Dockerfile): the open Kokoro speech
+  # model. Optional, and so behind a profile: a stack without it speaks with
+  # the phone's own voice. The coordinator finds it by this name.
+  voice:
+    logging: *logging
+    profiles: ["voice"]
+    build:
+      context: .
+      dockerfile: docker/voice.Dockerfile
+    read_only: true
+    tmpfs:
+      # The speech library unpacks itself here and runs from it.
+      - /tmp:exec
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "8880"
+
   forgejo:
     logging: *logging
     image: data.forgejo.org/forgejo/forgejo:16.0.3-rootless
