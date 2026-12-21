@@ -30,3 +30,35 @@ export async function serverSpeech(text: string): Promise<Uint8Array | "none" | 
     clearTimeout(timer);
   }
 }
+
+/**
+ * What the user said, made out by the server's own recognition from the
+ * sound of it. "none" when the server has none (the call then goes by the
+ * phone's), "failed" when it could not make this remark out in time.
+ */
+export async function serverText(
+  sound: Uint8Array,
+  patienceMs: number,
+  /** A look at a remark still being said: it gives way to a finished one. */
+  live = false,
+): Promise<{ text: string } | "none" | "failed"> {
+  const patience = new AbortController();
+  const timer = setTimeout(() => patience.abort(), patienceMs);
+  try {
+    const response = await fetch(`${COORDINATOR_BASE}/api/v1/voice/text${live ? "?live=1" : ""}`, {
+      method: "POST",
+      headers: { ...(await coordinatorAuth()), "Content-Type": "application/octet-stream" },
+      // The whole of its buffer: the sound is never a part of a larger one.
+      body: sound.buffer as ArrayBuffer,
+      signal: patience.signal,
+    });
+    if (response.status === 503 || response.status === 404) return "none";
+    if (!response.ok) return "failed";
+    const heard = (await response.json()) as { text?: string };
+    return { text: (heard.text ?? "").trim() };
+  } catch {
+    return "failed";
+  } finally {
+    clearTimeout(timer);
+  }
+}

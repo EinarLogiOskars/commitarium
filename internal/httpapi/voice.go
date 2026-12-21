@@ -108,3 +108,51 @@ func (api *API) sayAloudHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"result": result}, "say aloud")
 	}
 }
+
+// maxRemarkBytes bounds one remark: a minute at 16 kHz, two bytes a sample.
+const maxRemarkBytes = 60 * 16000 * 2
+
+// voiceTextHandler turns what the user said on a call into text with the
+// server's own recognition (docker/voice/server.py). The body is the remark
+// as 16 kHz mono 16-bit samples. A server without the voice service answers
+// 503 and the app goes by the phone's recognition.
+func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
+	remark, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRemarkBytes))
+	if err != nil || len(remark) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_remark", "the remark is empty or longer than a minute")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	// A look at a remark still being said gives way to a finished one.
+	path := "/text"
+	if r.URL.Query().Get("live") == "1" {
+		path += "?live=1"
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, voiceURL()+path, bytes.NewReader(remark))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	request.Header.Set("Content-Type", "application/octet-stream")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	defer response.Body.Close()
+	var heard struct {
+		Text string `json:"text"`
+	}
+	if response.StatusCode != http.StatusOK ||
+		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&heard) != nil {
+		// An older voice service only speaks (404): no ears here.
+		status, code := http.StatusBadGateway, "voice_failed"
+		if response.StatusCode == http.StatusNotFound {
+			status, code = http.StatusServiceUnavailable, "voice_unavailable"
+		}
+		writeError(w, status, code, "this server could not make out what was said")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": heard.Text}, "voice text")
+}

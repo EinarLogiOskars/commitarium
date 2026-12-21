@@ -106,3 +106,27 @@ pub fn hush() {
         }
     }
 }
+
+/// The sound of a remark, as Voice.swift recorded it.
+pub fn audio(finished: bool) -> Vec<u8> {
+    let Ok(voice) = voice() else {
+        return Vec::new();
+    };
+    // The data is the pool's until it is copied out.
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: `audio:` takes a BOOL and returns an NSData, whose bytes
+        // are copied before the pool lets it go.
+        unsafe {
+            let data: *mut AnyObject = msg_send![voice, audio: objc2::runtime::Bool::new(finished)];
+            if data.is_null() {
+                return Vec::new();
+            }
+            let bytes: *const u8 = msg_send![data, bytes];
+            let length: usize = msg_send![data, length];
+            if bytes.is_null() || length == 0 {
+                return Vec::new();
+            }
+            std::slice::from_raw_parts(bytes, length).to_vec()
+        }
+    })
+}

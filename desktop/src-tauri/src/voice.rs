@@ -67,6 +67,22 @@ pub fn voice_play(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     }
 }
 
+/// The sound of what the user said, for the server's own recognition (16 kHz,
+/// one channel, 16-bit): the oldest finished remark, once for each "closed"
+/// event, or with `finished` false the remark being said so far.
+#[tauri::command]
+pub fn voice_audio(finished: bool) -> tauri::ipc::Response {
+    #[cfg(target_os = "ios")]
+    {
+        tauri::ipc::Response::new(crate::voice_ios::audio(finished))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = finished;
+        tauri::ipc::Response::new(Vec::new())
+    }
+}
+
 /// Stops her mid-word and drops what she had yet to say.
 #[tauri::command]
 pub fn voice_hush() {

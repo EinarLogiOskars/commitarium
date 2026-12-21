@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../api/assistant";
 import {
   onVoice,
+  voiceAudio,
   voiceAvailable,
   voiceHush,
   voicePlay,
@@ -9,7 +10,7 @@ import {
   voiceStart,
   voiceStop,
 } from "../ipc";
-import { serverSpeech } from "../api/voice";
+import { serverSpeech, serverText } from "../api/voice";
 import { Reader, echoes } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
@@ -38,6 +39,17 @@ const INTERRUPTS = 2;
 const ECHO_MS = 1500;
 /** How many of her last sentences what is heard is held against. */
 const REMEMBERED = 12;
+
+/** How long the server may take to make out a finished remark, and one
+ * still being said. */
+const HEARING_MS = 8000;
+const LOOK_MS = 5000;
+/** How often a remark still being said is looked at by the server, and how
+ * many words it needs first. */
+const LOOK_EVERY_MS = 2500;
+const LOOK_FROM_WORDS = 4;
+
+const count = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
 /** What she says as a call connects, so the user hears the line is open. */
 const OPENING = "Hey, what's up?";
@@ -85,6 +97,26 @@ export function useCall(
   approveRef.current = approve;
   const sendRef = useRef(send);
   sendRef.current = send;
+  // The server's own recognition hears better than the phone's: each remark
+  // is made out there from its sound, and the phone's words only show while
+  // it is being said (and stand in when the server has no recognition).
+  const serverHearing = useRef(true);
+  // What the server made of each finished remark, in order.
+  const madeOut = useRef<Promise<string | null>[]>([]);
+  // Remarks are dealt with one after the other, as they were said.
+  const inTurn = useRef<Promise<void>>(Promise.resolve());
+  // The remark being said: its number, the phone's words for it, and the
+  // server's better wording of its first words.
+  const remark = useRef(0);
+  const phoneWords = useRef("");
+  const better = useRef({ text: "", words: 0 });
+  const calls = useRef(0);
+  const shown = () =>
+    better.current.text
+      ? [better.current.text, ...phoneWords.current.trim().split(/\s+/).slice(better.current.words)]
+          .join(" ")
+          .trim()
+      : phoneWords.current;
 
   useEffect(() => {
     if (canCall !== null) return;
@@ -144,6 +176,10 @@ export function useCall(
     setHearing("");
     speakingNow.current = false;
     closing.current = false;
+    calls.current += 1;
+    madeOut.current = [];
+    phoneWords.current = "";
+    better.current = { text: "", words: 0 };
     // Sentences still on their way belong to the call that ended.
     hushes.current += 1;
     coming.current = 0;
@@ -153,11 +189,10 @@ export function useCall(
   useEffect(() => {
     if (!on) return;
     const stop = onVoice((event) => {
-      const herOwn =
-        (event.kind === "hearing" || event.kind === "heard") &&
+      const herOwn = (text: string) =>
         (speakingNow.current || Date.now() - spokeAt.current < ECHO_MS) &&
-        echoes(event.text, said.current, speakingNow.current);
-      if (herOwn) return;
+        echoes(text, said.current, speakingNow.current);
+      if (event.kind === "hearing" && herOwn(event.text)) return;
       switch (event.kind) {
         case "started":
           setListening(true);
@@ -167,7 +202,8 @@ export function useCall(
         case "hearing":
           // Still talking: the call stays.
           closing.current = false;
-          setHearing(event.text);
+          phoneWords.current = event.text;
+          setHearing(shown());
           if (speakingNow.current && event.text.trim().split(/\s+/).length >= INTERRUPTS) {
             speakingNow.current = false;
             setSpeaking(false);
@@ -175,19 +211,46 @@ export function useCall(
             hush();
           }
           break;
-        case "heard":
-          setHearing("");
-          if (speakingNow.current) {
-            // A single word over her voice counts once it is a whole remark.
-            speakingNow.current = false;
-            setSpeaking(false);
-            talkedOver.current = turn.current;
-            hush();
-          }
-          void sendRef.current(event.text).catch(() => {
-            say(["That did not reach me. Say it again?"]);
+        case "closed": {
+          // The remark is over: the server starts on its sound at once,
+          // while the phone settles on its own wording.
+          remark.current += 1;
+          phoneWords.current = "";
+          better.current = { text: "", words: 0 };
+          madeOut.current.push(
+            voiceAudio(true)
+              .then(async (sound) => {
+                if (!serverHearing.current || !sound.length) return null;
+                const heard = await serverText(sound, HEARING_MS);
+                if (heard === "none") serverHearing.current = false;
+                return typeof heard === "object" ? heard.text : null;
+              })
+              .catch(() => null),
+          );
+          break;
+        }
+        case "heard": {
+          const made = madeOut.current.shift() ?? Promise.resolve(null);
+          const call = calls.current;
+          inTurn.current = inTurn.current.then(async () => {
+            // The server's wording, or the phone's when it has none.
+            const text = (await made) || event.text;
+            if (call !== calls.current) return;
+            if (!phoneWords.current) setHearing("");
+            if (!text || herOwn(text)) return;
+            if (speakingNow.current) {
+              // A single word over her voice counts once it is a whole remark.
+              speakingNow.current = false;
+              setSpeaking(false);
+              talkedOver.current = turn.current;
+              hush();
+            }
+            await sendRef.current(text).catch(() => {
+              say(["That did not reach me. Say it again?"]);
+            });
           });
           break;
+        }
         case "spoke":
           // A pause while the next sentence is recorded is not the end.
           if (coming.current > 0) break;
@@ -224,6 +287,33 @@ export function useCall(
       void stop.then((unlisten) => unlisten());
     };
   }, [on, over, say, hush]);
+
+  // While the user speaks, the server looks at the remark so far now and
+  // then, and its wording replaces the phone's on screen.
+  useEffect(() => {
+    if (!on) return;
+    let looking = false;
+    const timer = setInterval(() => {
+      if (looking || !serverHearing.current) return;
+      const words = count(phoneWords.current);
+      if (words < LOOK_FROM_WORDS || words === better.current.words) return;
+      const of = remark.current;
+      looking = true;
+      void voiceAudio(false)
+        .then((sound) => (sound.length ? serverText(sound, LOOK_MS, true) : "failed"))
+        .then((heard) => {
+          if (heard === "none") serverHearing.current = false;
+          if (typeof heard !== "object" || !heard.text || of !== remark.current) return;
+          better.current = { text: heard.text, words };
+          setHearing(shown());
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          looking = false;
+        });
+    }, LOOK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [on]);
 
   // Her reply, said as it is written and once more when it is whole.
   useEffect(() => {
@@ -283,6 +373,7 @@ export function useCall(
     if (on) return;
     setProblem(null);
     serverVoice.current = true;
+    serverHearing.current = true;
     // What she said before the call stays unsaid.
     const replies = conversation?.messages.filter((message) => message.role === "assistant") ?? [];
     lastReply.current = replies[replies.length - 1]?.id ?? null;

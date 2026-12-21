@@ -1357,9 +1357,13 @@ export const voiceSpeak = (text: string): Promise<void> => invoke("voice_speak",
 /** Plays a recorded sentence (audio bytes) after what is waiting. */
 export const voicePlay = (sound: Uint8Array): Promise<void> => invoke("voice_play", sound);
 export const voiceHush = (): Promise<void> => invoke("voice_hush");
+/** The sound of what the user said, for the server's recognition: the
+ * oldest finished remark (once per "closed"), or the one being said so far. */
+export const voiceAudio = (finished: boolean): Promise<Uint8Array> =>
+  invoke<ArrayBuffer>("voice_audio", { finished }).then((sound) => new Uint8Array(sound));
 /** What the phone's speech tells the call: a kind and its text. */
 export interface VoiceEvent {
-  kind: "started" | "hearing" | "heard" | "spoke" | "denied" | "failed" | "ended";
+  kind: "started" | "hearing" | "closed" | "heard" | "spoke" | "denied" | "failed" | "ended";
   text: string;
 }
 export const onVoice = (handler: (event: VoiceEvent) => void): Promise<UnlistenFn> =>

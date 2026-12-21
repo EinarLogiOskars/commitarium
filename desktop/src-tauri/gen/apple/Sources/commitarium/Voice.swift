@@ -44,6 +44,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private var request: SFSpeechAudioBufferRecognitionRequest?
     /// The remark being listened to.
     private var remark: Remark?
+    /// The sound of what the user says, for the server's own recognition.
+    private let recording = Recording()
     private var quiet: Timer?
     private var heard = ""
     /// When the last new word came, and when a voice last sounded.
@@ -245,6 +247,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
             // A voice sounding keeps a remark open; told at most ten times
             // a second.
             guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+            self?.recording.add(samples, count: Int(buffer.frameLength), rate: buffer.format.sampleRate)
             var sum: Float = 0
             for index in 0..<Int(buffer.frameLength) { sum += samples[index] * samples[index] }
             let level = (sum / Float(buffer.frameLength)).squareRoot()
@@ -257,6 +260,79 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         }
         engine.prepare()
         try engine.start()
+    }
+
+    /// The microphone's sound as the server's recognition takes it: 16 kHz,
+    /// one channel, 16-bit. It is written from the audio thread and read
+    /// from others, so everything goes through its lock.
+    private final class Recording {
+        private let lock = NSLock()
+        private var sound = Data()
+        /// A remark is being said: before that only the last moments are
+        /// kept, so its first word is not cut off.
+        private var open = false
+        private var finished: [Data] = []
+        private static let rate = 16000.0
+        private static let before = 2 * 16000 * 2
+        private static let longest = 60 * 16000 * 2
+
+        func add(_ samples: UnsafePointer<Float>, count: Int, rate: Double) {
+            // Each sample out is the mean of the samples in its stretch.
+            let step = max(rate / Self.rate, 1)
+            var out = [Int16]()
+            out.reserveCapacity(Int(Double(count) / step) + 1)
+            var from = 0.0
+            while Int(from) < count {
+                let end = min(Int(from + step), count)
+                var sum: Float = 0
+                for index in Int(from)..<max(end, Int(from) + 1) { sum += samples[index] }
+                let mean = sum / Float(max(end - Int(from), 1))
+                out.append(Int16(max(-1, min(1, mean)) * 32767))
+                from += step
+            }
+            lock.lock()
+            defer { lock.unlock() }
+            out.withUnsafeBufferPointer { sound.append(UnsafeBufferPointer(rebasing: $0[...])) }
+            let most = open ? Self.longest : Self.before
+            if sound.count > most { sound = sound.suffix(most) }
+        }
+
+        func begin() {
+            lock.lock()
+            open = true
+            lock.unlock()
+        }
+
+        /// The remark is over: its sound waits to be taken.
+        func close() {
+            lock.lock()
+            finished.append(sound)
+            sound = Data()
+            open = false
+            lock.unlock()
+        }
+
+        /// The oldest finished remark, taken; or the one being said, so far.
+        func take(finished done: Bool) -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            if !done { return open ? sound : Data() }
+            return finished.isEmpty ? Data() : finished.removeFirst()
+        }
+
+        func clear() {
+            lock.lock()
+            sound = Data()
+            finished = []
+            open = false
+            lock.unlock()
+        }
+    }
+
+    /// The sound of a remark for the server's recognition: the oldest
+    /// finished one (once per "closed"), or the one being said so far.
+    @objc func audio(_ finished: Bool) -> NSData {
+        recording.take(finished: finished) as NSData
     }
 
     /// One thing the user says, as recognition follows it.
@@ -299,6 +375,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                     if current {
                         self.misses = 0
                         if text != self.heard {
+                            if self.heard.isEmpty { self.recording.begin() }
                             self.heard = text
                             self.lastWord = Date()
                             self.say("hearing", text)
@@ -308,14 +385,20 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                         // The last word on what was said, often better than
                         // what it looked like on the way.
                         mine.done = true
-                        if current { self.listen() }
+                        if current {
+                            self.closed()
+                            self.listen()
+                        }
                         self.handOver(text)
                     }
                 } else if error != nil {
                     mine.done = true
                     if !current || !mine.text.isEmpty {
                         // Recognition gave up on it; what it had stands.
-                        if current { self.listen() }
+                        if current {
+                            self.closed()
+                            self.listen()
+                        }
                         self.handOver(mine.text)
                         return
                     }
@@ -357,6 +440,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         guard let closing = remark, !closing.done else { return }
         remark = nil
         closing.request?.endAudio()
+        closed()
         listen()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) {
             guard self.active, !closing.done else { return }
@@ -367,9 +451,16 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         }
     }
 
+    /// A remark is over: its sound is ready for the server's recognition,
+    /// which can start on it while the phone's settles. Each "closed" is
+    /// followed by one "heard", empty if the phone made nothing of it.
+    private func closed() {
+        recording.close()
+        say("closed")
+    }
+
     private func handOver(_ said: String) {
-        let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { say("heard", text) }
+        say("heard", said.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func quietDown() {
@@ -378,6 +469,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         remark?.done = true
         remark?.task?.cancel()
         remark = nil
+        recording.clear()
         request = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
