@@ -1723,6 +1723,7 @@ function VoiceSection() {
             <label htmlFor="voice-hearing">Recognition</label>
             <select
               id="voice-hearing"
+              className="voice-hearing"
               value={chosen}
               onChange={(e) =>
                 void save({
@@ -1738,7 +1739,7 @@ function VoiceSection() {
                 ...Object.keys(hearing.models).filter((model) => !(model in HEARING)),
               ].map((model) => (
                 <option key={model} value={model}>
-                  {HEARING[model] ? `${HEARING[model].name}: ${HEARING[model].note}` : model}
+                  {HEARING[model]?.name ?? model}
                 </option>
               ))}
             </select>
@@ -1750,7 +1751,8 @@ function VoiceSection() {
                 ? "It could not be downloaded; the standard one listens. Choose it again to retry."
                 : state === "absent"
                   ? "It is downloaded once, the first time it is used."
-                  : "Ready. A larger one hears better and takes longer and more memory."}
+                  : "Ready."}{" "}
+            {HEARING[chosen] && `${HEARING[chosen].name}: ${HEARING[chosen].note}.`}
           </p>
         </>
       )}

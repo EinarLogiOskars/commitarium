@@ -1689,6 +1689,11 @@ progress {
   position: relative;
   z-index: 1;
 }
+/* A choice in Settings never pushes the page wider than the screen. */
+.voice-hearing {
+  min-width: 0;
+  max-width: 100%;
+}
 .msg__tools {
   display: flex;
   gap: 2px;
