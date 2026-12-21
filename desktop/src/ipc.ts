@@ -1369,7 +1369,16 @@ export const voiceAudio = (finished: boolean): Promise<Uint8Array> =>
 /** What the phone's speech tells the call: a kind and its text. */
 export interface VoiceEvent {
   kind:
-    "started" | "hearing" | "closed" | "heard" | "level" | "spoke" | "denied" | "failed" | "ended";
+    | "started"
+    | "hearing"
+    | "closed"
+    | "heard"
+    | "level"
+    | "loud"
+    | "spoke"
+    | "denied"
+    | "failed"
+    | "ended";
   text: string;
 }
 export const onVoice = (handler: (event: VoiceEvent) => void): Promise<UnlistenFn> =>

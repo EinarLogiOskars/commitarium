@@ -5,6 +5,14 @@
  */
 export const herVoice = { level: 0, at: 0 };
 
+/** How loud the user's voice is over the room, the same way. */
+export const myVoice = { level: 0, at: 0 };
+
+export function heardMyVoice(level: number) {
+  myVoice.level = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
+  myVoice.at = performance.now();
+}
+
 export function heardHerVoice(level: number) {
   herVoice.level = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
   herVoice.at = performance.now();

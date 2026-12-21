@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onVoice, voiceAudio, voiceAvailable, voiceStart, voiceStop } from "../ipc";
 import { serverText } from "../api/voice";
+import { heardMyVoice } from "./level";
 
 /** How long the server may take to make out a remark. */
 const HEARING_MS = 8000;
@@ -60,6 +61,9 @@ export function useDictation(onText: (text: string) => void): Dictation {
     if (!on) return;
     const stop = onVoice((event) => {
       switch (event.kind) {
+        case "loud":
+          heardMyVoice(Number(event.text));
+          break;
         case "hearing":
           phoneWords.current = event.text;
           setHearing(event.text);

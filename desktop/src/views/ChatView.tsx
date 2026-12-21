@@ -28,6 +28,7 @@ import { ComposerBox } from "./Composer";
 import { useCall } from "../voice/useCall";
 import { useDictation } from "../voice/useDictation";
 import { MicButton } from "../voice/MicButton";
+import { DictationWave } from "../voice/DictationWave";
 import { useReadAloud } from "../voice/useReadAloud";
 import { MessageTools } from "../voice/MessageTools";
 import { CallBar } from "../voice/CallBar";
@@ -1465,6 +1466,7 @@ export function ChatView({
           textareaRef={composerRef}
           // What is being said shows after the draft until it lands in it.
           value={dictated ? (draft.trim() ? `${draft.trimEnd()} ${dictated}` : dictated) : draft}
+          backdrop={dictation.on ? <DictationWave /> : null}
           trailing={
             dictation.available && !calling ? (
               <MicButton dictation={dictation} disabled={sending} />
