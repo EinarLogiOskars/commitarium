@@ -112,6 +112,14 @@ export function useCall(
   const phoneWords = useRef("");
   const better = useRef({ text: "", words: 0 });
   const calls = useRef(0);
+  // The server's wording of the remark, begun at a lull in it.
+  const early = useRef<Promise<string | null> | null>(null);
+  const makeOut = useCallback(async (sound: Uint8Array) => {
+    if (!serverHearing.current || !sound.length) return null;
+    const heard = await serverText(sound, HEARING_MS);
+    if (heard === "none") serverHearing.current = false;
+    return typeof heard === "object" ? heard.text : null;
+  }, []);
   // Whether the remark being said began while she spoke or just after, and
   // the same for each finished remark, in order: her own voice heard back.
   const duringHers = useRef<"speaking" | "after" | null>(null);
@@ -185,6 +193,7 @@ export function useCall(
     closing.current = false;
     calls.current += 1;
     madeOut.current = [];
+    early.current = null;
     heardDuringHers.current = [];
     duringHers.current = null;
     phoneWords.current = "";
@@ -216,7 +225,9 @@ export function useCall(
           say([OPENING]);
           break;
         case "hearing":
-          // Still talking: the call stays.
+          // Still talking: the call stays, and what the server began on at
+          // a lull is no longer the whole remark.
+          early.current = null;
           closing.current = false;
           phoneWords.current = event.text;
           setHearing(shown());
@@ -227,24 +238,27 @@ export function useCall(
             hush();
           }
           break;
+        case "lull":
+          // A short silence that may be the end: the server starts on the
+          // remark's sound now. If nothing more is said, its wording is
+          // ready that much sooner when the remark closes.
+          if (serverHearing.current) {
+            early.current = voiceAudio(false)
+              .then(makeOut)
+              .catch(() => null);
+          }
+          break;
         case "closed": {
-          // The remark is over: the server starts on its sound at once,
-          // while the phone settles on its own wording.
+          // The remark is over: the server's wording is what was begun at
+          // the lull, or begun now, while the phone settles on its own.
           remark.current += 1;
           phoneWords.current = "";
           better.current = { text: "", words: 0 };
           heardDuringHers.current.push(duringHers.current);
           duringHers.current = null;
-          madeOut.current.push(
-            voiceAudio(true)
-              .then(async (sound) => {
-                if (!serverHearing.current || !sound.length) return null;
-                const heard = await serverText(sound, HEARING_MS);
-                if (heard === "none") serverHearing.current = false;
-                return typeof heard === "object" ? heard.text : null;
-              })
-              .catch(() => null),
-          );
+          const whole = voiceAudio(true);
+          madeOut.current.push(early.current ?? whole.then(makeOut).catch(() => null));
+          early.current = null;
           break;
         }
         case "heard": {
@@ -308,7 +322,7 @@ export function useCall(
       wanted = false;
       void stop.then((unlisten) => unlisten());
     };
-  }, [on, over, say, hush]);
+  }, [on, over, say, hush, makeOut]);
 
   // While the user speaks, the server looks at the remark so far now and
   // then, and its wording replaces the phone's on screen.

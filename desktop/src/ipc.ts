@@ -1375,6 +1375,7 @@ export interface VoiceEvent {
     | "heard"
     | "level"
     | "loud"
+    | "lull"
     | "spoke"
     | "denied"
     | "failed"

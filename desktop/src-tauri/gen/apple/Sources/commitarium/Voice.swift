@@ -33,7 +33,13 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     /// How long a silence ends what the user is saying. A silence is no
     /// sound of a voice and no new word: the words alone arrive in bursts,
     /// with gaps of their own in the middle of a sentence.
-    private static let pause: TimeInterval = 1.6
+    private static let pause: TimeInterval = 1.3
+    /// A shorter silence, which may or may not be the end: told as "lull",
+    /// so the server can start on the remark's sound while the rest of the
+    /// pause runs, and its wording is there sooner when the remark does end.
+    private static let lull: TimeInterval = 0.5
+    /// The words a lull was last told for, so each is told once.
+    private var lullAt = ""
     /// With no new word for this long a remark is over whatever the sound,
     /// so a noisy room cannot hold it open.
     private static let longest: TimeInterval = 4
@@ -302,7 +308,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         center.addObserver(self, selector: #selector(rerouted(_:)),
                            name: .AVAudioEngineConfigurationChange, object: engine)
         listen()
-        quiet = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        quiet = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.checkForSilence()
         }
         say("started")
@@ -515,8 +521,13 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         // out than a whole remark, so it is given longer.
         let alone = !heard.trimmingCharacters(in: .whitespaces).contains(" ")
         let pause = alone ? Self.pauseAlone : Self.pause
-        if min(sinceWord, now.timeIntervalSince(lastSound)) >= pause || sinceWord >= Self.longest {
+        let silence = min(sinceWord, now.timeIntervalSince(lastSound))
+        if silence >= pause || sinceWord >= Self.longest {
+            lullAt = ""
             finish()
+        } else if silence >= Self.lull, lullAt != heard {
+            lullAt = heard
+            say("lull")
         }
     }
 

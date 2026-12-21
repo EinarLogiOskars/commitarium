@@ -177,6 +177,9 @@ func (service *Service) launchTurn(
 	if stored.Title == "" {
 		stored.Title = titleFrom(stored.Messages)
 	}
+	// How long she takes to start answering is felt most on a call, so what
+	// a turn spends before the worker has it is told in the log.
+	began := time.Now()
 	if fresh {
 		if err := service.prepareWorkspace(ctx, scope, workspaceID); err != nil {
 			return Conversation{}, err
@@ -184,15 +187,18 @@ func (service *Service) launchTurn(
 	} else {
 		service.refreshCheckout(ctx, scope, workspaceID)
 	}
+	checkedOut := time.Since(began)
 	siblings := service.syncSiblings(ctx, scope, workspaceID)
 	images, err := service.deliverAttachments(ctx, scope, workspaceID, attached)
 	if err != nil {
 		return Conversation{}, err
 	}
+	synced := time.Since(began)
 	state, err := service.config.Describer.Describe(ctx, scope)
 	if err != nil {
 		return Conversation{}, err
 	}
+	described := time.Since(began)
 	// Her memory leads the state, so a session sees only what changed in it
 	// and it is the last to give way when the state is cut.
 	service.migrateNotes(&stored)
@@ -298,6 +304,10 @@ func (service *Service) launchTurn(
 	if attempt.ProviderSessionID != "" {
 		stored.ProviderSessionID = attempt.ProviderSessionID
 	}
+	log.Printf("assistant turn %q handed to its worker after %d ms (checkout %d, siblings %d, state %d, rest %d)",
+		stored.AttemptID, time.Since(began).Milliseconds(), checkedOut.Milliseconds(),
+		(synced - checkedOut).Milliseconds(), (described - synced).Milliseconds(),
+		(time.Since(began) - described).Milliseconds())
 	service.followActivity(ctx, stored.idPart(), settings.Agent, attempt.AttemptReference)
 	return stored.Conversation, service.write(stored)
 }
