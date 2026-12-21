@@ -35,6 +35,8 @@ whisper = WhisperModel("/model/whisper", device="cpu", compute_type="int8")
 one_remark_at_a_time = threading.Lock()
 # Names the model would not guess; it leans towards words it was shown.
 KNOWN = "Mayka, Commitarium."
+# Her name as it is still heard at times: it sounds like all of these.
+HEARD_NAME = re.compile(r"\b(Myka|Micah|Maika|Mica)\b", re.IGNORECASE)
 
 
 def text_of(remark: bytes, wait: bool = True) -> str | None:
@@ -54,7 +56,7 @@ def text_of(remark: bytes, wait: bool = True) -> str | None:
             condition_on_previous_text=False,
             vad_filter=True,
         )
-        return " ".join(part.text.strip() for part in parts).strip()
+        return HEARD_NAME.sub("Mayka", " ".join(part.text.strip() for part in parts).strip())
     finally:
         one_remark_at_a_time.release()
 
