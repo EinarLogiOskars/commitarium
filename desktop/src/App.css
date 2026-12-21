@@ -1491,38 +1491,28 @@ progress {
   border-radius: 6px;
   background: var(--panel);
 }
-.call-bar__mark {
+.call-bar__graphic {
   flex: none;
-  width: 22px;
-  height: 22px;
-  fill: var(--blue);
-  transform-origin: center;
+  width: 112px;
+  height: 112px;
+  padding: 0;
+  border: 0;
+  background: none;
 }
-.call-bar--listening .call-bar__mark {
-  animation: call-listen 2.4s ease-in-out infinite;
+.call-graphic {
+  display: block;
+  width: 112px;
+  height: 112px;
 }
-.call-bar--thinking .call-bar__mark,
-.call-bar--starting .call-bar__mark {
-  animation: call-think 1.6s linear infinite;
-  opacity: 0.6;
-}
-.call-bar--speaking .call-bar__mark {
-  animation: call-speak 0.5s ease-in-out infinite alternate;
-}
-@keyframes call-listen {
-  50% {
-    transform: scale(0.82);
-  }
-}
-@keyframes call-think {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes call-speak {
-  to {
-    transform: scale(1.18);
-  }
+.call-bar__waiting {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  background: none;
+  color: var(--warn);
+  font-size: 13px;
 }
 .call-bar__text {
   display: flex;
@@ -1537,11 +1527,6 @@ progress {
 }
 .call-bar__end {
   flex: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .call-bar__mark {
-    animation: none !important;
-  }
 }
 /* The message box every composer shares (Composer.tsx): one line of +,
    text that grows up to six lines, and the return key. */

@@ -854,6 +854,18 @@ export function ChatView({
       }
     }
   }
+  // What waits for the user, for the call's picture: her cards not yet
+  // approved, and the questions of her latest reply.
+  const lastOfHers = conversation?.messages.filter((message) => message.role === "assistant").pop();
+  const waitingForUser =
+    (conversation?.actions?.filter((action) => action.status === "proposed" && !action.queued)
+      .length ?? 0) + (lastOfHers?.questions?.some((question) => !question.answer) ? 1 : 0);
+  const showWaiting = () => {
+    const cards = document.querySelectorAll(
+      ".assistant-action--proposed, .qcard:not(.qcard--answered):not(.qcard--stale)",
+    );
+    cards[cards.length - 1]?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
   const runningNow: RunningItem[] = [
     ...[...runningOrders].map(([id, order]) => ({
       key: id,
@@ -1392,7 +1404,14 @@ export function ChatView({
           </p>
         )}
         {call.problem && <p className="note composer__problem">{call.problem}</p>}
-        {calling && <CallBar call={call} />}
+        {calling && (
+          <CallBar
+            call={call}
+            running={runningNow.length}
+            waiting={waitingForUser}
+            onWaiting={showWaiting}
+          />
+        )}
         <ComposerBox
           textareaRef={composerRef}
           value={draft}

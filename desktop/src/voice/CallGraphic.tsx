@@ -1,0 +1,149 @@
+import { useEffect, useRef } from "react";
+import type { CallState } from "./useCall";
+
+// The call's picture: the logo's hexagon as the centre cell of a honeycomb.
+// In the centre a sphere of dots turns, swelling with her voice and drawing
+// in towards the user's; around it a cell lights for each thing she has
+// running, and amber for what waits for the user.
+
+/** Points spread evenly over a sphere. */
+const SPHERE = Array.from({ length: 140 }, (_, i) => {
+  const y = 1 - (2 * (i + 0.5)) / 140;
+  const ring = Math.sqrt(1 - y * y);
+  const a = i * Math.PI * (3 - Math.sqrt(5));
+  return [Math.cos(a) * ring, y, Math.sin(a) * ring] as const;
+});
+
+/** A voice's rise and fall, made up: the phone does not say how loud. */
+function voice(t: number): number {
+  const syllable = Math.max(0, Math.sin(t * 7.3) * 0.5 + Math.sin(t * 3.1) * 0.5);
+  return Math.min(1, syllable * (Math.sin(t * 0.9) > -0.35 ? 1.2 : 0));
+}
+
+function hexagon(x: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  x.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 6 + (i * Math.PI) / 3;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i) x.lineTo(px, py);
+    else x.moveTo(px, py);
+  }
+  x.closePath();
+}
+
+export function CallGraphic({
+  state,
+  heard,
+  running,
+  waiting,
+}: {
+  state: CallState;
+  /** What the user is saying: each new word draws the sphere in. */
+  heard: string;
+  /** How many things she has running, and how many wait for the user. */
+  running: number;
+  waiting: number;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const now = useRef({ state, running, waiting, word: 0 });
+  now.current.state = state;
+  now.current.running = running;
+  now.current.waiting = waiting;
+  useEffect(() => {
+    now.current.word = performance.now();
+  }, [heard]);
+
+  useEffect(() => {
+    const el = canvas.current;
+    const x = el?.getContext("2d");
+    if (!el || !x) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const size = el.clientWidth;
+    const scale = window.devicePixelRatio || 1;
+    el.width = size * scale;
+    el.height = size * scale;
+    x.setTransform(scale, 0, 0, scale, 0, 0);
+    const colour = (name: string) =>
+      getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
+    let ease = 0;
+    let spin = 0;
+    let frame = 0;
+    const draw = (ms: number) => {
+      const t = still ? 2 : ms / 1000;
+      const { state, running, waiting, word } = now.current;
+      const blue = colour("--blue");
+      const amber = colour("--warn");
+      const line = colour("--muted");
+      const speaking = state === "speaking";
+      const cx = size / 2;
+      const cy = size / 2;
+      const R = size * 0.19;
+      const apart = R * Math.sqrt(3) * 1.06;
+      x.clearRect(0, 0, size, size);
+      // The cells around: what waits for the user first, then what runs.
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const px = cx + Math.cos(a) * apart;
+        const py = cy + Math.sin(a) * apart;
+        const waits = i < waiting;
+        const runs = !waits && i < waiting + running;
+        const beat = 0.5 + 0.5 * Math.sin(t * 3 + i);
+        x.globalAlpha = waits || runs ? 1 : 0.18;
+        x.strokeStyle = waits ? amber : runs ? blue : line;
+        x.lineWidth = waits || runs ? 2 : 1;
+        hexagon(x, px, py, R * 0.92);
+        x.stroke();
+        if (waits || runs) {
+          x.globalAlpha = waits ? 0.25 + 0.35 * beat : 0.1 + 0.2 * beat;
+          x.fillStyle = waits ? amber : blue;
+          x.fill();
+        }
+      }
+      x.globalAlpha = 1;
+      // The centre cell and its sphere.
+      const level = speaking
+        ? voice(t)
+        : state === "listening"
+          ? Math.max(0, 1 - (ms - word) / 500)
+          : 0;
+      ease += (level - ease) * 0.2;
+      const thinking = state === "thinking" || state === "starting";
+      spin += still ? 0 : thinking ? 0.035 : 0.008 + ease * 0.02;
+      x.strokeStyle = blue;
+      x.lineWidth = 2.5;
+      if (thinking) {
+        x.setLineDash([8, 6]);
+        x.lineDashOffset = -t * 22;
+      }
+      hexagon(x, cx, cy, R * 0.92);
+      x.stroke();
+      x.setLineDash([]);
+      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.6 + ease * 0.1);
+      x.save();
+      hexagon(x, cx, cy, R * 0.86);
+      x.clip();
+      x.fillStyle = blue;
+      for (const [px, py, pz] of SPHERE) {
+        // Turned about the upright axis, tilted a little towards the viewer.
+        const sx = px * Math.cos(spin) + pz * Math.sin(spin);
+        const sz = -px * Math.sin(spin) + pz * Math.cos(spin);
+        const ty = py * 0.94 - sz * 0.34;
+        const depth = (py * 0.34 + sz * 0.94 + 1) / 2;
+        // Her voice runs over the sphere as a wave from pole to pole.
+        const wave = speaking ? 1 + ease * 0.22 * Math.sin(py * 5 - t * 10) : 1;
+        x.globalAlpha = 0.18 + depth * 0.82;
+        x.beginPath();
+        x.arc(cx + sx * r * wave, cy + ty * r * wave, size * (0.0035 + depth * 0.006), 0, 7);
+        x.fill();
+      }
+      x.restore();
+      x.globalAlpha = 1;
+      if (!still) frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return <canvas ref={canvas} className="call-graphic" aria-hidden="true" />;
+}
