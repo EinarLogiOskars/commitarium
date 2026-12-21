@@ -3,7 +3,7 @@ import { fetch } from "@tauri-apps/plugin-http";
 import { COORDINATOR_BASE, coordinatorAuth } from "./client";
 
 /** How long the server's voice may take over one sentence. */
-const PATIENCE_MS = 8000;
+const PATIENCE_MS = 12000;
 
 /**
  * A sentence in the server's own voice, as audio. "none" when the server has

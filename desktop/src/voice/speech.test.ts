@@ -92,6 +92,7 @@ describe("echoes", () => {
     expect(echoes("tell me a bit more about", said, true)).toBe(true);
     expect(echoes("or I didn't quite catch that", said, true)).toBe(true);
     expect(echoes("tell me a big more about what you'd like", said, true)).toBe(true);
+    expect(echoes("Names", ["Tell me if someone's name should change."], true)).toBe(true);
   });
 
   it("lets the user's own words through", () => {

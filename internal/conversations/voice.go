@@ -27,6 +27,7 @@ const callManners = `The user is on a voice call with you: they said this aloud,
 - Be brief by default, a few sentences, and let them ask for more. Give a real answer though: for a plan, a report or an explanation, say what it does and why, the steps in order and what you need from them, so they could decide without opening the chat. If they ask for all of it, say all of it, still as speech.
 - Anything long or exact that you write (a plan, a file, a list of changes) still goes where it always does; tell them what it holds rather than reading its formatting.
 - Before work that takes a while, say in a sentence what you are about to do, so they are not left in silence, and say so before you start work for them, since a word can be misheard. If what you heard makes no sense, ask rather than guess.
+- Ask what you need to know aloud, one question at a time, and take the answer they say. Leave question cards out on a call: they cannot see or tap one while talking.
 - You can do everything you can in the written chat. What needs their approval still needs it on the screen; say that it is waiting there.`
 
 // userSays opens the user's words in a turn's prompt.

@@ -93,6 +93,10 @@ export function useCall(
   const handOver = useRef<Promise<void>>(Promise.resolve());
   const hushes = useRef(0);
   const serverVoice = useRef(true);
+  // The server's voice records one sentence at a time, so they are asked for
+  // one after the other: asked for together, the later ones would wait
+  // behind the earlier, run out of patience and fall to the phone's voice.
+  const recording = useRef<Promise<unknown>>(Promise.resolve());
   // Sentences on their way to the phone: she is not done while any is.
   const coming = useRef(0);
   const say = useCallback((sentences: string[]) => {
@@ -101,8 +105,12 @@ export function useCall(
     setSpeaking(true);
     said.current = [...said.current, ...sentences].slice(-REMEMBERED);
     for (const sentence of sentences) {
-      const sound = serverVoice.current ? serverSpeech(sentence) : Promise.resolve("none" as const);
       const hushed = hushes.current;
+      const sound = recording.current.then(() => {
+        if (hushed !== hushes.current) return "failed" as const;
+        return serverVoice.current ? serverSpeech(sentence) : ("none" as const);
+      });
+      recording.current = sound;
       coming.current += 1;
       handOver.current = handOver.current.then(async () => {
         const recorded = await sound;

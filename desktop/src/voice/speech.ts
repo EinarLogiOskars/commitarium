@@ -127,6 +127,8 @@ const words = (text: string): string[] =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s']/gu, " ")
     .split(/\s+/)
+    // "names" heard for her "name's" is still her word.
+    .map((word) => (word.length > 3 ? word.replace(/'s$|s$/, "") : word))
     .filter(Boolean);
 
 /**

@@ -230,6 +230,10 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         let input = engine.inputNode
         input.removeTap(onBus: 0)
         var told = Date.distantPast
+        // How loud the room is with nobody talking: it follows the quietest
+        // moments at once and creeps up otherwise, so a voice kept low in a
+        // quiet room and a normal one in a loud room both stand out from it.
+        var room: Float = Self.voiceLevel
         input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self] buffer, _ in
             self?.request?.append(buffer)
             // A voice sounding keeps a remark open; told at most ten times
@@ -239,7 +243,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
             for index in 0..<Int(buffer.frameLength) { sum += samples[index] * samples[index] }
             let level = (sum / Float(buffer.frameLength)).squareRoot()
             let now = Date()
-            if level > Self.voiceLevel, now.timeIntervalSince(told) > 0.1 {
+            room = min(max(level, 0.0005), room * 1.002)
+            if level > max(room * 3, 0.003), now.timeIntervalSince(told) > 0.1 {
                 told = now
                 DispatchQueue.main.async { self?.lastSound = now }
             }
