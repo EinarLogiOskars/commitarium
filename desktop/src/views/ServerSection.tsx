@@ -1731,7 +1731,12 @@ function VoiceSection() {
                 })
               }
             >
-              {Object.keys(hearing.models).map((model) => (
+              {/* Smallest first, as listed above; a model this app does not
+                  know yet comes last, under its own name. */}
+              {[
+                ...Object.keys(HEARING).filter((model) => model in hearing.models),
+                ...Object.keys(hearing.models).filter((model) => !(model in HEARING)),
+              ].map((model) => (
                 <option key={model} value={model}>
                   {HEARING[model] ? `${HEARING[model].name}: ${HEARING[model].note}` : model}
                 </option>
