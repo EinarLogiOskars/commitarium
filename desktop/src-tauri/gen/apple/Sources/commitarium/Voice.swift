@@ -30,6 +30,10 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     /// With no new word for this long a remark is over whatever the sound,
     /// so a noisy room cannot hold it open.
     private static let longest: TimeInterval = 4
+    /// The pause that ends a remark of a single word.
+    private static let pauseAlone: TimeInterval = 2.4
+    /// How long recognition may take to settle on a finished remark.
+    private static let settle: TimeInterval = 1.2
     /// How loud the microphone is when someone speaks, of a full signal 1.
     private static let voiceLevel: Float = 0.02
 
@@ -38,7 +42,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private let synthesizer = AVSpeechSynthesizer()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
+    /// The remark being listened to.
+    private var remark: Remark?
     private var quiet: Timer?
     private var heard = ""
     /// When the last new word came, and when a voice last sounded.
@@ -49,9 +54,6 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     /// (the phone may ask for the microphone first), and a call hung up in
     /// the meantime must not begin.
     private var wanted = false
-    /// Counts the rounds of listening, so a late answer to an earlier round
-    /// is left alone.
-    private var round = 0
     /// What she has yet to say, in order: words for the phone's own voice,
     /// or a recording of a sentence from the server's voice.
     private enum Line {
@@ -257,10 +259,24 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         try engine.start()
     }
 
+    /// One thing the user says, as recognition follows it.
+    private final class Remark {
+        var text = ""
+        /// Handed over, or given up: nothing more comes of it.
+        var done = false
+        var task: SFSpeechRecognitionTask?
+        var request: SFSpeechAudioBufferRecognitionRequest?
+    }
+
     /// Starts a round of listening: one thing the user says.
     private func listen() {
         guard let recognizer else { return }
-        task?.cancel()
+        // A round begun anew (the microphone changed, recognition failed)
+        // drops the one before; a finished one is closed by finish().
+        if let open = remark, !open.done {
+            open.done = true
+            open.task?.cancel()
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
@@ -268,27 +284,39 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         request.contextualStrings = [Self.name]
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
         if #available(iOS 16.0, *) { request.addsPunctuation = true }
+        let mine = Remark()
+        mine.request = request
+        remark = mine
         self.request = request
         heard = ""
-        round += 1
-        let mine = round
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        mine.task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
-                guard let self, self.active, mine == self.round else { return }
+                guard let self, self.active, !mine.done else { return }
+                let current = mine === self.remark
                 if let result {
-                    self.misses = 0
                     let text = result.bestTranscription.formattedString
-                    if text != self.heard {
-                        self.heard = text
-                        self.lastWord = Date()
-                        self.say("hearing", text)
+                    mine.text = text
+                    if current {
+                        self.misses = 0
+                        if text != self.heard {
+                            self.heard = text
+                            self.lastWord = Date()
+                            self.say("hearing", text)
+                        }
                     }
-                    if result.isFinal { self.finish() }
+                    if result.isFinal {
+                        // The last word on what was said, often better than
+                        // what it looked like on the way.
+                        mine.done = true
+                        if current { self.listen() }
+                        self.handOver(text)
+                    }
                 } else if error != nil {
-                    // Recognition gives up on a long silence; that is not
-                    // the end of the call.
-                    if !self.heard.isEmpty {
-                        self.finish()
+                    mine.done = true
+                    if !current || !mine.text.isEmpty {
+                        // Recognition gave up on it; what it had stands.
+                        if current { self.listen() }
+                        self.handOver(mine.text)
                         return
                     }
                     // Only errors on each other's heels mean recognition
@@ -301,7 +329,7 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                         return
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        if self.active, mine == self.round { self.listen() }
+                        if self.active, mine === self.remark { self.listen() }
                     }
                 }
             }
@@ -312,25 +340,45 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         guard active, !heard.isEmpty else { return }
         let now = Date()
         let sinceWord = now.timeIntervalSince(lastWord)
-        if min(sinceWord, now.timeIntervalSince(lastSound)) >= Self.pause || sinceWord >= Self.longest {
+        // A single word is more often the start of a sentence not yet made
+        // out than a whole remark, so it is given longer.
+        let alone = !heard.trimmingCharacters(in: .whitespaces).contains(" ")
+        let pause = alone ? Self.pauseAlone : Self.pause
+        if min(sinceWord, now.timeIntervalSince(lastSound)) >= pause || sinceWord >= Self.longest {
             finish()
         }
     }
 
-    /// The user stopped talking: hand over what they said and listen again.
+    /// The user stopped talking. Their remark is closed, and recognition
+    /// goes over the whole of it once more: what it settles on is handed
+    /// over, which is often not what it showed while they spoke. Listening
+    /// for the next remark starts at once, so nothing said meanwhile is lost.
     private func finish() {
-        let text = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let closing = remark, !closing.done else { return }
+        remark = nil
+        closing.request?.endAudio()
         listen()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) {
+            guard self.active, !closing.done else { return }
+            // It did not settle in time: what was shown stands.
+            closing.done = true
+            closing.task?.cancel()
+            self.handOver(closing.text)
+        }
+    }
+
+    private func handOver(_ said: String) {
+        let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { say("heard", text) }
     }
 
     private func quietDown() {
         UIApplication.shared.isIdleTimerDisabled = false
         quiet?.invalidate()
-        task?.cancel()
-        task = nil
+        remark?.done = true
+        remark?.task?.cancel()
+        remark = nil
         request = nil
-        round += 1
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         silence()
