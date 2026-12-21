@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../api/assistant";
-import { onVoice, voiceAvailable, voiceHush, voicePlay, voiceSpeak, voiceStart, voiceStop } from "../ipc";
+import {
+  onVoice,
+  voiceAvailable,
+  voiceHush,
+  voicePlay,
+  voiceSpeak,
+  voiceStart,
+  voiceStop,
+} from "../ipc";
 import { serverSpeech } from "../api/voice";
 import { Reader, echoes } from "./speech";
 
@@ -205,7 +213,9 @@ export function useCall(
       const reply = conversation.activity?.reply ?? "";
       // Unchanged since the last look: she has turned to work, and her last
       // sentence is whole.
-      say(reply === snapshot.current ? reader.current.settled() : reader.current.next(reply, false));
+      say(
+        reply === snapshot.current ? reader.current.settled() : reader.current.next(reply, false),
+      );
       snapshot.current = reply;
       return;
     }
@@ -213,7 +223,9 @@ export function useCall(
     const failure = conversation.failure?.message_id ?? null;
     if (failure && failure !== failed.current) {
       failed.current = failure;
-      say(["Something went wrong on my side, and I could not answer. The chat shows what happened."]);
+      say([
+        "Something went wrong on my side, and I could not answer. The chat shows what happened.",
+      ]);
     }
     if (last && last !== lastReply.current) {
       lastReply.current = last;

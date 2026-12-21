@@ -3,9 +3,9 @@ import { Reader, clauses, echoes, speakable } from "./speech";
 
 describe("speakable", () => {
   it("takes out what a voice would stumble on", () => {
-    expect(speakable("## Plan\n- **First**, see [the page](https://x.test/a).\n- Then `run` it.")).toBe(
-      "Plan First, see the page. Then run it.",
-    );
+    expect(
+      speakable("## Plan\n- **First**, see [the page](https://x.test/a).\n- Then `run` it."),
+    ).toBe("Plan First, see the page. Then run it.");
     expect(speakable("Here:\n```\nlet a = 1;\n```\nDone.")).toBe("Here: Done.");
     expect(speakable("See https://example.com/x for more")).toBe("See a link for more");
   });
@@ -16,7 +16,9 @@ describe("Reader", () => {
     const reader = new Reader();
     expect(reader.next("I'll look", false)).toEqual([]);
     expect(reader.next("I'll look at it. The bui", false)).toEqual(["I'll look at it."]);
-    expect(reader.next("I'll look at it. The build passed. Nex", false)).toEqual(["The build passed."]);
+    expect(reader.next("I'll look at it. The build passed. Nex", false)).toEqual([
+      "The build passed.",
+    ]);
     expect(reader.next("I'll look at it. The build passed. Next is the login page", true)).toEqual([
       "Next is the login page",
     ]);
@@ -38,7 +40,10 @@ describe("Reader", () => {
     const reader = new Reader();
     expect(reader.next("It passed. All of the checks are green now. ", false)).toHaveLength(2);
     expect(
-      reader.next("Let me check.\n\nIt passed. All of the checks are green now. Shall I merge it?", true),
+      reader.next(
+        "Let me check.\n\nIt passed. All of the checks are green now. Shall I merge it?",
+        true,
+      ),
     ).toEqual(["Shall I merge it?"]);
   });
 
@@ -47,9 +52,14 @@ describe("Reader", () => {
     expect(reader.next("Sure. Let me check the deploy logs.", false)).toEqual(["Sure."]);
     expect(reader.settled()).toEqual(["Let me check the deploy logs."]);
     expect(reader.settled()).toEqual([]);
-    expect(reader.next("The deploy failed on a missing key. ", false)).toEqual(["The deploy failed on a missing key."]);
+    expect(reader.next("The deploy failed on a missing key. ", false)).toEqual([
+      "The deploy failed on a missing key.",
+    ]);
     expect(
-      reader.next("Sure. Let me check the deploy logs.\n\nThe deploy failed on a missing key. Shall I add it?", true),
+      reader.next(
+        "Sure. Let me check the deploy logs.\n\nThe deploy failed on a missing key. Shall I add it?",
+        true,
+      ),
     ).toEqual(["Shall I add it?"]);
   });
 
@@ -72,7 +82,10 @@ describe("Reader", () => {
 });
 
 describe("echoes", () => {
-  const said = ["Sorry, I didn't quite catch that.", "Tell me a bit more about what you'd like it to do."];
+  const said = [
+    "Sorry, I didn't quite catch that.",
+    "Tell me a bit more about what you'd like it to do.",
+  ];
 
   it("knows her own words coming back while she speaks", () => {
     expect(echoes("Sorry, I", said, true)).toBe(true);
@@ -97,7 +110,9 @@ describe("echoes", () => {
 
 describe("clauses", () => {
   it("leaves an ordinary sentence whole", () => {
-    expect(clauses("The build passed, and I merged it.")).toEqual(["The build passed, and I merged it."]);
+    expect(clauses("The build passed, and I merged it.")).toEqual([
+      "The build passed, and I merged it.",
+    ]);
   });
 
   it("says a long sentence in parts, none of them short", () => {
