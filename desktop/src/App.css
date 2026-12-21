@@ -1678,11 +1678,11 @@ progress {
   --wave-strength: 1;
 }
 :root[data-theme="dark"] .composer-wave {
-  --wave-strength: 2.4;
+  --wave-strength: 3;
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] .composer-wave {
-    --wave-strength: 2.4;
+    --wave-strength: 3;
   }
 }
 .composer-box > :not(.composer-wave) {
