@@ -1508,7 +1508,9 @@ progress {
 .call-screen {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* Above everything a chat can sit in, the chat laid over an open app
+     (.app-chat--layered) included. */
+  z-index: 250;
   display: flex;
   flex-direction: column;
   align-items: center;
