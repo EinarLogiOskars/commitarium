@@ -74,12 +74,20 @@ def ready(name: str) -> bool:
     return name == BUILT_IN or os.path.exists(os.path.join(STORE, name, ".ready"))
 
 
-def fetch(name: str) -> None:
-    """Starts downloading a model on offer, unless it is here or on its way."""
-    if name not in OFFERED or ready(name):
+def fetch(name: str, again: bool = False) -> None:
+    """Starts downloading a model on offer, unless it is here or on its way.
+
+    One that could not be had is tried `again` only when the owner chooses
+    it once more, not with every remark of a call.
+    """
+    if name not in OFFERED:
         return
     with fetching_lock:
-        if fetching.get(name) == "downloading":
+        # Looked at under the lock: a download finishing just now must not
+        # be taken for one to start, which would delete what it brought.
+        if ready(name) or fetching.get(name) == "downloading":
+            return
+        if fetching.get(name) == "failed" and not again:
             return
         fetching[name] = "downloading"
 
@@ -88,8 +96,8 @@ def fetch(name: str) -> None:
         try:
             shutil.rmtree(target, ignore_errors=True)
             download_model(name, output_dir=target)
-            open(os.path.join(target, ".ready"), "w").close()
             with fetching_lock:
+                open(os.path.join(target, ".ready"), "w").close()
                 fetching.pop(name, None)
         except Exception:  # noqa: BLE001 - no network, no room, no such model
             shutil.rmtree(target, ignore_errors=True)
@@ -210,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
     def body(self) -> dict | None:
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 4 * MAX_TEXT:
+                return None
             body = json.loads(self.rfile.read(length))
             return body if isinstance(body, dict) else None
         except (ValueError, TypeError):
@@ -221,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/hearing":
             # The owner chose a model: have it here before the next call.
-            fetch(str((self.body() or {}).get("name", "")).strip())
+            fetch(str((self.body() or {}).get("name", "")).strip(), again=True)
             self.answer(200, "application/json", json.dumps(hearing()).encode())
             return
         if self.path != "/speech":

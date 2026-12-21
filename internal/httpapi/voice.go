@@ -202,7 +202,7 @@ func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	method, body := http.MethodGet, io.Reader(nil)
-	if r.Method == http.MethodPost {
+	if off, _ := api.voiceChoice(ctx); r.Method == http.MethodPost && !off {
 		_, hearing := api.voiceChoice(ctx)
 		payload, _ := json.Marshal(map[string]string{"name": hearing})
 		method, body = http.MethodPost, bytes.NewReader(payload)

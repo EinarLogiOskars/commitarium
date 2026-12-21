@@ -375,8 +375,10 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		}
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			reply.Questions = asked(turn.Questions)
-			reply.HangUp = turn.HangUp
+			// Only a reply to something said on a call can end the call or
+			// take a yes: no other turn was told what either means.
 			if heard := len(stored.Messages); heard > 0 && stored.Messages[heard-1].Role == "user" && stored.Messages[heard-1].Spoken {
+				reply.HangUp = turn.HangUp
 				reply.Approve = saidYesTo(stored.Actions, turn.Approve)
 			}
 		}

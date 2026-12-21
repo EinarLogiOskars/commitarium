@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/redact"
 )
 
 // A call is the chat with speech at both ends: what the user says arrives as
@@ -143,7 +144,7 @@ func (service *Service) SayAloud(attemptID, text string) (string, error) {
 	if len(live.said) >= maxSaid {
 		return "You have said enough for one turn; finish with your message.", nil
 	}
-	live.said = append(slices.Clone(live.said), text)
+	live.said = append(slices.Clone(live.said), redact.Secrets(text))
 	service.activity[stored.idPart()] = live
 	return "Said.", nil
 }
