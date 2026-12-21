@@ -400,7 +400,7 @@ func TestPushSendsToAPNs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"aps":        map[string]any{"alert": map[string]any{"title": "Needs you", "body": "A <plan> & a question"}, "sound": "default"},
+		"aps":        map[string]any{"alert": map[string]any{"title": "Needs you", "body": "A <plan> & a question"}, "sound": "default", "category": "work"},
 		"project_id": "p1", "feature_id": "f2",
 	}
 	if fmt.Sprint(payload) != fmt.Sprint(want) {
