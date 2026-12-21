@@ -1,3 +1,5 @@
+// The app's own fetch: the page's cannot reach the coordinator (see client.ts).
+import { fetch } from "@tauri-apps/plugin-http";
 import { COORDINATOR_BASE, coordinatorAuth } from "./client";
 
 /** How long the server's voice may take over one sentence. */
