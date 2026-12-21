@@ -65,6 +65,9 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
     private var lines: [Line] = []
     private var saying = false
     private var player: AVAudioPlayer?
+    /// Tells how loud her recorded voice is as it plays, for the call's
+    /// picture.
+    private var meter: Timer?
     /// Rounds in a row that ended in an error with nothing heard.
     private var misses = 0
     private var lastMiss = Date.distantPast
@@ -151,8 +154,20 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
                 return
             }
             player.delegate = self
+            player.isMeteringEnabled = true
             self.player = player
-            if !player.play() { said() }
+            if !player.play() {
+                said()
+                return
+            }
+            meter?.invalidate()
+            meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                guard let self, let player = self.player else { return }
+                player.updateMeters()
+                // From quiet (-45 dB) to full, as 0 to 1.
+                let level = max(0, min(1, (player.averagePower(forChannel: 0) + 45) / 35))
+                self.say("level", String(format: "%.2f", level))
+            }
         }
     }
 
@@ -160,6 +175,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         guard saying else { return }
         saying = false
         player = nil
+        meter?.invalidate()
+        meter = nil
         sayNext()
     }
 
@@ -173,6 +190,8 @@ final class CommitariumVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlay
         saying = false
         player?.stop()
         player = nil
+        meter?.invalidate()
+        meter = nil
         synthesizer.stopSpeaking(at: .immediate)
     }
 

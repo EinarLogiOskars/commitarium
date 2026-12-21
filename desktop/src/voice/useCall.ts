@@ -11,6 +11,7 @@ import {
   voiceStop,
 } from "../ipc";
 import { serverSpeech, serverText } from "../api/voice";
+import { heardHerVoice } from "./level";
 import { Reader, echoes } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
@@ -189,6 +190,10 @@ export function useCall(
   useEffect(() => {
     if (!on) return;
     const stop = onVoice((event) => {
+      if (event.kind === "level") {
+        heardHerVoice(Number(event.text));
+        return;
+      }
       const herOwn = (text: string) =>
         (speakingNow.current || Date.now() - spokeAt.current < ECHO_MS) &&
         echoes(text, said.current, speakingNow.current);

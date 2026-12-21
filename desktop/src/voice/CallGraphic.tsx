@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { CallState } from "./useCall";
+import { herVoice } from "./level";
 
 // The call's picture: the logo's hexagon as the centre cell of a honeycomb.
 // In the centre a sphere of dots turns, swelling with her voice and drawing
@@ -14,7 +15,8 @@ const SPHERE = Array.from({ length: 140 }, (_, i) => {
   return [Math.cos(a) * ring, y, Math.sin(a) * ring] as const;
 });
 
-/** A voice's rise and fall, made up: the phone does not say how loud. */
+/** A voice's rise and fall, made up: for the phone's own voice, whose
+ * loudness the phone does not tell. */
 function voice(t: number): number {
   const syllable = Math.max(0, Math.sin(t * 7.3) * 0.5 + Math.sin(t * 3.1) * 0.5);
   return Math.min(1, syllable * (Math.sin(t * 0.9) > -0.35 ? 1.2 : 0));
@@ -84,7 +86,8 @@ export function CallGraphic({
       const speaking = state === "speaking";
       const cx = size / 2;
       const cy = size / 2;
-      const R = size * 0.19;
+      // Small enough that the outer cells' lines stay whole inside the edge.
+      const R = size * 0.18;
       const apart = R * Math.sqrt(3) * 1.06;
       x.clearRect(0, 0, size, size);
       // The cells around: what waits for the user first, then what runs.
@@ -121,12 +124,17 @@ export function CallGraphic({
       }
       x.globalAlpha = 1;
       // The centre cell and its sphere.
+      // Her recorded voice tells how loud it is; pushed up a little, since
+      // speech sits low on the scale.
+      const told = ms - herVoice.at < 250;
       const level = speaking
-        ? voice(t)
+        ? told
+          ? Math.min(1, herVoice.level * 1.4)
+          : voice(t)
         : state === "listening"
           ? Math.max(0, 1 - (ms - word) / 500)
           : 0;
-      ease += (level - ease) * 0.2;
+      ease += (level - ease) * (told ? 0.45 : 0.2);
       const thinking = state === "thinking" || state === "starting";
       spin += still ? 0 : thinking ? 0.035 : 0.008 + ease * 0.02;
       x.strokeStyle = blue;
@@ -138,7 +146,7 @@ export function CallGraphic({
       hexagon(x, cx, cy, R * 0.92);
       x.stroke();
       x.setLineDash([]);
-      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.6 + ease * 0.1);
+      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.56 + ease * 0.16);
       x.save();
       hexagon(x, cx, cy, R * 0.86);
       x.clip();
@@ -150,7 +158,7 @@ export function CallGraphic({
         const ty = py * 0.94 - sz * 0.34;
         const depth = (py * 0.34 + sz * 0.94 + 1) / 2;
         // Her voice runs over the sphere as a wave from pole to pole.
-        const wave = speaking ? 1 + ease * 0.22 * Math.sin(py * 5 - t * 10) : 1;
+        const wave = speaking ? 1 + ease * 0.24 * Math.sin(py * 5 - t * 10) : 1;
         x.globalAlpha = 0.18 + depth * 0.82;
         x.beginPath();
         x.arc(cx + sx * r * wave, cy + ty * r * wave, size * (0.0035 + depth * 0.006), 0, 7);
