@@ -1,0 +1,240 @@
+package httpapi
+
+import (
+	"errors"
+
+	"bytes"
+	"context"
+	"encoding/json"
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// On a call the app says Mayka's reply aloud, a sentence at a time. A server
+// may have a voice of its own (docker/voice.Dockerfile, the open Kokoro
+// model), which sounds far more natural than a phone's built-in one; the app
+// asks for each sentence here and falls back to the phone's voice when the
+// server has none.
+
+// defaultVoiceURL is where the voice service answers inside the stack.
+const defaultVoiceURL = "http://voice:8880"
+
+// maxSpokenText bounds one request: a sentence, or a few.
+const maxSpokenText = 2000
+
+// maxSpeechBytes bounds the audio handed back.
+const maxSpeechBytes = 32 << 20
+
+// voiceURL is the voice service's address; COMMITARIUM_VOICE_URL moves it.
+var voiceURL = func() string {
+	if value := strings.TrimRight(strings.TrimSpace(os.Getenv("COMMITARIUM_VOICE_URL")), "/"); value != "" {
+		return value
+	}
+	return defaultVoiceURL
+}
+
+type voiceChooser interface {
+	VoiceChoice(ctx context.Context) (off bool, hearing string)
+}
+
+// voiceChoice is what the user chose in Settings: the server's voice off,
+// and the recognition model it listens with (empty: the one it comes with).
+func (api *API) voiceChoice(ctx context.Context) (off bool, hearing string) {
+	if chooser, ok := api.conversations.(voiceChooser); ok {
+		return chooser.VoiceChoice(ctx)
+	}
+	return false, ""
+}
+
+// voiceChoiceHandler tells the server's host whether the user wants the
+// server's own voice: the host then fetches and runs the voice service, or
+// stops it (host/src/voice.rs).
+func (api *API) voiceChoiceHandler(w http.ResponseWriter, r *http.Request) {
+	off, hearing := api.voiceChoice(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"on": !off, "hearing": hearing}, "voice choice")
+}
+
+// voiceOff answers a request for the server's voice where the user turned it
+// off, as a server with none would: the app then uses the phone's.
+func (api *API) voiceOff(w http.ResponseWriter, r *http.Request) bool {
+	off, _ := api.voiceChoice(r.Context())
+	if off {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice is turned off")
+	}
+	return off
+}
+
+func (api *API) speechHandler(w http.ResponseWriter, r *http.Request) {
+	if api.voiceOff(w, r) {
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !decodeSingleJSON(w, r, &body) {
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" || len(text) > maxSpokenText {
+		writeError(w, http.StatusBadRequest, "invalid_text", "text is empty or too long to say at once")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	payload, _ := json.Marshal(map[string]string{"text": text})
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, voiceURL()+"/speech", bytes.NewReader(payload))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		// The server has a voice, and it could not say this one thing: the
+		// app says it with the phone's voice and keeps asking for the rest.
+		writeError(w, http.StatusBadGateway, "voice_failed", "this server's voice could not say that")
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.Copy(w, io.LimitReader(response.Body, maxSpeechBytes))
+}
+
+type sayerAloud interface {
+	SayAloud(attemptID, text string) (string, error)
+}
+
+// sayAloudHandler is Mayka's say tool: a sentence for the call her turn
+// answers, said while she goes on working. Only a turn token reaches it.
+func (api *API) sayAloudHandler(w http.ResponseWriter, r *http.Request) {
+	attemptID, ok := turnAttemptOf(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "this needs a turn's token")
+		return
+	}
+	sayer, ok := api.conversations.(sayerAloud)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "speaking is unavailable")
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !decodeSingleJSON(w, r, &body) {
+		return
+	}
+	result, err := sayer.SayAloud(attemptID, body.Text)
+	switch {
+	case errors.Is(err, conversations.ErrNotHerTurn):
+		writeError(w, http.StatusConflict, "not_running_turn", "this turn has ended")
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "invalid_say", err.Error())
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"result": result}, "say aloud")
+	}
+}
+
+// maxRemarkBytes bounds one remark: a minute at 16 kHz, two bytes a sample.
+const maxRemarkBytes = 60 * 16000 * 2
+
+// voiceTextHandler turns what the user said on a call into text with the
+// server's own recognition (docker/voice/server.py). The body is the remark
+// as 16 kHz mono 16-bit samples. A server without the voice service answers
+// 503 and the app goes by the phone's recognition.
+func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
+	off, hearing := api.voiceChoice(r.Context())
+	if off {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice is turned off")
+		return
+	}
+	remark, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRemarkBytes))
+	if err != nil || len(remark) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_remark", "the remark is empty or longer than a minute")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	// A look at a remark still being said gives way to a finished one.
+	path := "/text"
+	if r.URL.Query().Get("live") == "1" {
+		path += "?live=1"
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, voiceURL()+path, bytes.NewReader(remark))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	request.Header.Set("Content-Type", "application/octet-stream")
+	// The model the user chose; the voice service listens with its own
+	// until that one has been downloaded.
+	if hearing != "" {
+		request.Header.Set("X-Hearing", hearing)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	defer response.Body.Close()
+	var heard struct {
+		Text string `json:"text"`
+	}
+	if response.StatusCode != http.StatusOK ||
+		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&heard) != nil {
+		// An older voice service only speaks (404): no ears here.
+		status, code := http.StatusBadGateway, "voice_failed"
+		if response.StatusCode == http.StatusNotFound {
+			status, code = http.StatusServiceUnavailable, "voice_unavailable"
+		}
+		writeError(w, status, code, "this server could not make out what was said")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": heard.Text}, "voice text")
+}
+
+// hearingHandler tells which recognition models the server's voice service
+// has: the one it comes with, and for each on offer whether it is ready,
+// downloading, failed or absent. A POST first has the model chosen in
+// Settings fetched, so it is there before the next call rather than during
+// it. 503 where the server has no voice service.
+func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	method, body := http.MethodGet, io.Reader(nil)
+	if off, _ := api.voiceChoice(ctx); r.Method == http.MethodPost && !off {
+		_, hearing := api.voiceChoice(ctx)
+		payload, _ := json.Marshal(map[string]string{"name": hearing})
+		method, body = http.MethodPost, bytes.NewReader(payload)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, voiceURL()+"/hearing", body)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
+		return
+	}
+	defer response.Body.Close()
+	var hearing struct {
+		BuiltIn string            `json:"built_in"`
+		Loaded  *string           `json:"loaded"`
+		Models  map[string]string `json:"models"`
+	}
+	if response.StatusCode != http.StatusOK ||
+		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&hearing) != nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice service has one voice and one recognition")
+		return
+	}
+	writeJSON(w, http.StatusOK, hearing, "voice hearing")
+}

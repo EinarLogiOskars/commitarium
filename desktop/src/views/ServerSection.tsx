@@ -54,6 +54,7 @@ import {
   saveAssistantSettings,
   type AssistantSettings,
 } from "../api/assistant";
+import { serverHearing, type Hearing } from "../api/voice";
 import { Agents } from "./Agents";
 import { assistantGuidance, GUIDANCE, type AssistantGuidance } from "./setupGuidance";
 import { reloadAgents, useAgentList } from "./useAgents";
@@ -1641,6 +1642,130 @@ function DeployNewWorkSection() {
   );
 }
 
+// The recognition models on offer, as the server lists them (smallest
+// first), in the user's words.
+const HEARING: Record<string, { name: string; note: string }> = {
+  "tiny.en": { name: "Smallest", note: "fastest, mishears most; about 75 MB" },
+  "base.en": { name: "Small", note: "fast; about 150 MB" },
+  "small.en": { name: "Standard", note: "a good balance; about 500 MB" },
+  "medium.en": { name: "Large", note: "hears better, slower; about 1.5 GB" },
+  "large-v3-turbo": { name: "Larger", note: "hears very well; about 1.6 GB" },
+  "large-v3": { name: "Largest", note: "hears best, slowest without a graphics card; about 3 GB" },
+};
+
+/** The server's own voice: whether it speaks and listens on a call itself,
+ * and how strong a recognition model it listens with. Off until turned on:
+ * the server then downloads its voice service once. Kept with Mayka's
+ * settings, read afresh on saving so neither overwrites the other. */
+function VoiceSection() {
+  const [settings, setSettings] = useState<AssistantSettings | null>(null);
+  // The voice service's models; null while the server has no voice running.
+  const [hearing, setHearing] = useState<Hearing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getAssistantSettings()
+      .then(setSettings)
+      .catch((e) => setError(String(e)));
+    void serverHearing().then(setHearing);
+  }, []);
+
+  const on = settings?.voice === "on";
+  const chosen = settings?.hearing || hearing?.built_in || "";
+  const state = hearing?.models[chosen];
+  // Turned on and not here yet (the server is downloading it), or a model
+  // on its way: look again until it is here.
+  const arriving = on && (!hearing || state === "downloading");
+  useEffect(() => {
+    if (!arriving) return;
+    const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
+    return () => clearInterval(timer);
+  }, [arriving]);
+
+  const save = async (change: Pick<AssistantSettings, "voice" | "hearing">) => {
+    setError(null);
+    try {
+      const now = { ...(await getAssistantSettings()) };
+      delete now.voice;
+      delete now.hearing;
+      setSettings(await saveAssistantSettings({ ...now, ...change }));
+      // The chosen model is fetched now, not during the next call.
+      setHearing(await serverHearing(true));
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  if (!settings) return null;
+  return (
+    <section className="set__section">
+      <h3 className="set__heading">Voice</h3>
+      <p className="muted set__note">
+        On a call, and when you say a message, this server can speak with its own voice and listen
+        with its own recognition, which hears better than a phone&apos;s. Nothing you say leaves the
+        server. Turning it on downloads the voice once, about 2.5 GB. Turned off, the phone&apos;s
+        own voice and recognition are used.
+      </p>
+      {error && <div className="banner banner--error">{error}</div>}
+      <label className="set__row">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={(e) =>
+            void save({ voice: e.target.checked ? "on" : undefined, hearing: settings.hearing })
+          }
+        />
+        <span>Use this server&apos;s voice</span>
+      </label>
+      {on && !hearing && (
+        <p className="muted set__note" aria-live="polite">
+          Getting the voice ready: the server is downloading it, which can take several minutes.
+          Until then the phone&apos;s own voice is used.
+        </p>
+      )}
+      {on && hearing && (
+        <>
+          <div className="set__row">
+            <label htmlFor="voice-hearing">Recognition</label>
+            <select
+              id="voice-hearing"
+              className="voice-hearing"
+              value={chosen}
+              onChange={(e) =>
+                void save({
+                  voice: "on",
+                  hearing: e.target.value === hearing.built_in ? undefined : e.target.value,
+                })
+              }
+            >
+              {/* Smallest first, as listed above; a model this app does not
+                  know yet comes last, under its own name. */}
+              {[
+                ...Object.keys(HEARING).filter((model) => model in hearing.models),
+                ...Object.keys(hearing.models).filter((model) => !(model in HEARING)),
+              ].map((model) => (
+                <option key={model} value={model}>
+                  {HEARING[model]?.name ?? model}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="muted set__note" aria-live="polite">
+            {state === "downloading"
+              ? "Downloading it once. Until it is here, the standard one listens."
+              : state === "failed"
+                ? "It could not be downloaded; the standard one listens. Choose it again to retry."
+                : state === "absent"
+                  ? "It is downloaded once, the first time it is used."
+                  : "Ready."}{" "}
+            {HEARING[chosen] && `${HEARING[chosen].name}: ${HEARING[chosen].note}.`}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function DefaultPasswordSection() {
   const overview = usePublishing();
   const [password, setPassword] = useState("");
@@ -1924,6 +2049,7 @@ function ConnectedServer({
       </PerDomain>
       <DefaultPasswordSection key={server} />
       <DeployNewWorkSection key={`deploys-${server}`} />
+      <VoiceSection key={`voice-${server}`} />
 
       <section className="set__section">
         <h3 className="set__heading">Devices</h3>

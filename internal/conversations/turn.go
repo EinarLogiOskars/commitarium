@@ -64,6 +64,7 @@ func (service *Service) send(
 	ctx context.Context, stored record, settings Settings, message, key string, attachments []string,
 ) (Conversation, error) {
 	var err error
+	spoken := spokenIn(ctx)
 	if _, seen := stored.Keys[key]; seen {
 		return stored.Conversation, nil
 	}
@@ -83,7 +84,7 @@ func (service *Service) send(
 			stored.Keys[key] = "queued"
 			stored.Queued = append(stored.Queued, Message{
 				ID: fmt.Sprintf("queued_%s_%d", stored.idPart(), stored.Turn*100+len(stored.Queued)+1), Role: "user",
-				Text: message, Attachments: attachments, OccurredAt: service.now(),
+				Text: message, Attachments: attachments, Spoken: spoken, OccurredAt: service.now(),
 			})
 			stored.UpdatedAt = service.now()
 			return stored.Conversation, service.write(stored)
@@ -91,9 +92,9 @@ func (service *Service) send(
 	}
 	stored.Messages = append(stored.Messages, Message{
 		ID: messageID(stored, len(stored.Messages)), Role: "user", Text: message, Attachments: attachments,
-		OccurredAt: service.now(),
+		Spoken: spoken, OccurredAt: service.now(),
 	})
-	prompt := "The user says:\n" + withAttachments(message, attachments)
+	prompt := userSays(spoken) + withAttachments(message, attachments)
 	if stored.SignIn != nil && stored.LastTurn != nil {
 		// The turn kept for its agent's login is still unanswered: this one
 		// carries it along.
@@ -176,6 +177,9 @@ func (service *Service) launchTurn(
 	if stored.Title == "" {
 		stored.Title = titleFrom(stored.Messages)
 	}
+	// How long she takes to start answering is felt most on a call, so what
+	// a turn spends before the worker has it is told in the log.
+	began := time.Now()
 	if fresh {
 		if err := service.prepareWorkspace(ctx, scope, workspaceID); err != nil {
 			return Conversation{}, err
@@ -183,15 +187,18 @@ func (service *Service) launchTurn(
 	} else {
 		service.refreshCheckout(ctx, scope, workspaceID)
 	}
+	checkedOut := time.Since(began)
 	siblings := service.syncSiblings(ctx, scope, workspaceID)
 	images, err := service.deliverAttachments(ctx, scope, workspaceID, attached)
 	if err != nil {
 		return Conversation{}, err
 	}
+	synced := time.Since(began)
 	state, err := service.config.Describer.Describe(ctx, scope)
 	if err != nil {
 		return Conversation{}, err
 	}
+	described := time.Since(began)
 	// Her memory leads the state, so a session sees only what changed in it
 	// and it is the last to give way when the state is cut.
 	service.migrateNotes(&stored)
@@ -297,6 +304,10 @@ func (service *Service) launchTurn(
 	if attempt.ProviderSessionID != "" {
 		stored.ProviderSessionID = attempt.ProviderSessionID
 	}
+	log.Printf("assistant turn %q handed to its worker after %d ms (checkout %d, siblings %d, state %d, rest %d)",
+		stored.AttemptID, time.Since(began).Milliseconds(), checkedOut.Milliseconds(),
+		(synced - checkedOut).Milliseconds(), (described - synced).Milliseconds(),
+		(time.Since(began) - described).Milliseconds())
 	service.followActivity(ctx, stored.idPart(), settings.Agent, attempt.AttemptReference)
 	return stored.Conversation, service.write(stored)
 }
@@ -374,6 +385,12 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		}
 		if turn := attempt.Result.AssistantTurn; turn != nil {
 			reply.Questions = asked(turn.Questions)
+			// Only a reply to something said on a call can end the call or
+			// take a yes: no other turn was told what either means.
+			if heard := len(stored.Messages); heard > 0 && stored.Messages[heard-1].Role == "user" && stored.Messages[heard-1].Spoken {
+				reply.HangUp = turn.HangUp
+				reply.Approve = saidYesTo(stored.Actions, turn.Approve)
+			}
 		}
 		stored.Messages = append(stored.Messages, reply)
 		stored.linkActed(reply.ID)
@@ -845,6 +862,14 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 				// Raising her say handed the work back to her.
 				outcome = "dismissed before your say became Build everything; it no longer stands"
 			}
+		}
+		if outcome == "waiting for the user's approval" {
+			// What a call needs to take the user's spoken yes (voice.go).
+			outcome += " (card " + action.ID
+			if tapOnly(action) {
+				outcome += ", by a tap on the screen only"
+			}
+			outcome += ")"
 		}
 		line := fmt.Sprintf("- %s at %s: %s", actionName(action.AssistantAction),
 			action.UpdatedAt.UTC().Format("15:04 UTC"), outcome)

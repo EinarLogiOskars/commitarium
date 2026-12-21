@@ -22,3 +22,7 @@ services:
   claude-agent-template:
     build: !reset null
     image: ghcr.io/einarlogioskars/commitarium-claude-worker:${COMMITARIUM_IMAGE_TAG:-0.24.0}
+
+  voice:
+    build: !reset null
+    image: ghcr.io/einarlogioskars/commitarium-voice:${COMMITARIUM_IMAGE_TAG:-0.24.0}

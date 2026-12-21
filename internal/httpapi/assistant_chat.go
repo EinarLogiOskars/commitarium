@@ -219,6 +219,8 @@ func (api *API) getConversationHandler(w http.ResponseWriter, r *http.Request) {
 type conversationMessageRequest struct {
 	Message       string `json:"message"`
 	DeveloperMode *bool  `json:"developer_mode,omitempty"`
+	// Spoken marks a message said aloud on a call.
+	Spoken bool `json:"spoken,omitempty"`
 	// Attachments name the files attached to it, among the scope's
 	// documents (POST /api/v1/attachments/{scope}).
 	Attachments []string `json:"attachments,omitempty"`
@@ -252,10 +254,14 @@ func (api *API) sendConversationHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	var conversation conversations.Conversation
 	var err error
+	ctx := r.Context()
+	if body.Spoken {
+		ctx = conversations.Spoken(ctx)
+	}
 	if sender, ok := api.conversations.(attachedSender); ok && len(body.Attachments) > 0 {
-		conversation, err = sender.SendAttached(r.Context(), r.PathValue("scope"), body.Message, key, body.Attachments)
+		conversation, err = sender.SendAttached(ctx, r.PathValue("scope"), body.Message, key, body.Attachments)
 	} else {
-		conversation, err = api.conversations.Send(r.Context(), r.PathValue("scope"), body.Message, key)
+		conversation, err = api.conversations.Send(ctx, r.PathValue("scope"), body.Message, key)
 	}
 	if err != nil {
 		writeConversationError(w, err)

@@ -18,6 +18,7 @@
 		B73F8354DB1D53D35F7CCCDD /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F1667D2B11F1256F9952C85 /* Security.framework */; };
 		CB4E2519A5637D1F0E432D17 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8070FE530EDFC29DCD44CE27 /* QuartzCore.framework */; };
 		E4CCC656032856DB6ED403A7 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 3D96742EA0CCB35957D255AD /* main.mm */; };
+		EB3241B244DA044877F03921 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C486F08111DCBD3A5088DBCC /* Voice.swift */; };
 		FDFFE6A2275979D9BB34017F /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FB11C5B5B2C44188AAAA9537 /* MetalKit.framework */; };
 /* End PBXBuildFile section */
 
@@ -29,6 +30,7 @@
 		20D0296F81530A806B2BF62A /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		2471337FDCC1C5108FC7C520 /* handoff.rs */ = {isa = PBXFileReference; path = handoff.rs; sourceTree = "<group>"; };
 		3D96742EA0CCB35957D255AD /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		C486F08111DCBD3A5088DBCC /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		42E3921CDB17E4DE36E50CE9 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
 		44B1F3DCE1AFC6A85D118BD9 /* profiles.rs */ = {isa = PBXFileReference; path = profiles.rs; sourceTree = "<group>"; };
 		498D9B2C6EF1426547A3A0AF /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
@@ -143,6 +145,7 @@
 			isa = PBXGroup;
 			children = (
 				3D96742EA0CCB35957D255AD /* main.mm */,
+				C486F08111DCBD3A5088DBCC /* Voice.swift */,
 				8ECF5F01400F1856E0D3A5EB /* bindings */,
 			);
 			path = commitarium;
@@ -300,6 +303,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E4CCC656032856DB6ED403A7 /* main.mm in Sources */,
+				EB3241B244DA044877F03921 /* Voice.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

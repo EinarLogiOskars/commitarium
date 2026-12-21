@@ -79,5 +79,13 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Talk with Mayka on a call.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn what you say on a call into words for Mayka.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>

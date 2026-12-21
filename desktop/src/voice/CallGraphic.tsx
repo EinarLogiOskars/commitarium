@@ -1,0 +1,176 @@
+import { useEffect, useRef } from "react";
+import type { CallState } from "./useCall";
+import { herVoice } from "./level";
+
+// The call's picture: the logo's hexagon as the centre cell of a honeycomb.
+// In the centre a sphere of dots turns, swelling with her voice and drawing
+// in towards the user's; around it a cell lights for each thing she has
+// running, and amber for what waits for the user.
+
+/** Points spread evenly over a sphere. */
+const SPHERE = Array.from({ length: 140 }, (_, i) => {
+  const y = 1 - (2 * (i + 0.5)) / 140;
+  const ring = Math.sqrt(1 - y * y);
+  const a = i * Math.PI * (3 - Math.sqrt(5));
+  return [Math.cos(a) * ring, y, Math.sin(a) * ring] as const;
+});
+
+/** A voice's rise and fall, made up: for the phone's own voice, whose
+ * loudness the phone does not tell. */
+function voice(t: number): number {
+  const syllable = Math.max(0, Math.sin(t * 7.3) * 0.5 + Math.sin(t * 3.1) * 0.5);
+  return Math.min(1, syllable * (Math.sin(t * 0.9) > -0.35 ? 1.2 : 0));
+}
+
+function hexagon(x: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  x.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 6 + (i * Math.PI) / 3;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i) x.lineTo(px, py);
+    else x.moveTo(px, py);
+  }
+  x.closePath();
+}
+
+export function CallGraphic({
+  className = "call-graphic",
+  state,
+  heard,
+  running,
+  waiting,
+}: {
+  className?: string;
+  state: CallState;
+  /** What the user is saying: each new word draws the sphere in. */
+  heard: string;
+  /** How many things she has running, and how many wait for the user. */
+  running: number;
+  waiting: number;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const now = useRef({ state, running, waiting, word: 0 });
+  now.current.state = state;
+  now.current.running = running;
+  now.current.waiting = waiting;
+  useEffect(() => {
+    now.current.word = performance.now();
+  }, [heard]);
+
+  useEffect(() => {
+    const el = canvas.current;
+    const x = el?.getContext("2d");
+    if (!el || !x) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const size = el.clientWidth;
+    const scale = window.devicePixelRatio || 1;
+    el.width = size * scale;
+    el.height = size * scale;
+    x.setTransform(scale, 0, 0, scale, 0, 0);
+    const colour = (name: string) =>
+      getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
+    let ease = 0;
+    let spin = 0;
+    // How lit each cell is, and how amber: eased, so a settled decision's
+    // cell fades back rather than jumping.
+    const lit = [0, 0, 0, 0, 0, 0];
+    const amberness = [0, 0, 0, 0, 0, 0];
+    let frame = 0;
+    const draw = (ms: number) => {
+      const t = still ? 2 : ms / 1000;
+      const { state, running, waiting, word } = now.current;
+      const blue = colour("--blue");
+      const amber = colour("--warn");
+      const line = colour("--muted");
+      const speaking = state === "speaking";
+      const cx = size / 2;
+      const cy = size / 2;
+      // Small enough that the outer cells' lines stay whole inside the edge.
+      const R = size * 0.18;
+      const apart = R * Math.sqrt(3) * 1.06;
+      x.clearRect(0, 0, size, size);
+      // The cells around: what waits for the user first, then what runs.
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const px = cx + Math.cos(a) * apart;
+        const py = cy + Math.sin(a) * apart;
+        const waits = i < waiting;
+        const runs = !waits && i < waiting + running;
+        const pace = still ? 1 : 0.06;
+        lit[i] += ((waits || runs ? 1 : 0) - lit[i]) * pace;
+        amberness[i] += ((waits ? 1 : 0) - amberness[i]) * pace;
+        const beat = 0.5 + 0.5 * Math.sin(t * 3 + i);
+        hexagon(x, px, py, R * 0.92);
+        x.globalAlpha = 0.18 * (1 - lit[i]);
+        x.strokeStyle = line;
+        x.lineWidth = 1;
+        x.stroke();
+        // Blue under amber: as the amber fades, the blue of running work
+        // (or nothing) is what is left.
+        for (const [shade, much] of [
+          [blue, lit[i] * (1 - amberness[i])],
+          [amber, amberness[i]],
+        ] as const) {
+          if (much < 0.01) continue;
+          x.globalAlpha = much;
+          x.strokeStyle = shade;
+          x.lineWidth = 2;
+          x.stroke();
+          x.globalAlpha = much * (shade === amber ? 0.25 + 0.35 * beat : 0.1 + 0.2 * beat);
+          x.fillStyle = shade;
+          x.fill();
+        }
+      }
+      x.globalAlpha = 1;
+      // The centre cell and its sphere.
+      // Her recorded voice tells how loud it is; pushed up a little, since
+      // speech sits low on the scale.
+      const told = ms - herVoice.at < 250;
+      const level = speaking
+        ? told
+          ? Math.min(1, herVoice.level * 1.4)
+          : voice(t)
+        : state === "listening"
+          ? Math.max(0, 1 - (ms - word) / 500)
+          : 0;
+      ease += (level - ease) * (told ? 0.45 : 0.2);
+      const thinking = state === "thinking" || state === "starting";
+      spin += still ? 0 : thinking ? 0.035 : 0.008 + ease * 0.02;
+      x.strokeStyle = blue;
+      x.lineWidth = 2.5;
+      if (thinking) {
+        x.setLineDash([8, 6]);
+        x.lineDashOffset = -t * 22;
+      }
+      hexagon(x, cx, cy, R * 0.92);
+      x.stroke();
+      x.setLineDash([]);
+      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.56 + ease * 0.16);
+      x.save();
+      hexagon(x, cx, cy, R * 0.86);
+      x.clip();
+      x.fillStyle = blue;
+      for (const [px, py, pz] of SPHERE) {
+        // Turned about the upright axis, tilted a little towards the viewer.
+        const sx = px * Math.cos(spin) + pz * Math.sin(spin);
+        const sz = -px * Math.sin(spin) + pz * Math.cos(spin);
+        const ty = py * 0.94 - sz * 0.34;
+        const depth = (py * 0.34 + sz * 0.94 + 1) / 2;
+        // Her voice runs over the sphere as a wave from pole to pole.
+        const wave = speaking ? 1 + ease * 0.24 * Math.sin(py * 5 - t * 10) : 1;
+        x.globalAlpha = 0.18 + depth * 0.82;
+        x.beginPath();
+        x.arc(cx + sx * r * wave, cy + ty * r * wave, size * (0.0035 + depth * 0.006), 0, 7);
+        x.fill();
+      }
+      x.restore();
+      x.globalAlpha = 1;
+      if (!still) frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return <canvas ref={canvas} className={className} aria-hidden="true" />;
+}

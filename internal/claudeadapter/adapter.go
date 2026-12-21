@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -178,6 +179,12 @@ func (adapter *Adapter) launch(
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start Claude Code: %w", err)
+	}
+	// The prompt is an argument and nothing is ever written to Claude Code:
+	// with its input left open it waits three seconds for a prompt there
+	// before it starts on the turn.
+	if err := process.CloseInput(); err != nil {
+		log.Printf("close Claude Code's input for attempt %q: %v", request.AttemptID, err)
 	}
 	providerSession := newSession(
 		process,

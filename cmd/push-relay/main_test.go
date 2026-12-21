@@ -400,7 +400,7 @@ func TestPushSendsToAPNs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"aps":        map[string]any{"alert": map[string]any{"title": "Needs you", "body": "A <plan> & a question"}, "sound": "default"},
+		"aps":        map[string]any{"alert": map[string]any{"title": "Needs you", "body": "A <plan> & a question"}, "sound": "default", "category": "work"},
 		"project_id": "p1", "feature_id": "f2",
 	}
 	if fmt.Sprint(payload) != fmt.Sprint(want) {
@@ -417,7 +417,7 @@ func TestPushSendsDevelopmentBuildsToTheSandbox(t *testing.T) {
 	if len(f.apns.requests) != 0 || len(f.sandbox.requests) != 1 {
 		t.Fatalf("apns got %d requests, sandbox %d", len(f.apns.requests), len(f.sandbox.requests))
 	}
-	if f.sandbox.bodies[0] != `{"aps":{"alert":{"title":"Needs you"},"sound":"default"}}` {
+	if f.sandbox.bodies[0] != `{"aps":{"alert":{"title":"Needs you"},"category":"work","sound":"default"}}` {
 		t.Errorf("payload = %s", f.sandbox.bodies[0])
 	}
 }

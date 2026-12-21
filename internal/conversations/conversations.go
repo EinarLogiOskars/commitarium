@@ -123,8 +123,15 @@ type Settings struct {
 	MaxRunning int `json:"max_running,omitempty"`
 	// ManualDeploys turns off deploying new work on its own on a server
 	// (deploy_latest.go): its deployed apps then change only when asked.
-	ManualDeploys bool      `json:"manual_deploys,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ManualDeploys bool `json:"manual_deploys,omitempty"`
+	// Voice is "on" when the server speaks and listens itself on a call
+	// (its host then fetches and runs the voice service); otherwise calls
+	// use the phone's own voice and recognition.
+	Voice string `json:"voice,omitempty"`
+	// Hearing is the recognition model the server listens with (voice.go);
+	// empty is the one that comes with it.
+	Hearing   string    `json:"hearing,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // DefaultMaxEffort caps the assistant's efforts until the user chooses.
@@ -170,13 +177,21 @@ type Message struct {
 	Text string `json:"text"`
 	// Attachments name the scope's documents the user attached to it.
 	Attachments []string `json:"attachments,omitempty"`
+	// Spoken marks a user's message said aloud on a call (voice.go).
+	Spoken bool `json:"spoken,omitempty"`
 	// Outputs name the files a helper made, on the event that hands them
 	// back (task.go).
 	Outputs []string `json:"outputs,omitempty"`
 	// Questions are what an assistant's reply asks the user as cards
 	// (questions.go).
-	Questions  []Question `json:"questions,omitempty"`
-	OccurredAt time.Time  `json:"occurred_at"`
+	Questions []Question `json:"questions,omitempty"`
+	// HangUp ends the call an assistant's reply is heard on, once said: the
+	// user asked her to (voice.go).
+	HangUp bool `json:"hang_up,omitempty"`
+	// Approve are the cards the user said yes to aloud on a call, for the
+	// app to approve as a tap would (voice.go).
+	Approve    []string  `json:"approve,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
 }
 
 type ActionStatus string
@@ -736,6 +751,13 @@ func (service *Service) SaveSettings(ctx context.Context, settings Settings) (Se
 		return Settings{}, fmt.Errorf("%w: the highest effort must be low, medium, high, xhigh, max, or ultra", ErrInvalid)
 	}
 	settings.MaxRunning = 0
+	settings.Voice, settings.Hearing = strings.TrimSpace(settings.Voice), strings.TrimSpace(settings.Hearing)
+	if settings.Voice != "" && settings.Voice != VoiceOn {
+		return Settings{}, fmt.Errorf("%w: voice is on or off", ErrInvalid)
+	}
+	if settings.Hearing != "" && !slices.Contains(HearingModels, settings.Hearing) {
+		return Settings{}, fmt.Errorf("%w: choose one of the recognition models on offer", ErrInvalid)
+	}
 	agents, err := service.config.Agents.List(ctx)
 	if err != nil {
 		return Settings{}, err

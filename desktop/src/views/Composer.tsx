@@ -36,6 +36,8 @@ export function ComposerBox({
   filesDisabled,
   options = [],
   leading,
+  trailing,
+  backdrop,
   onSubmit,
   submitDisabled,
   submitLabel,
@@ -55,6 +57,10 @@ export function ComposerBox({
   options?: ComposerOption[];
   /** Controls beside the +, such as who the message goes to. */
   leading?: ReactNode;
+  /** Controls beside the send button, such as the microphone. */
+  trailing?: ReactNode;
+  /** A picture behind the whole box, such as the wave of a voice. */
+  backdrop?: ReactNode;
   onSubmit: () => void;
   submitDisabled?: boolean;
   /** What the send button does, for its tooltip and screen readers. */
@@ -76,6 +82,7 @@ export function ComposerBox({
 
   return (
     <div className={`composer-box${disabled ? " composer-box--disabled" : ""}`}>
+      {backdrop}
       <PlusMenu onFiles={onFiles} filesDisabled={filesDisabled} options={options} />
       {leading}
       <textarea
@@ -93,6 +100,7 @@ export function ComposerBox({
         onKeyDown={onKeyDown}
         onPaste={onPaste}
       />
+      {trailing}
       <button
         className="composer-box__send"
         onClick={onSubmit}

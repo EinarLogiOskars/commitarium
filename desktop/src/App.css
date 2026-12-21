@@ -1480,6 +1480,129 @@ progress {
 .status-line {
   margin: 0 0 6px;
 }
+/* A call with Mayka, above the message box (voice/CallBar.tsx). */
+.call-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.call-bar__graphic {
+  flex: none;
+  width: 112px;
+  height: 112px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.call-graphic {
+  display: block;
+  width: 112px;
+  height: 112px;
+}
+/* The call's own screen, over the chat (CallScreen). */
+.call-screen {
+  position: fixed;
+  inset: 0;
+  /* Above everything a chat can sit in, the chat laid over an open app
+     (.app-chat--layered) included. */
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 24px);
+  background: var(--bg);
+}
+.call-screen__chat {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 10px);
+  right: 14px;
+}
+.call-screen__picture {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.call-screen__graphic {
+  display: block;
+  width: min(78vw, 340px);
+  height: min(78vw, 340px);
+}
+.call-screen__says {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  text-align: center;
+}
+.call-screen__says .call-bar__waiting {
+  align-self: center;
+}
+.call-screen__end {
+  margin-top: 10px;
+  padding: 10px 26px;
+  border-radius: 999px;
+}
+.call-screen__sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 75%;
+  padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px);
+  border-top: 1px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  background: var(--surface-1);
+  box-shadow: 0 -8px 30px rgb(0 0 0 / 0.12);
+  animation: call-sheet 0.22s ease-out;
+}
+.call-screen__decision {
+  overflow-y: auto;
+}
+@keyframes call-sheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-screen__sheet {
+    animation: none;
+  }
+}
+.call-bar__waiting {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  background: none;
+  color: var(--warn);
+  font-size: 13px;
+}
+.call-bar__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.call-bar__text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-bar__end {
+  flex: none;
+}
 /* The message box every composer shares (Composer.tsx): one line of +,
    text that grows up to six lines, and the return key. */
 .composer-box {
@@ -1516,6 +1639,7 @@ progress {
   box-shadow: none;
 }
 .composer-box__plus,
+.composer-box__mic,
 .composer-box__send {
   flex: none;
   display: inline-flex;
@@ -1537,6 +1661,91 @@ progress {
 .composer-box__send:disabled {
   opacity: 0.4;
   cursor: default;
+}
+/* The wave of the user's voice lies behind everything in the box. */
+.composer-box {
+  position: relative;
+}
+.composer-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+/* On a dark box the same lines read fainter, so they are drawn stronger. */
+.composer-wave {
+  --wave-strength: 1;
+}
+:root[data-theme="dark"] .composer-wave {
+  --wave-strength: 3;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .composer-wave {
+    --wave-strength: 3;
+  }
+}
+.composer-box > :not(.composer-wave) {
+  position: relative;
+  z-index: 1;
+}
+/* A choice in Settings never pushes the page wider than the screen. */
+.voice-hearing {
+  min-width: 0;
+  max-width: 100%;
+}
+.msg__tools {
+  display: flex;
+  gap: 2px;
+  margin: 2px 0 0 -6px;
+}
+.msg__tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.7;
+}
+.msg__tool:hover {
+  opacity: 1;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.msg__tool--on,
+.msg__tool--on:hover {
+  opacity: 1;
+  color: var(--blue);
+}
+.shell--phone .msg__tool {
+  width: 34px;
+  height: 34px;
+}
+.composer-box__mic:hover:not(:disabled) {
+  color: var(--text);
+}
+.composer-box__mic--on,
+.composer-box__mic--on:hover:not(:disabled) {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  animation: mic-listening 1.6s ease-in-out infinite;
+}
+@keyframes mic-listening {
+  50% {
+    background: color-mix(in srgb, var(--blue) 26%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-box__mic--on {
+    animation: none;
+  }
 }
 .composer-box .seg {
   align-self: center;
@@ -8229,6 +8438,7 @@ button.shell-agent:hover {
   border-radius: 26px;
 }
 .shell--phone .composer-box__plus,
+.shell--phone .composer-box__mic,
 .shell--phone .composer-box__send {
   width: 40px;
   height: 40px;

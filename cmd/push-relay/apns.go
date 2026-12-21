@@ -114,7 +114,9 @@ func jwtSegment(value any) string {
 }
 
 // apnsPayload is an alert with the default sound, and the data map as custom
-// keys beside "aps" for the app to read on a tap.
+// keys beside "aps" for the app to read on a tap. Its category lets the app
+// put its own buttons on the notification (Call Mayka); an app that names
+// none for it shows the notification as before.
 func apnsPayload(m message) []byte {
 	payload := map[string]any{}
 	for key, value := range m.data {
@@ -124,7 +126,7 @@ func apnsPayload(m message) []byte {
 	if m.body != "" {
 		alert["body"] = m.body
 	}
-	payload["aps"] = map[string]any{"alert": alert, "sound": "default"}
+	payload["aps"] = map[string]any{"alert": alert, "sound": "default", "category": "work"}
 	return encode(payload)
 }
 

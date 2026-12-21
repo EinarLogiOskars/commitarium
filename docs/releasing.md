@@ -15,13 +15,14 @@ release.
 ## One-time repository setup
 
 - Enable GitHub Actions for the repository.
-- After the first image publication, make all four GHCR packages public. The
+- After the first image publication, make all five GHCR packages public. The
   installed application performs anonymous pulls and cannot use private package
   credentials:
   - `commitarium-coordinator`
   - `commitarium-worker`
   - `commitarium-codex-worker`
   - `commitarium-claude-worker`
+  - `commitarium-voice` (Mayka's voice on a call; optional in the stack)
 - Keep the workflows' `contents: write` and `packages: write` permissions
   available to `GITHUB_TOKEN`.
 - Configure the repository Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and

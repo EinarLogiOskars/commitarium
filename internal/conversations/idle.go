@@ -103,7 +103,7 @@ func (watcher Watcher) idleLook(ctx context.Context, scope string) {
 		return
 	}
 	stored, err := service.readProject(ctx, scope)
-	if err != nil || !stored.free() || stored.waitsOnUser() {
+	if err != nil || !stored.free() || stored.waitsOnUser() || stored.talking(service.now()) {
 		return
 	}
 	at, err := service.eventsAt(ctx, scope)
@@ -146,6 +146,23 @@ func (watcher Watcher) idleLook(ctx context.Context, scope string) {
 func (stored record) free() bool {
 	return stored.Status != StatusRunning && len(stored.PendingEvents) == 0 && len(stored.Queued) == 0 &&
 		!stored.launching() && stored.SignIn == nil
+}
+
+// inConversation is how long after the user's last message they are taken
+// to still be talking with her.
+const inConversation = 3 * time.Minute
+
+// talking reports whether the user said something a moment ago. She is then
+// in the middle of a conversation with them, on a call or typed, often with
+// a question of hers open: a look of her own would cut into it and ask it
+// again. It comes once the conversation rests.
+func (stored record) talking(now time.Time) bool {
+	for at := len(stored.Messages) - 1; at >= 0; at-- {
+		if stored.Messages[at].Role == "user" {
+			return now.Sub(stored.Messages[at].OccurredAt) < inConversation
+		}
+	}
+	return false
 }
 
 // waitsOnUser reports whether a card waits for the user, or one of her

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-read-stop"
+description = "Enables the voice_read_stop command without any pre-configured scope."
+commands.allow = ["voice_read_stop"]
+
+[[permission]]
+identifier = "deny-voice-read-stop"
+description = "Denies the voice_read_stop command without any pre-configured scope."
+commands.deny = ["voice_read_stop"]

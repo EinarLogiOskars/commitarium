@@ -60,7 +60,44 @@ pub fn stand_ready(app: &AppHandle) {
 /// Called as the app starts, once it has its delegate.
 pub fn install() {
     // SAFETY: on the main thread, during launch.
-    unsafe { hear_the_token() }
+    unsafe {
+        hear_the_token();
+        offer_the_call();
+    }
+}
+
+/// The category the relay gives every push, and its one button.
+const WORK_CATEGORY: &CStr = c"work";
+const CALL_ACTION: &str = "call";
+
+/// Gives a push a Call Mayka button (shown on a long press or a pull down):
+/// it opens the app on a call in the chat the work came from, so the user
+/// can talk a piece of news through instead of reading it.
+unsafe fn offer_the_call() {
+    let named = |text: &CStr| -> *mut AnyObject {
+        msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()]
+    };
+    // UNNotificationActionOptionForeground: the button opens the app.
+    const FOREGROUND: usize = 1 << 2;
+    let action: *mut AnyObject = msg_send![
+        class!(UNNotificationAction),
+        actionWithIdentifier: named(c"call"),
+        title: named(c"Call Mayka"),
+        options: FOREGROUND,
+    ];
+    let actions: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: action];
+    let no_intents: *mut AnyObject = msg_send![class!(NSArray), array];
+    let category: *mut AnyObject = msg_send![
+        class!(UNNotificationCategory),
+        categoryWithIdentifier: named(WORK_CATEGORY),
+        actions: actions,
+        intentIdentifiers: no_intents,
+        options: 0usize,
+    ];
+    let categories: *mut AnyObject = msg_send![class!(NSSet), setWithObject: category];
+    let center: *mut AnyObject =
+        msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+    let _: () = msg_send![center, setNotificationCategories: categories];
 }
 
 /// Asks Apple for this device's token. The answer comes to the app's
@@ -191,7 +228,10 @@ define_class!(
                 let notification: *mut AnyObject = msg_send![response, notification];
                 if is_push(notification) {
                     if let Some(app) = APP.get() {
-                        crate::push::tapped(app, about(notification));
+                        let mut tap = about(notification);
+                        let action: *mut AnyObject = msg_send![response, actionIdentifier];
+                        tap.call = text(action) == CALL_ACTION;
+                        crate::push::tapped(app, tap);
                     }
                     return done.call(());
                 }
@@ -266,6 +306,7 @@ unsafe fn about(notification: *mut AnyObject) -> Tap {
         feature_id: value(sent, "feature_id"),
         chat_scope: value(sent, "chat_scope"),
         chat_id: value(sent, "chat_id"),
+        call: false,
     }
 }
 

@@ -25,6 +25,15 @@ import {
 import { OutputPanel } from "./OutputPanel";
 import { type PanelTarget, autoOpenTarget } from "./panelTargets";
 import { ComposerBox } from "./Composer";
+import { useCall } from "../voice/useCall";
+import { useDictation } from "../voice/useDictation";
+import { MicButton } from "../voice/MicButton";
+import { DictationWave } from "../voice/DictationWave";
+import { useReadAloud } from "../voice/useReadAloud";
+import { MessageTools } from "../voice/MessageTools";
+import { CallBar } from "../voice/CallBar";
+import { CallScreen } from "../voice/CallScreen";
+import { CALL_ASKED, takeCallAsked } from "../voice/asked";
 import {
   useCallback,
   useEffect,
@@ -133,6 +142,7 @@ import {
 
 const IDLE_POLL_MS = 20_000;
 const POLL_MS = 2000;
+const CALL_POLL_MS = 350;
 
 export { ASSISTANT_CHANGED, WORK_CHANGED };
 /** Asks the open project to show its Vision page. */
@@ -611,12 +621,98 @@ export function ChatView({
   }, [load, setConversation]);
 
   const running = conversation?.status === "running";
-  // Quickly while it answers; slowly otherwise, for the turns that project
-  // events start on their own.
+  // On a call what the user says is sent as it is heard, and her reply is
+  // said as it is written (src/voice).
+  const call = useCall(
+    targetKey,
+    conversation,
+    useCallback(
+      async (text: string) => {
+        const key = crypto.randomUUID();
+        try {
+          setConversation(await sendToAssistant(target, text, key, [], true));
+        } catch (e) {
+          // A server from before calls refuses the mark: the words still
+          // reach her, as written ones.
+          if (!(e instanceof ApiError) || e.status !== 400) throw e;
+          setConversation(await sendToAssistant(target, text, key));
+        }
+      },
+      [target, setConversation],
+    ),
+    useCallback(
+      async (cards: string[]) => {
+        // A spoken yes is the approve button's tap; what may be approved
+        // this way is the server's to say (conversations/voice.go).
+        for (const card of cards) {
+          // Deleting a workspace is never approved aloud, so a conversation.
+          setConversation(
+            (await approveAssistantAction(target, card, { start: true })) as Conversation,
+          );
+        }
+        window.dispatchEvent(new Event(WORK_CHANGED));
+      },
+      [target, setConversation],
+    ),
+  );
+  const calling = call.state !== "off";
+  // Saying a message: each remark joins the draft, to read over and send.
+  const callingNow = useRef(calling);
+  callingNow.current = calling;
+  // The chat a message is being said in. Words that land after another chat
+  // took its place (the last remark is made out a moment after the stop) go
+  // to the draft kept for their own chat.
+  const dictatedIn = useRef(draftKey);
+  const dictation = useDictation(
+    useCallback((text: string) => {
+      const add = (draft: string) => (draft.trim() ? `${draft.trimEnd()} ${text}` : text);
+      if (dictatedIn.current === draftKeyNow.current) setDraft(add);
+      else keepDraft(dictatedIn.current, add(keptDrafts.get(dictatedIn.current) ?? ""));
+    }, []),
+    // A call that begins takes the microphone over as it is.
+    useCallback(() => callingNow.current, []),
+  );
+  const stopDictation = dictation.stop;
+  const dictationOn = dictation.on;
   useEffect(() => {
-    const timer = setInterval(() => void load(), running ? POLL_MS : IDLE_POLL_MS);
+    if (dictationOn) dictatedIn.current = draftKeyNow.current;
+  }, [dictationOn]);
+  useEffect(() => {
+    if (calling || !open) stopDictation();
+  }, [calling, open, stopDictation]);
+  // A message being said belongs to its chat: another chat shown in its
+  // place ends it, so its words do not land in the wrong draft.
+  useEffect(() => () => stopDictation(), [draftKey, stopDictation]);
+  const dictated = dictation.on && dictation.hearing;
+  // Reading a reply aloud, when no call or dictation has the phone's voice.
+  const readAloud = useReadAloud();
+  const stopReading = readAloud.stop;
+  const isReading = readAloud.reading !== null;
+  const dictating = dictation.on;
+  useEffect(() => {
+    if (isReading && (calling || dictating)) stopReading();
+  }, [isReading, calling, dictating, stopReading]);
+  const aloud = readAloud.available && !calling && !dictating ? readAloud : null;
+  // A notification's Call Mayka button opens this chat on a call.
+  const startCall = call.start;
+  const canCall = call.available && !calling && open && conversation !== null;
+  useEffect(() => {
+    if (!canCall) return;
+    const take = () => {
+      if (takeCallAsked(scope)) startCall();
+    };
+    take();
+    window.addEventListener(CALL_ASKED, take);
+    return () => window.removeEventListener(CALL_ASKED, take);
+  }, [canCall, scope, startCall]);
+  // Quickly while it answers; slowly otherwise, for the turns that project
+  // events start on their own. A call reads her reply as it grows, so it
+  // looks more often still.
+  useEffect(() => {
+    const every = calling ? (running ? CALL_POLL_MS : POLL_MS) : running ? POLL_MS : IDLE_POLL_MS;
+    const timer = setInterval(() => void load(), every);
     return () => clearInterval(timer);
-  }, [running, load]);
+  }, [running, calling, load]);
 
   const count = (conversation?.messages.length ?? 0) + (conversation?.queued?.length ?? 0);
   // The chat stays at its end while what it shows grows (cards and work
@@ -698,7 +794,10 @@ export function ChatView({
     };
   }, [loaded]);
 
-  const canSend = !!draft.trim() || attachments.items.length > 0;
+  // Not while a message is being said: its last words are not in yet. The
+  // microphone is stopped first, and what was said then lands to be sent.
+  const canSend =
+    (!!draft.trim() || attachments.items.length > 0) && !dictation.on && !dictation.landing;
   // A message from a control rather than the composer (Write the plan)
   // leaves the user's draft as it is.
   // A sent draft is cleared where it was written, even when the user went
@@ -801,6 +900,17 @@ export function ChatView({
       }
     }
   }
+  // What waits for the user, for the call's picture: her cards not yet
+  // approved, and the questions of her latest reply.
+  const lastOfHers = conversation?.messages.filter((message) => message.role === "assistant").pop();
+  const waitingCard = conversation?.actions?.find(
+    (action) => action.status === "proposed" && !action.queued,
+  );
+  // A call has its own screen; the chat shows under a bar when asked for.
+  const [callInChat, setCallInChat] = useState(false);
+  const waitingForUser =
+    (conversation?.actions?.filter((action) => action.status === "proposed" && !action.queued)
+      .length ?? 0) + (lastOfHers?.questions?.some((question) => !question.answer) ? 1 : 0);
   const runningNow: RunningItem[] = [
     ...[...runningOrders].map(([id, order]) => ({
       key: id,
@@ -1050,6 +1160,9 @@ export function ChatView({
               <Markdown text={message.text} />
               <SentAttachments owner={scope} names={message.attachments} />
             </div>
+            {message.role === "assistant" && message.text.trim() && (
+              <MessageTools id={message.id} text={message.text} aloud={aloud} />
+            )}
           </div>
         ),
       });
@@ -1338,9 +1451,47 @@ export function ChatView({
             <code>/plan</code> and a message plans it in this chat.
           </p>
         )}
+        {call.problem && <p className="note composer__problem">{call.problem}</p>}
+        {dictation.problem && <p className="note composer__problem">{dictation.problem}</p>}
+        {calling && callInChat && (
+          <CallBar
+            call={call}
+            running={runningNow.length}
+            waiting={waitingForUser}
+            onOpen={() => setCallInChat(false)}
+          />
+        )}
+        {calling && !callInChat && (
+          <CallScreen
+            call={call}
+            running={runningNow.length}
+            waiting={waitingForUser}
+            decision={
+              waitingCard ? (
+                renderAction(waitingCard)
+              ) : lastOfHers?.questions?.some((question) => !question.answer) ? (
+                <QuestionCards
+                  target={chatId ? { scope, chat: chatId } : null}
+                  messageId={lastOfHers.id}
+                  questions={lastOfHers.questions}
+                  onChanged={setConversation}
+                />
+              ) : null
+            }
+            onChat={() => setCallInChat(true)}
+            onEnd={() => setCallInChat(false)}
+          />
+        )}
         <ComposerBox
           textareaRef={composerRef}
-          value={draft}
+          // What is being said shows after the draft until it lands in it.
+          value={dictated ? (draft.trim() ? `${draft.trimEnd()} ${dictated}` : dictated) : draft}
+          backdrop={dictation.on ? <DictationWave /> : null}
+          trailing={
+            dictation.available && !calling ? (
+              <MicButton dictation={dictation} disabled={sending} />
+            ) : null
+          }
           // A phone's keyboard comes up with the focus, shifting the page:
           // there the user taps the box when they want to write.
           autoFocus={!phone}
@@ -1353,7 +1504,9 @@ export function ChatView({
                   ? "Talk it through…"
                   : "Ask Mayka…"
           }
-          onChange={setDraft}
+          onChange={(text) => {
+            if (!dictated) setDraft(text);
+          }}
           onPaste={attachments.onPaste}
           onKeyDown={(e) => {
             if (e.key === "Escape") onOpenChange?.(false);
@@ -1364,6 +1517,15 @@ export function ChatView({
           disabled={sending}
           onFiles={attachments.add}
           options={[
+            ...(call.available && !calling
+              ? [
+                  {
+                    label: "Call Mayka",
+                    hint: "Talk instead of typing",
+                    onSelect: call.start,
+                  },
+                ]
+              : []),
             ...(canCapture
               ? [
                   {

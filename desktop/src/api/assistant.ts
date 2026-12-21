@@ -15,6 +15,12 @@ export interface AssistantSettings {
   /** Deployed apps change only when asked, instead of taking each piece of
    * finished work on their own (on a server). */
   manual_deploys?: boolean;
+  /** "on": the server speaks and listens itself on a call. Absent: calls use
+   * the phone's own voice and recognition. */
+  voice?: "on";
+  /** The recognition model the server listens with; absent, the one it
+   * comes with. */
+  hearing?: string;
   updated_at?: string;
 }
 
@@ -30,6 +36,11 @@ export interface AssistantMessage {
   /** The assistant's questions with suggested answers (ADR-039), each
    * answered once. */
   questions?: AssistantQuestion[];
+  /** She ends the call this reply is heard on, once said: the user asked. */
+  hang_up?: boolean;
+  /** The cards the user said yes to aloud on a call; the app approves them
+   * as a tap would. */
+  approve?: string[];
   occurred_at: string;
 }
 
@@ -269,6 +280,8 @@ export interface AssistantActivity {
   retry?: number;
   /** The start of her answer as she writes it, when her agent streams it. */
   reply?: string;
+  /** What she says aloud while she works, on a call; each said once. */
+  said?: string[];
 }
 
 /** What the conversation is about: a work order, the vision, or the stack. */
@@ -325,6 +338,8 @@ export const sendToAssistant = (
   message: string,
   key: string,
   attachments: string[] = [],
+  /** Said aloud on a call: she answers to be heard (src/voice). */
+  spoken = false,
 ): Promise<Conversation> =>
   request<Conversation>(`${conversationPath(scope)}/messages`, {
     method: "POST",
@@ -332,6 +347,7 @@ export const sendToAssistant = (
       message,
       developer_mode: developerModeOn(),
       ...(attachments.length ? { attachments } : {}),
+      ...(spoken ? { spoken } : {}),
     },
     idempotencyKey: key,
   });

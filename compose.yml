@@ -119,6 +119,33 @@ services:
     expose:
       - "8081"
 
+  # Mayka's voice and ears on a call (docker/voice.Dockerfile): the open
+  # Kokoro speech model and Whisper recognition. Its image is large, so it is
+  # behind a profile: a server's host pulls and starts it once voice is turned
+  # on in Settings (host/src/voice.rs), and a stack without it uses the
+  # phone's own voice. It loads nothing until a call asks. The coordinator
+  # finds it by this name.
+  voice:
+    logging: *logging
+    profiles: ["voice"]
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: docker/voice.Dockerfile
+    read_only: true
+    tmpfs:
+      # The speech library unpacks itself here and runs from it.
+      - /tmp:exec
+    volumes:
+      # A recognition model chosen in Settings, downloaded once.
+      - voice-models:/models
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "8880"
+
   forgejo:
     logging: *logging
     image: data.forgejo.org/forgejo/forgejo:16.0.3-rootless
@@ -136,6 +163,7 @@ services:
       - "127.0.0.1:${COMMITARIUM_FORGEJO_PORT:-3001}:3000"
 
 volumes:
+  voice-models:
   coordinator-data:
   commitarium-credentials:
   forgejo-data:

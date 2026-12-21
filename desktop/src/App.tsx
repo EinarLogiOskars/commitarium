@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { askForCall } from "./voice/asked";
 import { ReconnectingNotice } from "./views/ReconnectingNotice";
 import { coordinatorReachable } from "./api/health";
 import { useAttention } from "./attention/useAttention";
@@ -486,6 +487,7 @@ function App() {
     if (devMode) {
       setArea("projects");
       setChatTarget({ scope: tap.chat_scope || tap.project_id, chat, nonce: Date.now() });
+      if (tap.call) askForCall(tap.chat_scope || tap.project_id);
       return;
     }
     // Outside Developer mode a project's chat is Mayka's drawer over it; a
@@ -500,6 +502,7 @@ function App() {
       nonce: Date.now(),
     });
     layout.setAssistantOpen(true);
+    if (tap.call) askForCall(tap.project_id);
   };
 
   // The app's own controls. With a project open they sit at the bottom of the

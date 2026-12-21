@@ -1337,6 +1337,8 @@ export interface PushTap {
    * for the most recently used. */
   chat_scope: string;
   chat_id: string;
+  /** Its Call Mayka button was pressed: the chat opens on a call. */
+  call?: boolean;
 }
 /** The tap, left waiting: looked at before switching to its server. */
 export const pushPeekTap = (): Promise<PushTap | null> => invoke("push_peek_tap");
@@ -1346,3 +1348,40 @@ export const pushOnScreen = (shown: string[]): Promise<void> => invoke("push_on_
 export const pushTakeTap = (): Promise<PushTap | null> => invoke("push_take_tap");
 export const onPushTap = (handler: () => void): Promise<UnlistenFn> =>
   listen("push-tap", () => handler());
+
+/** A call with Mayka: the phone's speech (src/voice). */
+export const voiceAvailable = (): Promise<boolean> => invoke("voice_available");
+export const voiceStart = (): Promise<void> => invoke("voice_start");
+export const voiceStop = (): Promise<void> => invoke("voice_stop");
+export const voiceSpeak = (text: string): Promise<void> => invoke("voice_speak", { text });
+/** Plays a recorded sentence (audio bytes) after what is waiting. */
+export const voicePlay = (sound: Uint8Array): Promise<void> => invoke("voice_play", sound);
+export const voiceHush = (): Promise<void> => invoke("voice_hush");
+/** Gets the phone ready to read a reply aloud outside a call; sentences
+ * then go through voiceSpeak and voicePlay, and each "spoke" event's text is
+ * how many have been said. */
+export const voiceRead = (): Promise<void> => invoke("voice_read");
+export const voiceReadStop = (): Promise<void> => invoke("voice_read_stop");
+/** The sound of what the user said, for the server's recognition: the
+ * oldest finished remark (once per "closed"), or the one being said so far. */
+export const voiceAudio = (finished: boolean): Promise<Uint8Array> =>
+  invoke<ArrayBuffer>("voice_audio", { finished }).then((sound) => new Uint8Array(sound));
+/** What the phone's speech tells the call: a kind and its text. */
+export interface VoiceEvent {
+  kind:
+    | "started"
+    | "hearing"
+    | "closed"
+    | "heard"
+    | "level"
+    | "loud"
+    | "lull"
+    | "resumed"
+    | "spoke"
+    | "denied"
+    | "failed"
+    | "ended";
+  text: string;
+}
+export const onVoice = (handler: (event: VoiceEvent) => void): Promise<UnlistenFn> =>
+  listen<VoiceEvent>("voice", (event) => handler(event.payload));
