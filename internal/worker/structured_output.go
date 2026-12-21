@@ -813,7 +813,7 @@ func assistantTurnSchema(planning bool) map[string]any {
 	}
 	properties["hang_up"] = map[string]any{
 		"type":        "boolean",
-		"description": "True only on a voice call, when the user asks you to end the call. Otherwise false.",
+		"description": "True only on a voice call, when the user asks you to end the call or you say goodbye. Otherwise false.",
 	}
 	properties["approve"] = map[string]any{
 		"type": "array", "items": text,
