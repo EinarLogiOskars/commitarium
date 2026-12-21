@@ -15,9 +15,9 @@ export interface AssistantSettings {
   /** Deployed apps change only when asked, instead of taking each piece of
    * finished work on their own (on a server). */
   manual_deploys?: boolean;
-  /** "off": the server does no speaking or listening of its own, and calls
-   * use the phone's. Absent: on. */
-  voice?: "off";
+  /** "on": the server speaks and listens itself on a call. Absent: calls use
+   * the phone's own voice and recognition. */
+  voice?: "on";
   /** The recognition model the server listens with; absent, the one it
    * comes with. */
   hearing?: string;

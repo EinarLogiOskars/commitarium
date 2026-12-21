@@ -1653,12 +1653,14 @@ const HEARING: Record<string, { name: string; note: string }> = {
   "large-v3": { name: "Largest", note: "hears best, slowest without a graphics card; about 3 GB" },
 };
 
-/** The server's own voice: whether it speaks and listens on a call at all,
- * and how strong a recognition model it listens with. Kept with Mayka's
+/** The server's own voice: whether it speaks and listens on a call itself,
+ * and how strong a recognition model it listens with. Off until turned on:
+ * the server then downloads its voice service once. Kept with Mayka's
  * settings, read afresh on saving so neither overwrites the other. */
 function VoiceSection() {
   const [settings, setSettings] = useState<AssistantSettings | null>(null);
-  const [hearing, setHearing] = useState<Hearing | null | undefined>(undefined);
+  // The voice service's models; null while the server has no voice running.
+  const [hearing, setHearing] = useState<Hearing | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1668,14 +1670,17 @@ function VoiceSection() {
     void serverHearing().then(setHearing);
   }, []);
 
+  const on = settings?.voice === "on";
   const chosen = settings?.hearing || hearing?.built_in || "";
   const state = hearing?.models[chosen];
-  // A model on its way: look again until it is here.
+  // Turned on and not here yet (the server is downloading it), or a model
+  // on its way: look again until it is here.
+  const arriving = on && (!hearing || state === "downloading");
   useEffect(() => {
-    if (state !== "downloading") return;
-    const timer = setInterval(() => void serverHearing().then(setHearing), 3000);
+    if (!arriving) return;
+    const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
     return () => clearInterval(timer);
-  }, [state]);
+  }, [arriving]);
 
   const save = async (change: Pick<AssistantSettings, "voice" | "hearing">) => {
     setError(null);
@@ -1691,33 +1696,34 @@ function VoiceSection() {
     }
   };
 
-  // A server without the voice service has nothing to choose.
-  if (!settings || !hearing) return null;
-  const off = settings.voice === "off";
+  if (!settings) return null;
   return (
     <section className="set__section">
       <h3 className="set__heading">Voice</h3>
       <p className="muted set__note">
-        On a call, and when you say a message, this server speaks with its own voice and listens
+        On a call, and when you say a message, this server can speak with its own voice and listen
         with its own recognition, which hears better than a phone&apos;s. Nothing you say leaves the
-        server. Turned off, the phone&apos;s own voice and recognition are used and the server
-        spends nothing on it.
+        server. Turning it on downloads the voice once, about 2.5 GB. Turned off, the phone&apos;s
+        own voice and recognition are used.
       </p>
       {error && <div className="banner banner--error">{error}</div>}
       <label className="set__row">
         <input
           type="checkbox"
-          checked={!off}
+          checked={on}
           onChange={(e) =>
-            void save({
-              voice: e.target.checked ? undefined : "off",
-              hearing: settings.hearing,
-            })
+            void save({ voice: e.target.checked ? "on" : undefined, hearing: settings.hearing })
           }
         />
         <span>Use this server&apos;s voice</span>
       </label>
-      {!off && (
+      {on && !hearing && (
+        <p className="muted set__note" aria-live="polite">
+          Getting the voice ready: the server is downloading it, which can take several minutes.
+          Until then the phone&apos;s own voice is used.
+        </p>
+      )}
+      {on && hearing && (
         <>
           <div className="set__row">
             <label htmlFor="voice-hearing">Recognition</label>
@@ -1727,7 +1733,7 @@ function VoiceSection() {
               value={chosen}
               onChange={(e) =>
                 void save({
-                  voice: undefined,
+                  voice: "on",
                   hearing: e.target.value === hearing.built_in ? undefined : e.target.value,
                 })
               }

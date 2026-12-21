@@ -50,6 +50,14 @@ func (api *API) voiceChoice(ctx context.Context) (off bool, hearing string) {
 	return false, ""
 }
 
+// voiceChoiceHandler tells the server's host whether the user wants the
+// server's own voice: the host then fetches and runs the voice service, or
+// stops it (host/src/voice.rs).
+func (api *API) voiceChoiceHandler(w http.ResponseWriter, r *http.Request) {
+	off, hearing := api.voiceChoice(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"on": !off, "hearing": hearing}, "voice choice")
+}
+
 // voiceOff answers a request for the server's voice where the user turned it
 // off, as a server with none would: the app then uses the phone's.
 func (api *API) voiceOff(w http.ResponseWriter, r *http.Request) bool {

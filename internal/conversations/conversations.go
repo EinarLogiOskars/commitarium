@@ -124,8 +124,9 @@ type Settings struct {
 	// ManualDeploys turns off deploying new work on its own on a server
 	// (deploy_latest.go): its deployed apps then change only when asked.
 	ManualDeploys bool `json:"manual_deploys,omitempty"`
-	// Voice is "off" when the server does no speaking or listening of its
-	// own: calls then use the phone's voice and recognition. Empty is on.
+	// Voice is "on" when the server speaks and listens itself on a call
+	// (its host then fetches and runs the voice service); otherwise calls
+	// use the phone's own voice and recognition.
 	Voice string `json:"voice,omitempty"`
 	// Hearing is the recognition model the server listens with (voice.go);
 	// empty is the one that comes with it.
@@ -751,7 +752,7 @@ func (service *Service) SaveSettings(ctx context.Context, settings Settings) (Se
 	}
 	settings.MaxRunning = 0
 	settings.Voice, settings.Hearing = strings.TrimSpace(settings.Voice), strings.TrimSpace(settings.Hearing)
-	if settings.Voice != "" && settings.Voice != VoiceOff {
+	if settings.Voice != "" && settings.Voice != VoiceOn {
 		return Settings{}, fmt.Errorf("%w: voice is on or off", ErrInvalid)
 	}
 	if settings.Hearing != "" && !slices.Contains(HearingModels, settings.Hearing) {

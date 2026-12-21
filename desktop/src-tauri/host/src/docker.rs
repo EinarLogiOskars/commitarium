@@ -780,7 +780,6 @@ fn start_services(
     let credentials_changed = transport_changed || forgejo_changed;
     report_step(events, "Starting Commitarium's services…");
     start_core_services(credentials_changed)?;
-    start_voice();
     report_step(events, "Preparing agent environments…");
     let (warning, retired) = prepare_environment_images();
     report_step(events, "Starting your agents…");
@@ -864,18 +863,6 @@ fn start_core_services(force_recreate: bool) -> Result<(), String> {
     }
     args.extend_from_slice(CORE_SERVICES);
     compose(&[], &args).map(|_| ())
-}
-
-/// Mayka's voice and ears on a call. The stack works without it (the phone
-/// then speaks and listens itself), so a failure here is only logged. Left
-/// to hand in development, where starting it would build the image.
-fn start_voice() {
-    if !release_mode() {
-        return;
-    }
-    if let Err(error) = compose(&[], &["up", "-d", "--no-build", "voice"]) {
-        eprintln!("[voice] could not start the voice service: {error}");
-    }
 }
 
 /// Give every agent its worker (ADR-016): read the agents from the running
