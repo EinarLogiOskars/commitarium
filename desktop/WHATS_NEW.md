@@ -1,6 +1,6 @@
-- **Notifications reach your phone.** When work needs your decision, fails or merges, your phone tells you even with Commitarium closed. Tapping the notification opens the chat the work came from. Choose which kinds you get in Settings.
-- **Servers name themselves.** Rename a server once and every computer and phone paired with it shows that name.
-- **A server you can't reach says so.** Instead of a blank screen you get what went wrong and a way out: its earlier address, another server, or this computer.
-- **Fewer interruptions under autopilot.** When Mayka is building for you and an agent asks for something in its environment, she looks at it first; you hear of it only if she leaves it to you.
-- **Running work stays in view.** Work in progress is pinned at the bottom of the chat, folded into one line when several run at once.
-- **Smaller things.** The agents' browser starts again for look checks, and long links in a design brief wrap.
+- **Call Mayka.** On your iPhone, talk to her instead of typing: tap Call in a chat, or Call Mayka on a notification. She answers aloud, says what she is about to do before she does it, and hangs up when you say goodbye. A card that waits for your yes can be approved by voice; removals and other weighty ones still need a tap.
+- **Say a message.** The microphone next to Send writes what you say into the message box, for you to read over and send.
+- **Read aloud and copy.** Under each of Mayka's replies on the phone: have it read to you, or copy it.
+- **The server's own voice.** In Settings → Server → Voice a server can speak and listen itself, with a natural voice and better hearing than a phone's, and nothing you say leaves it. It is off until you turn it on, which downloads the voice once (about 2.5 GB); you choose how strong the recognition is.
+- **Faster replies.** Every reply from a Claude agent, Mayka's included, starts about three seconds sooner.
+- **Smaller things.** Mayka no longer starts a look of her own while you are talking with her.
