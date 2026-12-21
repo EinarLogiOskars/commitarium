@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"errors"
+
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"io"
 	"net/http"
 	"os"
@@ -70,4 +73,38 @@ func (api *API) speechHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.Copy(w, io.LimitReader(response.Body, maxSpeechBytes))
+}
+
+type sayerAloud interface {
+	SayAloud(attemptID, text string) (string, error)
+}
+
+// sayAloudHandler is Mayka's say tool: a sentence for the call her turn
+// answers, said while she goes on working. Only a turn token reaches it.
+func (api *API) sayAloudHandler(w http.ResponseWriter, r *http.Request) {
+	attemptID, ok := turnAttemptOf(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "this needs a turn's token")
+		return
+	}
+	sayer, ok := api.conversations.(sayerAloud)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "speaking is unavailable")
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !decodeSingleJSON(w, r, &body) {
+		return
+	}
+	result, err := sayer.SayAloud(attemptID, body.Text)
+	switch {
+	case errors.Is(err, conversations.ErrNotHerTurn):
+		writeError(w, http.StatusConflict, "not_running_turn", "this turn has ended")
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "invalid_say", err.Error())
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"result": result}, "say aloud")
+	}
 }

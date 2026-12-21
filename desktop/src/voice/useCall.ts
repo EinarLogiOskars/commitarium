@@ -75,6 +75,8 @@ export function useCall(
   const turn = useRef<string | null>(null);
   // The reply as last looked at, to tell when she has stopped writing.
   const snapshot = useRef("");
+  // How many of the lines she says while working have been said.
+  const narrated = useRef(0);
   // The failed turn the call has already spoken of.
   const failed = useRef<string | null>(null);
   // She was asked to hang up: the call ends once her goodbye is said.
@@ -231,6 +233,11 @@ export function useCall(
     if (conversation.status === "running") {
       turn.current = conversation.turn_started_at ?? null;
       if (talkedOver.current && talkedOver.current === turn.current) return;
+      // What she says while she works, each line once.
+      const lines = conversation.activity?.said ?? [];
+      if (lines.length < narrated.current) narrated.current = 0;
+      say(lines.slice(narrated.current));
+      narrated.current = lines.length;
       const reply = conversation.activity?.reply ?? "";
       // Unchanged since the last look: she has turned to work, and her last
       // sentence is whole.
@@ -241,6 +248,7 @@ export function useCall(
       return;
     }
     snapshot.current = "";
+    narrated.current = 0;
     const failure = conversation.failure?.message_id ?? null;
     if (failure && failure !== failed.current) {
       failed.current = failure;

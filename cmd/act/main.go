@@ -29,8 +29,13 @@ import (
 const answerWithin = 45 * time.Second
 
 const (
-	actRoute          = "/api/v1/assistant/act"
-	lookupRoute       = "/api/v1/assistant/look-up"
+	actRoute       = "/api/v1/assistant/act"
+	lookupRoute    = "/api/v1/assistant/look-up"
+	sayRoute       = "/api/v1/assistant/say"
+	sayName        = "say"
+	sayDescription = "Only on a voice call: say one short sentence aloud to the user right now, while you go on working. " +
+		"What you are about to look at or start, or what you just found. Your message is said as well once you finish, " +
+		"so do not repeat there what you said here."
 	protocolVersion   = "2025-06-18"
 	toolName          = "act"
 	lookupName        = "look_up"
@@ -58,6 +63,7 @@ func main() {
 type server struct {
 	endpoint   string
 	lookup     string
+	say        string
 	credential string
 	client     *http.Client
 	within     time.Duration
@@ -74,7 +80,7 @@ func newServer(getenv func(string) string) (*server, error) {
 	if credential == "" {
 		return nil, errors.New("the worker did not provide this turn's credential")
 	}
-	return &server{endpoint: base + actRoute, lookup: base + lookupRoute, credential: credential, client: &http.Client{},
+	return &server{endpoint: base + actRoute, lookup: base + lookupRoute, say: base + sayRoute, credential: credential, client: &http.Client{},
 		within: answerWithin}, nil
 }
 
@@ -147,21 +153,24 @@ func (server *server) handle(line []byte) (rpcReply, bool) {
 	case "ping":
 		reply.Result = map[string]any{}
 	case "tools/list":
-		reply.Result = map[string]any{"tools": []any{tool(), lookupTool()}}
+		reply.Result = map[string]any{"tools": []any{tool(), lookupTool(), sayTool()}}
 	case "tools/call":
 		var params struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 		}
-		if err := json.Unmarshal(message.Params, &params); err != nil || (params.Name != toolName && params.Name != lookupName) {
+		if err := json.Unmarshal(message.Params, &params); err != nil || (params.Name != toolName && params.Name != lookupName && params.Name != sayName) {
 			reply.Error = &rpcError{Code: -32602, Message: "unknown tool"}
 			break
 		}
 		var text string
 		var failed bool
-		if params.Name == lookupName {
+		switch params.Name {
+		case lookupName:
 			text, failed = server.lookUp(params.Arguments)
-		} else {
+		case sayName:
+			text, failed = server.sayAloud(params.Arguments)
+		default:
 			text, failed = server.act(params.Arguments)
 		}
 		reply.Result = map[string]any{
@@ -206,6 +215,37 @@ func lookupTool() map[string]any {
 		},
 		"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
 	}
+}
+
+// sayTool is say's description; it changes nothing.
+func sayTool() map[string]any {
+	return map[string]any{
+		"name":        sayName,
+		"title":       "Say aloud on a call",
+		"description": sayDescription,
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"text": map[string]any{"type": "string", "description": "One short sentence, as you would say it."},
+			},
+			"required":             []string{"text"},
+			"additionalProperties": false,
+		},
+		"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
+	}
+}
+
+// sayAloud hands the coordinator a sentence for the call, and returns its
+// answer and whether the call failed.
+func (server *server) sayAloud(arguments json.RawMessage) (string, bool) {
+	if len(bytes.TrimSpace(arguments)) == 0 {
+		return "Say what to say.", true
+	}
+	text, status, err := server.post(server.say, arguments)
+	if err != nil {
+		return "Commitarium could not be reached; go on without it.", true
+	}
+	return text, status != http.StatusOK
 }
 
 // lookUp asks the coordinator, and returns its answer and whether the call

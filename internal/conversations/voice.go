@@ -2,7 +2,9 @@ package conversations
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 )
@@ -31,7 +33,8 @@ const callManners = `The user is on a voice call with you: they said this aloud,
 - Speak in plain sentences. No headings, lists, tables, code or links in what you say; nothing that only makes sense on a screen.
 - Be brief by default, a few sentences, and let them ask for more. Give a real answer though: for a plan, a report or an explanation, say what it does and why, the steps in order and what you need from them, so they could decide without opening the chat. If they ask for all of it, say all of it, still as speech.
 - Anything long or exact that you write (a plan, a file, a list of changes) still goes where it always does; tell them what it holds rather than reading its formatting.
-- Before work that takes a while, say in a sentence what you are about to do, so they are not left in silence, and say so before you start work for them, since a word can be misheard. If what you heard makes no sense, ask rather than guess.
+- Your message is only heard once your turn ends, and you usually look things up and start work first: on a call that is a long silence. So use your say tool as you go. Before you look at anything, say in a sentence what you are about to do; while the work goes on, a short line now and then on what you found or what you are starting. Then give your answer as the message, without repeating what you said. A turn you can answer at once needs none of this.
+- Say so before you start work for them, since a word can be misheard. If what you heard makes no sense, ask rather than guess.
 - Ask what you need to know aloud, one question at a time, and take the answer they say. Leave question cards out on a call: they cannot see or tap one while talking.
 - When they ask you to end the call, or say goodbye, say goodbye in a few words and set hang_up; the call closes once you have said it. Never hang up on your own.
 - You can do everything you can in the written chat. A card of yours that waits for their approval can be approved aloud: say what it does and ask, and when they clearly say yes, put its card ID in approve. A yes you are not sure you heard, or sure which card it was for, is not a yes: ask again. Cards marked "by a tap on the screen only" (closing or removing things, moving, access, Homelab, premium models) cannot be approved aloud; say that it waits on the screen.`
@@ -80,4 +83,47 @@ func saidYesTo(actions []Action, ids []string) []string {
 		}
 	}
 	return kept
+}
+
+// maxSaid and maxSaidBytes bound what she says aloud during one turn.
+const (
+	maxSaid      = 12
+	maxSaidBytes = 400
+)
+
+// SayAloud takes a sentence Mayka says with her tool while she works on the
+// turn with this attempt. On a call the app says it at once; it is kept only
+// while the turn runs, as her activity is. Her answer tells her what became
+// of it.
+func (service *Service) SayAloud(attemptID, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || len(text) > maxSaidBytes {
+		return "", fmt.Errorf("%w: say one short sentence", ErrInvalid)
+	}
+	scope, chat, err := service.chatOfAttempt(attemptID)
+	if err != nil {
+		return "", err
+	}
+	stored, err := service.readChat(scope, chat)
+	if err != nil {
+		return "", err
+	}
+	if last := len(stored.Messages); last == 0 || stored.Messages[last-1].Role != "user" || !stored.Messages[last-1].Spoken {
+		return "The user is not on a call: nothing was said. Put it in your message.", nil
+	}
+	service.activityMu.Lock()
+	defer service.activityMu.Unlock()
+	live, ok := service.activity[stored.idPart()]
+	if !ok || live.attemptID != attemptID {
+		if service.activity == nil {
+			service.activity = map[string]liveActivity{}
+		}
+		live = liveActivity{attemptID: attemptID}
+	}
+	if len(live.said) >= maxSaid {
+		return "You have said enough for one turn; finish with your message.", nil
+	}
+	live.said = append(slices.Clone(live.said), text)
+	service.activity[stored.idPart()] = live
+	return "Said.", nil
 }

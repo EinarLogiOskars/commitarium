@@ -31,6 +31,9 @@ type Activity struct {
 	// Reply is the start of the answer as it is written, when the provider
 	// streams it. The finished turn replaces it with the real message.
 	Reply string `json:"reply,omitempty"`
+	// Said are the sentences she says aloud while she works, on a call
+	// (voice.go), in order; the app says each once.
+	Said []string `json:"said,omitempty"`
 }
 
 // ActivityStream is a worker attempt's event stream.
@@ -41,6 +44,7 @@ type ActivityStream interface {
 
 type liveActivity struct {
 	attemptID, label, detail, reply string
+	said                            []string
 }
 
 // activityLifetime bounds how long one turn's stream is read.
@@ -104,7 +108,9 @@ func (service *Service) noteActivity(chat, attemptID, label, detail, reply strin
 	if reply == "" {
 		reply = current.reply
 	}
-	service.activity[chat] = liveActivity{attemptID: attemptID, label: label, detail: detail, reply: reply}
+	service.activity[chat] = liveActivity{
+		attemptID: attemptID, label: label, detail: detail, reply: reply, said: current.said,
+	}
 	return true
 }
 
@@ -127,6 +133,9 @@ func (service *Service) currentActivity(stored record) *Activity {
 	service.activityMu.Lock()
 	live, ok := service.activity[stored.idPart()]
 	service.activityMu.Unlock()
+	if ok && live.attemptID == stored.AttemptID {
+		activity.Said = live.said
+	}
 	if ok && live.attemptID == stored.AttemptID && live.label != "" {
 		activity.Label, activity.Detail = live.label, live.detail
 		activity.Reply = bounded(redact.Secrets(live.reply), maxActivityReply)
