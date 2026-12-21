@@ -22,6 +22,34 @@ export function speakable(text: string): string {
 // A sentence ends at its closing mark followed by space, or at a line's end.
 const SENTENCE_END = /[.!?:…]["')\]]*\s+|\n+/g;
 
+/** A sentence longer than this is said in parts. */
+const LONG = 150;
+/** No part is shorter than this, so a list of short items stays whole. */
+const SHORT = 50;
+
+/**
+ * A long sentence in parts, cut at its commas. A voice that records a whole
+ * sentence before saying it keeps the listener waiting for a long one; the
+ * parts are recorded one after another, so she starts sooner.
+ */
+export function clauses(sentence: string): string[] {
+  if (sentence.length <= LONG) return [sentence];
+  const parts: string[] = [];
+  let part = "";
+  for (const piece of sentence.split(/(?<=[,;])\s+/)) {
+    part = part ? `${part} ${piece}` : piece;
+    if (part.length >= SHORT) {
+      parts.push(part);
+      part = "";
+    }
+  }
+  if (part) {
+    if (parts.length) parts[parts.length - 1] += ` ${part}`;
+    else parts.push(part);
+  }
+  return parts;
+}
+
 /**
  * Follows one reply as it is written and gives back each sentence once it is
  * whole. The reply arrives as snapshots of all of it so far; when she stops
@@ -61,7 +89,7 @@ export class Reader {
       start = SENTENCE_END.lastIndex;
     }
     if (start < whole.length) sentences.push(whole.slice(start));
-    return sentences.map(speakable).filter(Boolean);
+    return sentences.map(speakable).filter(Boolean).flatMap(clauses);
   }
 
   /** Forgets the reply, for the next one. */

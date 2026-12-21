@@ -31,6 +31,9 @@ const ECHO_MS = 2500;
 /** How many of her last sentences what is heard is held against. */
 const REMEMBERED = 12;
 
+/** What she says as a call connects, so the user hears the line is open. */
+const OPENING = "Hi, I'm here.";
+
 const DENIED =
   "Commitarium may not use the microphone or speech recognition. Allow both in the iPhone's Settings, under Commitarium, to call Mayka.";
 
@@ -124,6 +127,8 @@ export function useCall(
       switch (event.kind) {
         case "started":
           setListening(true);
+          // The line is open: said at once, with no turn of hers behind it.
+          say([OPENING]);
           break;
         case "hearing":
           setHearing(event.text);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Reader, echoes, speakable } from "./speech";
+import { Reader, clauses, echoes, speakable } from "./speech";
 
 describe("speakable", () => {
   it("takes out what a voice would stumble on", () => {
@@ -62,5 +62,20 @@ describe("echoes", () => {
     expect(echoes("I'd like a to-do app", said)).toBe(false);
     expect(echoes("catch me later", said)).toBe(false);
     expect(echoes("Hi", [])).toBe(false);
+  });
+});
+
+describe("clauses", () => {
+  it("leaves an ordinary sentence whole", () => {
+    expect(clauses("The build passed, and I merged it.")).toEqual(["The build passed, and I merged it."]);
+  });
+
+  it("says a long sentence in parts, none of them short", () => {
+    const long =
+      "I also looked at why the reminders arrived late: the server was counting in the wrong time zone, so I have written a small fix, and it is ready for you to look at, now or later.";
+    const parts = clauses(long);
+    expect(parts.join(" ")).toBe(long);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) expect(part.length).toBeGreaterThanOrEqual(50);
   });
 });
