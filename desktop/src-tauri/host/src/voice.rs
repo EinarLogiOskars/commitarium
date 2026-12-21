@@ -35,10 +35,15 @@ pub fn watch() {
     }
     thread::spawn(|| {
         let client = reqwest::Client::new();
+        // The first look of a run brings a wanted voice up to this
+        // version's image even when one runs: the host starts anew on an
+        // upgrade, and nothing else moves the voice to the new release.
+        let mut first = true;
         loop {
             // No answer (the stack is starting, say) changes nothing.
             if let Ok(choice) = block_on(chosen(&client)) {
-                follow(choice.on);
+                follow(choice.on, first);
+                first = false;
             }
             thread::sleep(EVERY);
         }
@@ -56,11 +61,11 @@ async fn chosen(client: &reqwest::Client) -> Result<Choice, String> {
     crate::preview::coordinator_json(response, "voice choice").await
 }
 
-fn follow(on: bool) {
+fn follow(on: bool, first: bool) {
     let running = docker::compose(&[VOICE], &["ps", "-q", "--status", "running", VOICE])
         .map(|found| !found.trim().is_empty())
         .unwrap_or(false);
-    if on == running {
+    if on == running && !(on && first) {
         return;
     }
     let done = if on {
