@@ -27,6 +27,8 @@ export function DictationWave() {
       x.setTransform(scale, 0, 0, scale, 0, 0);
       x.clearRect(0, 0, width, height);
       const t = still ? 1 : ms / 1000;
+      // Read as it draws, so a change of theme shows at once.
+      const strength = parseFloat(getComputedStyle(el).getPropertyValue("--wave-strength")) || 1;
       const loud = ms - myVoice.at < 300 ? myVoice.level : 0;
       ease += (loud - ease) * (loud > ease ? 0.35 : 0.08);
       const reach = (height / 2 - 3) * (0.08 + 0.92 * ease);
@@ -45,7 +47,7 @@ export function DictationWave() {
       for (let line = 0; line < 3; line++) {
         // Faint enough to read the words over, and fainter still in
         // silence, when the lines lie flat behind them.
-        x.globalAlpha = (0.2 - line * 0.055) * (0.3 + 0.7 * ease);
+        x.globalAlpha = Math.min(1, (0.2 - line * 0.055) * (0.3 + 0.7 * ease) * strength);
         x.beginPath();
         for (let px = from; px <= to; px += 4) {
           const along = (px - from) / span;

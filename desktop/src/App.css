@@ -1673,6 +1673,18 @@ progress {
   pointer-events: none;
   z-index: 0;
 }
+/* On a dark box the same lines read fainter, so they are drawn stronger. */
+.composer-wave {
+  --wave-strength: 1;
+}
+:root[data-theme="dark"] .composer-wave {
+  --wave-strength: 2.4;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .composer-wave {
+    --wave-strength: 2.4;
+  }
+}
 .composer-box > :not(.composer-wave) {
   position: relative;
   z-index: 1;
