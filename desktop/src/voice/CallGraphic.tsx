@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { CallState } from "./useCall";
-import { herVoice } from "./level";
+import { herVoice, myVoice } from "./level";
 
 // The call's picture: the logo's hexagon as the centre cell of a honeycomb.
 // In the centre a sphere of dots turns, swelling with her voice and drawing
 // in towards the user's; around it a cell lights for each thing she has
-// running, and amber for what waits for the user.
+// running, and amber for what waits for the user. The centre cell answers
+// the user's voice too: it draws in a little, and the lines that wave behind
+// a message being said wave along its sides.
 
 /** Points spread evenly over a sphere. */
 const SPHERE = Array.from({ length: 140 }, (_, i) => {
@@ -30,6 +32,39 @@ function hexagon(x: CanvasRenderingContext2D, cx: number, cy: number, r: number)
     const py = cy + Math.sin(a) * r;
     if (i) x.lineTo(px, py);
     else x.moveTo(px, py);
+  }
+  x.closePath();
+}
+
+/** The hexagon with each side pushed off its straight line, by how far
+ * `bend` says for that side and how far along it. */
+function wavy(
+  x: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  bend: (side: number, along: number) => number,
+) {
+  const steps = 24;
+  x.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 6 + (i * Math.PI) / 3;
+    const b = a + Math.PI / 3;
+    const ax = cx + Math.cos(a) * r;
+    const ay = cy + Math.sin(a) * r;
+    const bx = cx + Math.cos(b) * r;
+    const by = cy + Math.sin(b) * r;
+    // Straight out from the middle of the side.
+    const nx = Math.cos(a + Math.PI / 6);
+    const ny = Math.sin(a + Math.PI / 6);
+    for (let k = 0; k < steps; k++) {
+      const along = k / steps;
+      const off = bend(i, along);
+      const px = ax + (bx - ax) * along + nx * off;
+      const py = ay + (by - ay) * along + ny * off;
+      if (i || k) x.lineTo(px, py);
+      else x.moveTo(px, py);
+    }
   }
   x.closePath();
 }
@@ -71,6 +106,7 @@ export function CallGraphic({
     const colour = (name: string) =>
       getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
     let ease = 0;
+    let mine = 0;
     let spin = 0;
     // How lit each cell is, and how amber: eased, so a settled decision's
     // cell fades back rather than jumping.
@@ -143,12 +179,39 @@ export function CallGraphic({
         x.setLineDash([8, 6]);
         x.lineDashOffset = -t * 22;
       }
-      hexagon(x, cx, cy, R * 0.92);
+      // The user's voice, as the microphone tells it: quick to rise, slow
+      // to settle, as behind a message being said. Gone at once when the
+      // word passes to her, so it never waves over her thinking or speaking.
+      const mineNow = state === "listening";
+      const loud = mineNow && ms - myVoice.at < 300 ? myVoice.level : 0;
+      mine += (loud - mine) * (still ? 1 : loud > mine || !mineNow ? 0.35 : 0.08);
+      const cell = R * 0.92 * (1 - mine * 0.07);
+      hexagon(x, cx, cy, cell);
       x.stroke();
       x.setLineDash([]);
+      if (mine > 0.02 && !still) {
+        const reach = cell * 0.11 * mine;
+        x.lineWidth = 1.5;
+        for (let wave = 0; wave < 3; wave++) {
+          x.globalAlpha = (0.55 - wave * 0.13) * (0.25 + 0.75 * mine);
+          wavy(
+            x,
+            cx,
+            cy,
+            cell,
+            (side, along) =>
+              Math.sin(along * Math.PI) *
+              reach *
+              (Math.sin(along * (7 + wave * 2.5) - t * (3.2 + wave) + side * 2.4) * 0.65 +
+                Math.sin(along * (13 - wave * 2) + t * (2.1 + wave * 0.7) + side) * 0.35),
+          );
+          x.stroke();
+        }
+        x.globalAlpha = 1;
+      }
       const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.56 + ease * 0.16);
       x.save();
-      hexagon(x, cx, cy, R * 0.86);
+      hexagon(x, cx, cy, cell - R * 0.06);
       x.clip();
       x.fillStyle = blue;
       for (const [px, py, pz] of SPHERE) {
@@ -172,5 +235,14 @@ export function CallGraphic({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  return <canvas ref={canvas} className={className} aria-hidden="true" />;
+  // Standing by, the picture dims: she is there, and not listening.
+  return (
+    <canvas
+      ref={canvas}
+      className={
+        state === "standby" || state === "muted" ? `${className} call-graphic--standby` : className
+      }
+      aria-hidden="true"
+    />
+  );
 }

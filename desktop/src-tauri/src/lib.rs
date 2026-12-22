@@ -7,6 +7,7 @@ mod app_layer_ios;
 mod app_pages;
 mod apps;
 mod bootstrap;
+mod call_window;
 mod cli_updates;
 mod coordinator_build;
 mod desktop_services;
@@ -154,6 +155,8 @@ pub fn run() {
             voice::voice_audio,
             voice::voice_read,
             voice::voice_read_stop,
+            call_window::call_window_open,
+            call_window::call_window_close,
             apps::open_app_window,
             apps::leave_app_page,
             apps::app_chat_shown,

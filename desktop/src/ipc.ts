@@ -7,6 +7,19 @@ import { readAgain } from "./api/client";
 import { connectedServer, onPhone, TAILSCALE_HINT, throughTailscale } from "./connection";
 import { CLIENT_HEADER, clientHeader, type VersionAnswer } from "./compat";
 import { readTheme } from "./settings/theme";
+import {
+  onWebVoice,
+  webVoiceAudio,
+  webVoiceCan,
+  webVoiceHush,
+  webVoiceMute,
+  webVoicePlay,
+  webVoiceRead,
+  webVoiceReadStop,
+  webVoiceSpeak,
+  webVoiceStart,
+  webVoiceStop,
+} from "./voice/webVoice";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -1349,23 +1362,44 @@ export const pushTakeTap = (): Promise<PushTap | null> => invoke("push_take_tap"
 export const onPushTap = (handler: () => void): Promise<UnlistenFn> =>
   listen("push-tap", () => handler());
 
-/** A call with Mayka: the phone's speech (src/voice). */
-export const voiceAvailable = (): Promise<boolean> => invoke("voice_available");
-export const voiceStart = (): Promise<void> => invoke("voice_start");
-export const voiceStop = (): Promise<void> => invoke("voice_stop");
-export const voiceSpeak = (text: string): Promise<void> => invoke("voice_speak", { text });
+/** A call with Mayka: the device's speech (src/voice). The iPhone has its
+ * own (Voice.swift); a computer listens and speaks through the page
+ * (webVoice.ts), and leaves the words to the server's recognition. */
+const pageVoice = () => !onPhone() && webVoiceCan();
+/** Whether the device's speech gives no words of its own: the call then
+ * goes by the server's recognition alone. */
+export const voiceWordless = pageVoice;
+export const voiceAvailable = (): Promise<boolean> =>
+  pageVoice() ? Promise.resolve(true) : invoke("voice_available");
+export const voiceStart = (): Promise<void> =>
+  pageVoice() ? webVoiceStart() : invoke("voice_start");
+export const voiceStop = (): Promise<void> =>
+  pageVoice() ? Promise.resolve(webVoiceStop()) : invoke("voice_stop");
+export const voiceSpeak = (text: string): Promise<void> =>
+  pageVoice() ? Promise.resolve(webVoiceSpeak(text)) : invoke("voice_speak", { text });
 /** Plays a recorded sentence (audio bytes) after what is waiting. */
-export const voicePlay = (sound: Uint8Array): Promise<void> => invoke("voice_play", sound);
-export const voiceHush = (): Promise<void> => invoke("voice_hush");
-/** Gets the phone ready to read a reply aloud outside a call; sentences
+export const voicePlay = (sound: Uint8Array): Promise<void> =>
+  pageVoice() ? Promise.resolve(webVoicePlay(sound)) : invoke("voice_play", sound);
+/** Mutes a computer's microphone on a call, or opens it again; a phone's
+ * call has no mute. */
+export const voiceMute = (muted: boolean): void => {
+  if (pageVoice()) webVoiceMute(muted);
+};
+export const voiceHush = (): Promise<void> =>
+  pageVoice() ? Promise.resolve(webVoiceHush()) : invoke("voice_hush");
+/** Gets the device ready to read a reply aloud outside a call; sentences
  * then go through voiceSpeak and voicePlay, and each "spoke" event's text is
  * how many have been said. */
-export const voiceRead = (): Promise<void> => invoke("voice_read");
-export const voiceReadStop = (): Promise<void> => invoke("voice_read_stop");
+export const voiceRead = (): Promise<void> =>
+  pageVoice() ? Promise.resolve(webVoiceRead()) : invoke("voice_read");
+export const voiceReadStop = (): Promise<void> =>
+  pageVoice() ? Promise.resolve(webVoiceReadStop()) : invoke("voice_read_stop");
 /** The sound of what the user said, for the server's recognition: the
  * oldest finished remark (once per "closed"), or the one being said so far. */
 export const voiceAudio = (finished: boolean): Promise<Uint8Array> =>
-  invoke<ArrayBuffer>("voice_audio", { finished }).then((sound) => new Uint8Array(sound));
+  pageVoice()
+    ? Promise.resolve(webVoiceAudio(finished))
+    : invoke<ArrayBuffer>("voice_audio", { finished }).then((sound) => new Uint8Array(sound));
 /** What the phone's speech tells the call: a kind and its text. */
 export interface VoiceEvent {
   kind:
@@ -1384,4 +1418,6 @@ export interface VoiceEvent {
   text: string;
 }
 export const onVoice = (handler: (event: VoiceEvent) => void): Promise<UnlistenFn> =>
-  listen<VoiceEvent>("voice", (event) => handler(event.payload));
+  pageVoice()
+    ? Promise.resolve(onWebVoice((event) => handler(event as VoiceEvent)))
+    : listen<VoiceEvent>("voice", (event) => handler(event.payload));

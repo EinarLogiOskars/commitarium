@@ -1,7 +1,8 @@
 //! A call with Mayka: the phone's speech, for the call the app runs
 //! (src/voice). The app hands over sentences to say and hears back what the
 //! user said, as "voice" events: a kind and its text (Voice.swift lists
-//! them). Only the iPhone has a voice so far.
+//! them). These commands are the iPhone's; a computer listens and speaks
+//! through its page instead (src/voice/webVoice.ts) and never calls them.
 
 use tauri::AppHandle;
 

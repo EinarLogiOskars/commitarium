@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { onVoice, voiceAudio, voiceAvailable, voiceStart, voiceStop } from "../ipc";
-import { serverText } from "../api/voice";
+import { onVoice, voiceAudio, voiceAvailable, voiceStart, voiceStop, voiceWordless } from "../ipc";
+import { onPhone } from "../connection";
+import { serverHearing as serverCanHear, serverText } from "../api/voice";
 import { heardMyVoice } from "./level";
 
 /** How long the server may take to make out a remark. */
@@ -99,7 +100,9 @@ export function useDictation(
           setProblem(
             event.text === "speech"
               ? "Allow speech recognition for Commitarium in the phone's Settings."
-              : "Allow the microphone for Commitarium in the phone's Settings.",
+              : onPhone()
+                ? "Allow the microphone for Commitarium in the phone's Settings."
+                : "Allow the microphone for Commitarium in this computer's privacy settings.",
           );
           setOn(false);
           break;
@@ -111,7 +114,21 @@ export function useDictation(
     });
     // Stopped before it could listen, it never starts.
     let wanted = true;
-    void stop.then(() => (wanted ? voiceStart() : undefined)).catch(() => setOn(false));
+    void stop
+      // A computer leaves the words to the server's recognition: without
+      // it nothing said would ever land.
+      .then(async (): Promise<boolean> =>
+        wanted && voiceWordless() ? Boolean(await serverCanHear()) : true,
+      )
+      .then((ears) => {
+        if (!wanted) return;
+        if (ears) return voiceStart();
+        setProblem(
+          "Saying a message on a computer needs the server's own voice. Turn it on in Settings, under Server and Voice.",
+        );
+        setOn(false);
+      })
+      .catch(() => setOn(false));
     return () => {
       wanted = false;
       // What was being said when it stopped still lands. Its sound is taken
