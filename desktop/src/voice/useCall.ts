@@ -9,8 +9,10 @@ import {
   voiceSpeak,
   voiceStart,
   voiceStop,
+  voiceWordless,
 } from "../ipc";
-import { serverSpeech, serverText } from "../api/voice";
+import { onPhone } from "../connection";
+import { serverHearing as serverCanHear, serverSpeech, serverText } from "../api/voice";
 import { heardHerVoice, heardMyVoice } from "./level";
 import { Reader, echoes } from "./speech";
 
@@ -19,6 +21,11 @@ import { Reader, echoes } from "./speech";
 // sentence by sentence as the chat shows it being written. The phone's
 // speech (ipc voice*) only listens and speaks; everything about the call is
 // here, so another voice or another device replaces that part alone.
+//
+// A computer's speech (webVoice.ts) tells when someone speaks and gives no
+// words: there the server's recognition is the only one, its looks at the
+// remark so far are what shows on screen, and they are what stops her when
+// she is talked over.
 
 export type CallState = "off" | "starting" | "listening" | "thinking" | "speaking";
 
@@ -57,6 +64,10 @@ const OPENING = "Hey, what's up?";
 
 const DENIED =
   "Commitarium may not use the microphone or speech recognition. Allow both in the iPhone's Settings, under Commitarium, to call Mayka.";
+const DENIED_HERE =
+  "Commitarium may not use the microphone. Allow it in this computer's privacy settings, under Microphone, to call Mayka.";
+const NO_EARS =
+  "A call from a computer needs the server's own voice. Turn it on in Settings, under Server and Voice, then call again.";
 
 let canCall: boolean | null = null;
 
@@ -114,6 +125,8 @@ export function useCall(
   const calls = useRef(0);
   // The server's wording of the remark, begun at a lull in it.
   const early = useRef<Promise<string | null> | null>(null);
+  // A remark is being said: on a computer, the only sign of it.
+  const open = useRef(false);
   const makeOut = useCallback(async (sound: Uint8Array) => {
     if (!serverHearing.current || !sound.length) return null;
     const heard = await serverText(sound, HEARING_MS);
@@ -192,6 +205,7 @@ export function useCall(
     speakingNow.current = false;
     closing.current = false;
     calls.current += 1;
+    open.current = false;
     madeOut.current = [];
     early.current = null;
     heardDuringHers.current = [];
@@ -235,6 +249,7 @@ export function useCall(
           // a lull is no longer the whole remark.
           early.current = null;
           closing.current = false;
+          open.current = true;
           phoneWords.current = event.text;
           setHearing(shown());
           if (speakingNow.current && event.text.trim().split(/\s+/).length >= INTERRUPTS) {
@@ -261,6 +276,7 @@ export function useCall(
           // The remark is over: the server's wording is what was begun at
           // the lull, or begun now, while the phone settles on its own.
           remark.current += 1;
+          open.current = false;
           phoneWords.current = "";
           better.current = { text: "", words: 0 };
           heardDuringHers.current.push(duringHers.current);
@@ -305,7 +321,7 @@ export function useCall(
           }
           break;
         case "denied":
-          setProblem(DENIED);
+          setProblem(onPhone() ? DENIED : DENIED_HERE);
           over();
           break;
         case "failed":
@@ -322,7 +338,20 @@ export function useCall(
     // A call ended before that never starts.
     let wanted = true;
     void stop
-      .then(() => (wanted ? voiceStart() : undefined))
+      // A computer has no recognition of its own: without the server's the
+      // call would hear nothing, so it does not start.
+      .then(async (): Promise<boolean> =>
+        wanted && voiceWordless() ? Boolean(await serverCanHear()) : true,
+      )
+      .then((ears) => {
+        if (!wanted) return;
+        if (!ears) {
+          setProblem(NO_EARS);
+          over();
+          return;
+        }
+        return voiceStart();
+      })
       .catch((error) => {
         setProblem(String(error));
         over();
@@ -340,8 +369,10 @@ export function useCall(
     let looking = false;
     const timer = setInterval(() => {
       if (looking || !serverHearing.current) return;
+      const wordless = voiceWordless();
       const words = count(phoneWords.current);
-      if (words < LOOK_FROM_WORDS || words === better.current.words) return;
+      if (wordless ? !open.current : words < LOOK_FROM_WORDS || words === better.current.words)
+        return;
       const of = remark.current;
       const call = calls.current;
       looking = true;
@@ -351,6 +382,17 @@ export function useCall(
           if (heard === "none") serverHearing.current = false;
           if (typeof heard !== "object" || !heard.text) return;
           if (of !== remark.current || call !== calls.current) return;
+          if (wordless) {
+            // Her own voice, heard back, neither shows nor stops her.
+            const nearHer = speakingNow.current || Date.now() - spokeAt.current < ECHO_MS;
+            if (nearHer && echoes(heard.text, said.current, speakingNow.current)) return;
+            if (speakingNow.current && count(heard.text) >= INTERRUPTS) {
+              speakingNow.current = false;
+              setSpeaking(false);
+              talkedOver.current = turn.current;
+              hush();
+            }
+          }
           better.current = { text: heard.text, words };
           setHearing(shown());
         })
@@ -360,7 +402,7 @@ export function useCall(
         });
     }, LOOK_EVERY_MS);
     return () => clearInterval(timer);
-  }, [on]);
+  }, [on, hush]);
 
   // Her reply, said as it is written and once more when it is whole.
   useEffect(() => {
