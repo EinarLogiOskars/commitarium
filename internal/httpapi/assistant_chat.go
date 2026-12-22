@@ -263,17 +263,8 @@ func (api *API) sendConversationHandler(w http.ResponseWriter, r *http.Request) 
 		ctx = conversations.Spoken(ctx)
 	}
 	if body.Viewing != "" {
-		if api.projects == nil {
-			writeError(w, http.StatusBadRequest, "unknown_project", "viewing names no project here")
-			return
-		}
-		if _, err := api.projects.GetByID(ctx, body.Viewing); errors.Is(err, project.ErrNotFound) {
-			writeError(w, http.StatusBadRequest, "unknown_project", "viewing names no project here")
-			return
-		} else if err != nil {
-			writeConversationError(w, err)
-			return
-		}
+		// Her own chat checks it; a project gone meanwhile is no reason
+		// to lose the message.
 		ctx = conversations.Viewing(ctx, body.Viewing)
 	}
 	if sender, ok := api.conversations.(attachedSender); ok && len(body.Attachments) > 0 {

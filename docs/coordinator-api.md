@@ -2887,8 +2887,9 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   is not there any more. `viewing` (optional) is the ID of the project on the
   user's screen as they send it (MAYKA_EVERYWHERE_PLAN.md, E-D3). Only Mayka's
   own chat (`commitarium`, chat `mayka`) reads it: that turn is told which
-  project the user is looking at and sees it in full; it is not kept, and
-  any other chat ignores it. `400 unknown_project` when it names no project.
+  project the user is looking at and sees it in full; it is not kept. Any
+  other chat ignores it, and so does her own when it names no project (one
+  deleted while on screen): the message is sent all the same.
 - While a turn runs, the conversation's `activity` is `{"label", "detail",
   "started_at", "retry"}`: the assistant's latest step, read from its
   worker's activity stream and put in plain words (`label`, such as

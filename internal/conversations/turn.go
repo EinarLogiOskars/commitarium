@@ -65,11 +65,7 @@ func (service *Service) send(
 ) (Conversation, error) {
 	var err error
 	spoken := spokenIn(ctx)
-	if !isOwnChat(stored.Scope, stored.Chat) {
-		// Where the user is matters only to her own chat: any other is
-		// in its project already.
-		ctx = Viewing(ctx, "")
-	}
+	ctx = Viewing(ctx, service.viewed(ctx, stored))
 	viewing := viewingIn(ctx)
 	if _, seen := stored.Keys[key]; seen {
 		return stored.Conversation, nil
@@ -100,7 +96,7 @@ func (service *Service) send(
 		ID: messageID(stored, len(stored.Messages)), Role: "user", Text: message, Attachments: attachments,
 		Spoken: spoken, OccurredAt: service.now(),
 	})
-	prompt := service.lookingAt(ctx, viewing) + userSays(spoken) + withAttachments(message, attachments)
+	prompt := userSays(spoken) + withAttachments(message, attachments)
 	if stored.SignIn != nil && stored.LastTurn != nil {
 		// The turn kept for its agent's login is still unanswered: this one
 		// carries it along.
@@ -109,8 +105,7 @@ func (service *Service) send(
 	if len(stored.PendingEvents) > 0 {
 		// Events that need the assistant and still wait for a turn ride
 		// along with the user's; news is only a line in the chat (events.go).
-		prompt = eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents) + "\n\n" + prompt
-		stored.PendingEvents = nil
+		prompt = service.hearEvents(ctx, &stored) + "\n\n" + prompt
 	}
 	return service.startTurn(ctx, stored, settings, key, "user", prompt)
 }
@@ -177,7 +172,15 @@ func (service *Service) launchTurn(
 	}
 	stored.Keys[key] = stored.AttemptID
 	attached := turnAttachments(stored, promptRole)
-	stored.LastTurn = &turnInput{Role: promptRole, Prompt: lastPrompt, Attachments: attached, Viewing: viewingIn(ctx)}
+	about := stored.eventsAbout
+	if stored.LastTurn != nil && strings.HasSuffix(lastPrompt, stored.LastTurn.Prompt) {
+		// The same turn again: what it heard of still holds.
+		about = append(about, stored.LastTurn.About...)
+	}
+	stored.LastTurn = &turnInput{Role: promptRole, Prompt: lastPrompt, Attachments: attached, Viewing: viewingIn(ctx), About: about}
+	// Where the user is rides with the turn and not in the prompt kept, so
+	// a turn carried along or run again says it once.
+	prompt = service.lookingAt(ctx, viewingIn(ctx)) + prompt
 	stored.Status = StatusRunning
 	stored.UpdatedAt = now
 	if stored.Title == "" {
@@ -1082,7 +1085,10 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// change"), which only their messages write, and a merge
 		// is what wakes her to do it, to the address the app
 		// already has: any address change waits for the user.
-		if proposed.Type != featureartifact.AssistantDeployApp || proposed.Domain != "" {
+		// In her own chat, only for a project this turn's events are
+		// about: there project_id is hers to choose among them all.
+		if proposed.Type != featureartifact.AssistantDeployApp || proposed.Domain != "" ||
+			(isOwnChat(stored.Scope, stored.Chat) && (stored.LastTurn == nil || !slices.Contains(stored.LastTurn.About, proposed.ProjectID))) {
 			proposed.Asked = false
 		}
 		if proposed.Type == featureartifact.AssistantSetSay ||

@@ -28,6 +28,20 @@ func viewingIn(ctx context.Context) string {
 	return viewing
 }
 
+// viewed is the project ctx says the user is looking at, as a chat honours
+// it: only Mayka's own chat does, any other being in its project already,
+// and a project that is gone (deleted while on screen) counts as none.
+func (service *Service) viewed(ctx context.Context, stored record) string {
+	viewing := viewingIn(ctx)
+	if !isOwnChat(stored.Scope, stored.Chat) || !inProject(viewing) {
+		return ""
+	}
+	if _, err := service.config.Projects.GetByID(ctx, viewing); err != nil {
+		return ""
+	}
+	return viewing
+}
+
 // sameView has a turn that runs again see the project its first run saw.
 func sameView(ctx context.Context, stored record) context.Context {
 	if stored.LastTurn == nil {
@@ -52,8 +66,13 @@ func (service *Service) lookingAt(ctx context.Context, projectID string) string 
 // viewedHeading heads the project the user is looking at in her state.
 const viewedHeading = "The project the user is looking at"
 
-// maxUnfinished bounds the unfinished work listed under one project.
-const maxUnfinished = 5
+// maxUnfinished bounds the unfinished work listed under one project, and
+// maxRunLooks the runs read to tell it: her every turn waits on these, and a
+// project may hold hundreds of work orders nobody started.
+const (
+	maxUnfinished = 5
+	maxRunLooks   = 10
+)
 
 // writeUnfinished lists, under a project's line in Mayka's own chat, its
 // work that is not finished: running, waiting for the user, or failed
@@ -68,12 +87,16 @@ func (describer StateDescriber) writeUnfinished(ctx context.Context, builder *st
 		return
 	}
 	sort.Slice(features, func(i, j int) bool { return features[i].UpdatedAt.After(features[j].UpdatedAt) })
-	listed := 0
+	listed, looks := 0, 0
 	for _, item := range features {
 		if (item.Background && !item.PreviewCheck) || item.State.IsTerminal() || item.State == feature.StateDraft {
 			continue
 		}
-		run := describer.runLine(ctx, item)
+		run := ""
+		if looks < maxRunLooks && listed < maxUnfinished {
+			looks++
+			run = describer.runLine(ctx, item)
+		}
 		if item.State == feature.StateReady && run == "" {
 			// Never started: nothing is unfinished yet.
 			continue

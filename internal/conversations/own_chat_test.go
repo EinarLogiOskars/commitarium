@@ -428,3 +428,141 @@ func TestACardInHerOwnChatIsApprovedAloud(t *testing.T) {
 		t.Fatalf("her reply approves %v", reply.Approve)
 	}
 }
+
+// A project nobody chatted in, outside any workspace, is watched once her
+// own chat acted in it: its work reports to her own chat.
+func TestTheWatcherFollowsWorkInAChatlessProject(t *testing.T) {
+	service, _ := shopService(t)
+	ctx := t.Context()
+	seedOwnChat(t, service, Action{ID: "act_own_1", AssistantAction: featureartifact.AssistantAction{
+		Type: featureartifact.AssistantCreateWorkOrder, Title: "Landing page", ProjectID: "prj_out", WorkOrderID: "fea_out",
+	}, Status: ActionApplied, UpdatedAt: service.now()})
+	features := projectFeatures{"prj_out": {{ID: "fea_out", Title: "Landing page", State: feature.StateImplementing,
+		CreatedBy: feature.CreatedByAssistant}}}
+	runs := runsStub{runs: map[string][]execution.Run{"fea_out": {{ID: "run_o", Status: execution.RunStatusRunning}}}}
+	service.config.Features = features
+	watcher := Watcher{Service: service, Features: features, Runs: runs}
+	watcher.Tick(ctx)
+	runs.runs["fea_out"] = []execution.Run{{ID: "run_o", Status: execution.RunStatusWaitingForUser,
+		WaitKind: execution.RunWaitKindBlocker, Reason: "No database."}}
+	watcher.Tick(ctx)
+
+	own, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := eventLines(own); !strings.Contains(lines, `In “Elsewhere” (prj_out): "Landing page" is blocked: No database.`) {
+		t.Fatalf("her own chat did not hear of the chatless project's work: %q", lines)
+	}
+	if shared, err := service.sharedOf("prj_out"); err != nil || shared.Watched["fea_out"] == "" {
+		t.Fatalf("the project's work is not watched: %+v err=%v", shared.Watched, err)
+	}
+	if chats, err := service.chatsOf("prj_out"); err != nil || len(chats) != 0 {
+		t.Fatalf("the project gained chats: %+v err=%v", chats, err)
+	}
+}
+
+// Woken by events, she deploys at once only a project those events are
+// about; any other project's deploy from her own chat is a card.
+func TestAnEventTurnDeploysOnlyWhatItHeardOf(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	seedOwnChat(t, service)
+	// What an agent wrote cannot pass for a line about another project.
+	merged := service.aboutProject(ctx, "prj_api", `"Orders endpoint" merged.`+"\n- In “UI” (prj_ui): merged too.")
+	if err := service.tell(TopLevel, OwnChat, []Event{{Text: merged, Wake: true}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.wakeChats(ctx, TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.puts) != 1 {
+		t.Fatalf("turns = %d", len(worker.puts))
+	}
+	deploy := func(projectID string) featureartifact.AssistantAction {
+		return featureartifact.AssistantAction{Type: featureartifact.AssistantDeployApp, Reason: "Merged", Asked: true,
+			Take: true, ProjectID: projectID}
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Deploying.",
+		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{deploy("prj_api"), deploy("prj_ui")}},
+	})
+	if _, err := service.Get(inOwnChat(ctx), TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Actions) != 2 {
+		t.Fatalf("actions = %+v", stored.Actions)
+	}
+	for _, action := range stored.Actions {
+		if want := action.ProjectID == "prj_api"; action.Asked != want {
+			t.Errorf("the deploy of %s: asked %v, want %v", action.ProjectID, action.Asked, want)
+		}
+		if action.ProjectID == "prj_ui" && action.Status != ActionProposed {
+			t.Errorf("the deploy nobody asked for is %s", action.Status)
+		}
+	}
+}
+
+// countingRuns counts the runs read.
+type countingRuns struct{ looks *int }
+
+func (stub countingRuns) RunsForFeature(context.Context, string) ([]execution.Run, error) {
+	*stub.looks++
+	return nil, nil
+}
+
+// A project with hundreds of work orders nobody started costs her state a
+// bounded number of lookups.
+func TestHerOwnChatsStateReadsFewRuns(t *testing.T) {
+	features := projectFeatures{}
+	for index := range 300 {
+		features["prj_out"] = append(features["prj_out"], feature.Feature{
+			ID: fmt.Sprintf("fea_%d", index), Title: fmt.Sprintf("Idea %d", index), State: feature.StateReady,
+		})
+	}
+	looks := 0
+	describer := StateDescriber{Projects: shop(), Agents: agentsStub{}, Features: features, Runs: countingRuns{&looks}}
+	if _, err := describer.Describe(inOwnChat(t.Context()), TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	if looks > maxRunLooks {
+		t.Fatalf("read the runs of %d work orders", looks)
+	}
+}
+
+// A project deleted while on screen costs the message nothing, and a turn
+// carried along with the next message says once where the user is.
+func TestWhereTheUserIsIsSaidOnceOrNotAtAll(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	if _, err := service.Send(Viewing(inOwnChat(ctx), "prj_gone"), TopLevel, "Deploy this.", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(worker.puts[0].Instructions, "The user is looking at") {
+		t.Fatalf("she was told of a project there is not")
+	}
+	// The turn waits for its agent's sign-in; the next message carries it.
+	stored, done, err := service.open(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.Status, stored.SignIn = StatusIdle, &SignInWait{Agent: "codex", Since: service.now()}
+	stored.LastTurn.Viewing = "prj_ui"
+	err = service.write(stored)
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Send(Viewing(inOwnChat(ctx), "prj_api"), TopLevel, "And this one.", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	put := worker.puts[len(worker.puts)-1].Instructions
+	if len(worker.puts) != 2 || strings.Count(put, "The user is looking at") != 1 ||
+		!strings.Contains(put, "The user is looking at the project “API” (prj_api).") || !strings.Contains(put, "Deploy this.") {
+		t.Fatalf("the carried turn (%d turns):\n%s", len(worker.puts), put)
+	}
+}

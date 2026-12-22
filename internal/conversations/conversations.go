@@ -410,8 +410,11 @@ type record struct {
 	// changed meanwhile; elsewhere the other chats' actions, when loaded.
 	// groupHelpers are the helpers its workspace's chats started for the
 	// project, when loaded (readProject); never written back.
-	base         sharedState
-	elsewhere    []Action
+	base      sharedState
+	elsewhere []Action
+	// eventsAbout are the projects the events a turn is about to hear are
+	// about, in Mayka's own chat (hearEvents).
+	eventsAbout  []string
 	groupHelpers []Helper
 }
 

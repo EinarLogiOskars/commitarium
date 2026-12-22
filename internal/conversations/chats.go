@@ -1132,6 +1132,31 @@ func (at eventsFor) recent() route {
 	return route{at.project, ""}
 }
 
+// ownChatProjects are the projects the actions and helpers of Mayka's own
+// chat name, for the watcher to watch each.
+func (service *Service) ownChatProjects() []string {
+	if len(service.ownChats()) == 0 {
+		return nil
+	}
+	own, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		return nil
+	}
+	named := make([]string, 0)
+	note := func(projectID string) {
+		if projectID != "" && !slices.Contains(named, projectID) {
+			named = append(named, projectID)
+		}
+	}
+	for _, action := range own.Actions {
+		note(action.ProjectID)
+	}
+	for _, helper := range own.Helpers {
+		note(helper.ProjectID)
+	}
+	return named
+}
+
 // eventsOf reads what routing a project's events needs, but its own chats
 // and goal, which the caller reads under its lock.
 func (service *Service) eventsOf(ctx context.Context, scope string) eventsFor {

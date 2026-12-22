@@ -40,6 +40,9 @@ type turnInput struct {
 	// Viewing is the project the user was looking at, for the turn run
 	// again to describe the same (viewing.go).
 	Viewing string `json:"viewing,omitempty"`
+	// About are the projects the turn's events were about, in Mayka's
+	// own chat (hearEvents).
+	About []string `json:"about,omitempty"`
 }
 
 // SignIns records agents that need the user to sign in again, shared with
@@ -138,8 +141,7 @@ func (service *Service) retrySignIn(ctx context.Context, where chatRef, force bo
 	}
 	prompt := stored.LastTurn.Prompt
 	if len(stored.PendingEvents) > 0 {
-		prompt = eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents) + "\n\n" + prompt
-		stored.PendingEvents = nil
+		prompt = service.hearEvents(ctx, &stored) + "\n\n" + prompt
 	}
 	_, err = service.rerunTurn(sameView(ctx, stored), stored, settings, fmt.Sprintf("sign-in:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
 	return err

@@ -78,25 +78,20 @@ func TestACardInHerOwnChatActsOnTheProjectItNames(t *testing.T) {
 	}
 }
 
-// A message may say which project the user is looking at; one that names no
-// project is refused before it is sent.
-func TestAMessagesViewingNamesAProject(t *testing.T) {
+// A message may say which project the user is looking at; one deleted while
+// on screen does not cost them the message.
+func TestAMessagesViewingNeverRefusesIt(t *testing.T) {
 	store := shopStore()
 	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(sayProjects{&groupProjects{store: store}}, &recordingFeatureService{},
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &conversationStub{}, testAgents(), group.NewService(store))
-	send := func(body string) *httptest.ResponseRecorder {
+	for _, viewing := range []string{"prj_ui", "prj_gone"} {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/"+conversations.TopLevel+
-			"/chats/"+conversations.OwnChat+"/messages", strings.NewReader(body))
-		request.Header.Set("Idempotency-Key", "msg-1")
+			"/chats/"+conversations.OwnChat+"/messages", strings.NewReader(`{"message":"Deploy this.","viewing":"`+viewing+`"}`))
+		request.Header.Set("Idempotency-Key", "msg-"+viewing)
 		handler.ServeHTTP(recorder, request)
-		return recorder
-	}
-	if recorder := send(`{"message":"Deploy this.","viewing":"prj_gone"}`); recorder.Code != http.StatusBadRequest ||
-		!strings.Contains(recorder.Body.String(), "unknown_project") {
-		t.Fatalf("an unknown project: %d %s", recorder.Code, recorder.Body.String())
-	}
-	if recorder := send(`{"message":"Deploy this.","viewing":"prj_ui"}`); recorder.Code != http.StatusAccepted {
-		t.Fatalf("a known project: %d %s", recorder.Code, recorder.Body.String())
+		if recorder.Code != http.StatusAccepted {
+			t.Fatalf("viewing %s: %d %s", viewing, recorder.Code, recorder.Body.String())
+		}
 	}
 }

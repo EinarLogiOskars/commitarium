@@ -137,6 +137,14 @@ func (watcher Watcher) Tick(ctx context.Context) {
 			scopes = append(scopes, member.ID)
 		}
 	}
+	// So is a project Mayka's own chat acted in: work she started there
+	// reports to her own chat, whether or not the project has chats.
+	reached := watcher.Service.ownChatProjects()
+	for _, each := range projects {
+		if slices.Contains(reached, each.ID) && !slices.Contains(scopes, each.ID) {
+			scopes = append(scopes, each.ID)
+		}
+	}
 	for _, scope := range scopes {
 		if watcher.Service.forgetIfDeleted(ctx, scope) {
 			continue
@@ -820,8 +828,7 @@ func (service *Service) startWaitingTurn(ctx context.Context, stored record, set
 	if len(stored.Queued) == 0 {
 		// What happened and how things stand, never what to do: her rules
 		// and her say decide that (ADR-041).
-		prompt := eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents)
-		stored.PendingEvents = nil
+		prompt := service.hearEvents(ctx, &stored)
 		_, err := service.startTurn(ctx, stored, settings, key, "event", prompt)
 		return err
 	}
@@ -840,10 +847,9 @@ func (service *Service) startWaitingTurn(ctx context.Context, stored record, set
 	}
 	stored.Queued = nil
 	ctx = Viewing(ctx, viewing)
-	prompt := service.lookingAt(ctx, viewing) + userSays(spoken) + strings.Join(texts, "\n\n")
+	prompt := userSays(spoken) + strings.Join(texts, "\n\n")
 	if len(stored.PendingEvents) > 0 {
-		prompt = eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents) + "\n\n" + prompt
-		stored.PendingEvents = nil
+		prompt = service.hearEvents(ctx, &stored) + "\n\n" + prompt
 	}
 	_, err := service.startTurn(ctx, stored, settings, "queued:"+key, "user", prompt)
 	return err
@@ -1021,6 +1027,28 @@ func (service *Service) wakeQuietly(ctx context.Context, scope, chat, note, text
 		service.nudgeWatcher()
 	}
 	return err
+}
+
+// hearEvents takes the chat's waiting events into a turn's prompt. In
+// Mayka's own chat it notes the projects they are about, by the words
+// Commitarium itself opens each line with (aboutProject): on a turn nobody
+// asked for, she deploys only those (admit).
+func (service *Service) hearEvents(ctx context.Context, stored *record) string {
+	prompt := eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents)
+	if isOwnChat(stored.Scope, stored.Chat) {
+		if projects, err := service.config.Projects.List(ctx); err == nil {
+			for _, each := range projects {
+				about := service.aboutProject(ctx, each.ID, "")
+				if !slices.Contains(stored.eventsAbout, each.ID) && slices.ContainsFunc(stored.PendingEvents, func(event string) bool {
+					return strings.HasPrefix(event, about)
+				}) {
+					stored.eventsAbout = append(stored.eventsAbout, each.ID)
+				}
+			}
+		}
+	}
+	stored.PendingEvents = nil
+	return prompt
 }
 
 func eventsPrompt(scope, chat string, events []string) string {
