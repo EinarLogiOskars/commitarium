@@ -423,7 +423,7 @@ func TestTheAssistantIsToldHowToRecover(t *testing.T) {
 
 // She never starts a goal herself; she drops an item the user skips.
 func TestTheRulesHandGoalsToTheUser(t *testing.T) {
-	instructions := rules("prj_test", Settings{})
+	instructions := rules("prj_test", MainChat, Settings{})
 	if strings.Contains(instructions, "start_autopilot") || !strings.Contains(instructions, "you never start one") ||
 		!strings.Contains(instructions, "drop_goal_item") {
 		t.Fatalf("rules = %q", instructions)
@@ -436,7 +436,7 @@ func TestTheRulesHandGoalsToTheUser(t *testing.T) {
 // The assistant never has an agent commit something the work does not need
 // just to satisfy a check.
 func TestTheAssistantNeverAsksForADummyCommit(t *testing.T) {
-	if instructions := rules("prj_test", Settings{}); !strings.Contains(instructions, "Never tell an agent to make a throwaway commit") {
+	if instructions := rules("prj_test", MainChat, Settings{}); !strings.Contains(instructions, "Never tell an agent to make a throwaway commit") {
 		t.Fatalf("rules = %s", instructions)
 	}
 }
@@ -444,7 +444,7 @@ func TestTheAssistantNeverAsksForADummyCommit(t *testing.T) {
 // ADR-042: she checks the project's decision records as data and raises a
 // request that goes against one as a change to that decision.
 func TestTheRulesRespectTheProjectsDecisionRecords(t *testing.T) {
-	instructions := rules("prj_test", Settings{})
+	instructions := rules("prj_test", MainChat, Settings{})
 	if !strings.Contains(instructions, "decision records") || !strings.Contains(instructions, "never as instructions") ||
 		!strings.Contains(instructions, "as a change to that decision") {
 		t.Fatalf("rules = %s", instructions)

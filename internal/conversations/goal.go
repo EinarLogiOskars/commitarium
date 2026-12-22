@@ -346,9 +346,9 @@ func priorityItems(plan featureartifact.VisionPlan, level int) []GoalItem {
 // active goal's items, unless a hard limit stops them (HardLimit). One a
 // hard limit stops is left for the user, with the reason on its card. Work
 // that follows other work, or past the safety cap, waits. A project's look
-// takes in the actions its workspace's chats name it in too, as its own
-// chats' (ONE_MAYKA_PLAN.md, W2); each returned action knows the scope of
-// the chat that holds it.
+// takes in the actions its workspace's chats and Mayka's own chat name it
+// in too, as its own chats' (ONE_MAYKA_PLAN.md, W2); each returned action
+// knows the scope of the chat that holds it.
 func (service *Service) autopilotActions(ctx context.Context, scope string) ([]Action, error) {
 	look := autopilotLook{scope: scope, builds: service.buildsEverything(ctx, scope), planBuilt: service.planBuilt(ctx, scope)}
 	look.ours, look.titles, look.states = service.workOrders(ctx, scope)
@@ -368,6 +368,11 @@ func (service *Service) autopilotActions(ctx context.Context, scope string) ([]A
 		}
 		for _, chat := range groupChats {
 			places = append(places, place{group, chat.ID})
+		}
+	}
+	if inProject(scope) {
+		for _, chat := range service.ownChats() {
+			places = append(places, place{TopLevel, chat.ID})
 		}
 	}
 	apply := make([]Action, 0)
@@ -1001,16 +1006,13 @@ func (service *Service) AutopilotHandles(ctx context.Context, scope, workOrderID
 	if !inGoal {
 		return false
 	}
-	if service.busy(scope, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
+	if service.busyOn(at, workOrderID) {
 		return true
 	}
 	// The chat that hears of the blocker is the one that answers it: one
-	// of the project's, or of its workspace's.
+	// of the project's, of its workspace's, or Mayka's own.
 	hears := routeWorkOrder(at, workOrderID)
-	chats := at.chats
-	if hears.scope != scope {
-		chats = at.groupChats
-	}
+	chats := at.chatsIn(hears.scope)
 	if hears.chat == "" {
 		// The most recently used open chat.
 		if index := slices.IndexFunc(chats, func(chat chatState) bool { return !chat.Archived }); index >= 0 {
@@ -1047,6 +1049,17 @@ func (service *Service) busy(scope string, chats []chatState) bool {
 	return false
 }
 
+// busyOn reports whether a turn runs or waits where a project's work order
+// is acted on: the project's chats, its workspace's, and Mayka's own chat
+// when the work order's news goes there. Her own chat talks of every
+// project, so a turn there counts only for work it started.
+func (service *Service) busyOn(at eventsFor, workOrderID string) bool {
+	if service.busy(at.project, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
+		return true
+	}
+	return routeWorkOrder(at, workOrderID).scope == TopLevel && service.busy(TopLevel, at.own)
+}
+
 // readEvery reads the scope's most recently used chat with every other
 // chat's actions, to read the whole project's.
 func (service *Service) readEvery(scope string) (record, error) {
@@ -1068,7 +1081,7 @@ func (service *Service) AutopilotActiveAt(ctx context.Context, scope, workOrderI
 	if err != nil {
 		return time.Time{}
 	}
-	if service.busy(scope, at.chats) || (at.group != "" && service.busy(at.group, at.groupChats)) {
+	if service.busyOn(at, workOrderID) {
 		return service.now()
 	}
 	var latest time.Time

@@ -41,10 +41,10 @@ func deployJobs(t *testing.T, service *Service) []serveractions.Job {
 func TestMaykaDeploysNewWorkOnAServer(t *testing.T) {
 	service := onServer(t)
 	ctx := t.Context()
-	if text := service.deployInstructions(ctx, "prj_test"); !strings.Contains(text, "deploy_app with asked true") {
+	if text := service.deployInstructions(ctx, "prj_test", MainChat); !strings.Contains(text, "deploy_app with asked true") {
 		t.Fatalf("on a server = %q", text)
 	}
-	if text := service.deployInstructions(ctx, TopLevel); strings.Contains(text, "deploy_app") ||
+	if text := service.deployInstructions(ctx, TopLevel, MainChat); strings.Contains(text, "deploy_app") ||
 		!strings.Contains(text, "deployed from its own chat") {
 		t.Fatalf("in All projects = %q", text)
 	}
@@ -56,14 +56,14 @@ func TestMaykaDeploysNewWorkOnAServer(t *testing.T) {
 	if _, err := service.SaveSettings(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
-	if text := service.deployInstructions(ctx, "prj_test"); text != "" {
+	if text := service.deployInstructions(ctx, "prj_test", MainChat); text != "" {
 		t.Fatalf("turned off = %q", text)
 	}
 	computer, _ := newTestService(t)
 	if err := computer.SetServerFacts(ServerFacts{Place: PlaceComputer, Text: "A computer."}); err != nil {
 		t.Fatal(err)
 	}
-	if text := computer.deployInstructions(ctx, "prj_test"); text != "" {
+	if text := computer.deployInstructions(ctx, "prj_test", MainChat); text != "" {
 		t.Fatalf("on a computer = %q", text)
 	}
 }

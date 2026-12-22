@@ -1031,20 +1031,46 @@ func (stored record) everyAction() []Action {
 type route struct{ scope, chat string }
 
 // eventsFor is what routing a project's events reads: the project's chats
-// and goal, and, when it is in a workspace whose chats exist, that
-// workspace and its chats.
+// and goal, when it is in a workspace whose chats exist, that workspace and
+// its chats, and Mayka's own chat, once it exists (own, of one or none).
 type eventsFor struct {
 	project    string
 	chats      []chatState
 	goal       *Goal
 	group      string
 	groupChats []chatState
+	own        []chatState
+}
+
+// chatsIn are the chats read for one of the scopes an event may go to.
+func (at eventsFor) chatsIn(scope string) []chatState {
+	switch scope {
+	case at.project:
+		return at.chats
+	case TopLevel:
+		return at.own
+	}
+	return at.groupChats
+}
+
+// ownChats is Mayka's own chat, once it exists, as a list of one: the only
+// chat of the top level whose actions name a project
+// (MAYKA_EVERYWHERE_PLAN.md, E-D1).
+func (service *Service) ownChats() []chatState {
+	if _, err := os.Stat(service.chatPath(TopLevel, OwnChat)); err != nil {
+		return nil
+	}
+	own, err := service.readChatFile(TopLevel, OwnChat)
+	if err != nil {
+		return nil
+	}
+	return []chatState{own}
 }
 
 // routeWorkOrder names the chat an event about a project's work order goes
 // to (ADR-038, ONE_MAYKA_PLAN.md W3): the chat whose action created it, or
-// else started it, in the project's chats or in its workspace's, where an
-// action naming the project started it; for work an autopilot goal drives,
+// else started it, in the project's chats, in its workspace's or in Mayka's
+// own, where an action naming the project did; for work an autopilot goal drives,
 // the chat that started the goal; otherwise the most recently used chat of
 // the project, or, when the project has no open chat and is in a
 // workspace, of the workspace. An archived chat gets none.
@@ -1067,12 +1093,10 @@ func routeWorkOrder(at eventsFor, workOrderID string) route {
 			}
 		}
 		look(at.project, at.chats, func(Action) bool { return true })
-		look(at.group, at.groupChats, func(action Action) bool { return action.ProjectID == at.project })
-		in := at.chats
-		if found.scope != at.project {
-			in = at.groupChats
-		}
-		if found.chat != "" && open(in, found.chat) {
+		named := func(action Action) bool { return action.ProjectID == at.project }
+		look(at.group, at.groupChats, named)
+		look(TopLevel, at.own, named)
+		if found.chat != "" && open(at.chatsIn(found.scope), found.chat) {
 			return found
 		}
 	}
@@ -1108,10 +1132,35 @@ func (at eventsFor) recent() route {
 	return route{at.project, ""}
 }
 
+// ownChatProjects are the projects the actions and helpers of Mayka's own
+// chat name, for the watcher to watch each.
+func (service *Service) ownChatProjects() []string {
+	if len(service.ownChats()) == 0 {
+		return nil
+	}
+	own, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		return nil
+	}
+	named := make([]string, 0)
+	note := func(projectID string) {
+		if projectID != "" && !slices.Contains(named, projectID) {
+			named = append(named, projectID)
+		}
+	}
+	for _, action := range own.Actions {
+		note(action.ProjectID)
+	}
+	for _, helper := range own.Helpers {
+		note(helper.ProjectID)
+	}
+	return named
+}
+
 // eventsOf reads what routing a project's events needs, but its own chats
 // and goal, which the caller reads under its lock.
 func (service *Service) eventsOf(ctx context.Context, scope string) eventsFor {
-	at := eventsFor{project: scope}
+	at := eventsFor{project: scope, own: service.ownChats()}
 	if at.group = service.groupOf(ctx, scope); at.group != "" {
 		if chats, err := service.chatsOf(at.group); err == nil {
 			at.groupChats = chats

@@ -221,6 +221,10 @@ type conversationMessageRequest struct {
 	DeveloperMode *bool  `json:"developer_mode,omitempty"`
 	// Spoken marks a message said aloud on a call.
 	Spoken bool `json:"spoken,omitempty"`
+	// Viewing is the project on the user's screen as they send it. Only
+	// Mayka's own chat reads it, to know what "this" is; it is not kept
+	// (MAYKA_EVERYWHERE_PLAN.md, E-D3).
+	Viewing string `json:"viewing,omitempty"`
 	// Attachments name the files attached to it, among the scope's
 	// documents (POST /api/v1/attachments/{scope}).
 	Attachments []string `json:"attachments,omitempty"`
@@ -257,6 +261,11 @@ func (api *API) sendConversationHandler(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	if body.Spoken {
 		ctx = conversations.Spoken(ctx)
+	}
+	if body.Viewing != "" {
+		// Her own chat checks it; a project gone meanwhile is no reason
+		// to lose the message.
+		ctx = conversations.Viewing(ctx, body.Viewing)
 	}
 	if sender, ok := api.conversations.(attachedSender); ok && len(body.Attachments) > 0 {
 		conversation, err = sender.SendAttached(ctx, r.PathValue("scope"), body.Message, key, body.Attachments)
@@ -433,18 +442,22 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 		return
 	}
 	// target is the project the action acts on: the chat's own, or, from a
-	// workspace's chat, the workspace's project it names, on which it is
+	// workspace's chat or Mayka's own, the project it names, on which it is
 	// applied exactly as if that project's chat had proposed it.
 	target := scope
-	if conversations.IsGroup(scope) {
-		may, needsProject := conversations.InGroup(action.AssistantAction)
+	if conversations.Across(scope, action.Chat) {
+		may, needsProject := conversations.Carries(scope, action.AssistantAction)
 		if !may {
-			writeError(w, http.StatusConflict, "action_needs_project", "this action runs in a project's conversation, not a workspace's")
+			writeError(w, http.StatusConflict, "action_needs_project", "this action runs in a project's own conversation")
 			return
 		}
 		if needsProject {
-			if err := conversations.Member(r.Context(), api.projects, scope, action.ProjectID); errors.Is(err, conversations.ErrNotMember) {
-				writeError(w, http.StatusConflict, "not_in_workspace", err.Error())
+			if err := conversations.Reaches(r.Context(), api.projects, scope, action.ProjectID); errors.Is(err, conversations.ErrNotMember) {
+				code := "not_in_workspace"
+				if !conversations.IsGroup(scope) {
+					code = "action_needs_project"
+				}
+				writeError(w, http.StatusConflict, code, err.Error())
 				return
 			} else if err != nil {
 				writeConversationError(w, err)

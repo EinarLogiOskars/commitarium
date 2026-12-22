@@ -65,6 +65,8 @@ func (service *Service) send(
 ) (Conversation, error) {
 	var err error
 	spoken := spokenIn(ctx)
+	ctx = Viewing(ctx, service.viewed(ctx, stored))
+	viewing := viewingIn(ctx)
 	if _, seen := stored.Keys[key]; seen {
 		return stored.Conversation, nil
 	}
@@ -84,7 +86,7 @@ func (service *Service) send(
 			stored.Keys[key] = "queued"
 			stored.Queued = append(stored.Queued, Message{
 				ID: fmt.Sprintf("queued_%s_%d", stored.idPart(), stored.Turn*100+len(stored.Queued)+1), Role: "user",
-				Text: message, Attachments: attachments, Spoken: spoken, OccurredAt: service.now(),
+				Text: message, Attachments: attachments, Spoken: spoken, Viewing: viewing, OccurredAt: service.now(),
 			})
 			stored.UpdatedAt = service.now()
 			return stored.Conversation, service.write(stored)
@@ -103,8 +105,7 @@ func (service *Service) send(
 	if len(stored.PendingEvents) > 0 {
 		// Events that need the assistant and still wait for a turn ride
 		// along with the user's; news is only a line in the chat (events.go).
-		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
-		stored.PendingEvents = nil
+		prompt = service.hearEvents(ctx, &stored) + "\n\n" + prompt
 	}
 	return service.startTurn(ctx, stored, settings, key, "user", prompt)
 }
@@ -171,7 +172,15 @@ func (service *Service) launchTurn(
 	}
 	stored.Keys[key] = stored.AttemptID
 	attached := turnAttachments(stored, promptRole)
-	stored.LastTurn = &turnInput{Role: promptRole, Prompt: lastPrompt, Attachments: attached}
+	about := stored.eventsAbout
+	if stored.LastTurn != nil && strings.HasSuffix(lastPrompt, stored.LastTurn.Prompt) {
+		// The same turn again: what it heard of still holds.
+		about = append(about, stored.LastTurn.About...)
+	}
+	stored.LastTurn = &turnInput{Role: promptRole, Prompt: lastPrompt, Attachments: attached, Viewing: viewingIn(ctx), About: about}
+	// Where the user is rides with the turn and not in the prompt kept, so
+	// a turn carried along or run again says it once.
+	prompt = service.lookingAt(ctx, viewingIn(ctx)) + prompt
 	stored.Status = StatusRunning
 	stored.UpdatedAt = now
 	if stored.Title == "" {
@@ -194,7 +203,7 @@ func (service *Service) launchTurn(
 		return Conversation{}, err
 	}
 	synced := time.Since(began)
-	state, err := service.config.Describer.Describe(ctx, scope)
+	state, err := service.config.Describer.Describe(InChat(ctx, stored.Chat), scope)
 	if err != nil {
 		return Conversation{}, err
 	}
@@ -209,9 +218,10 @@ func (service *Service) launchTurn(
 	// (MAYKA_MEMORY_PLAN.md, Decision 1). What changes turn to turn follows
 	// the turn's own instructions, always whole; the state gives way to fit
 	// the worker's limit.
-	extra := rules(scope, settings)
-	if inProject(scope) || IsGroup(scope) {
-		// A workspace's chat carries its projects' work too.
+	extra := rules(scope, stored.Chat, settings)
+	if inProject(scope) || Across(scope, stored.Chat) {
+		// A workspace's chat carries its projects' work too, and her own
+		// chat every project's.
 		extra += workInstructions
 	}
 	extra += siblingsInstructions(scope, siblings)
@@ -221,7 +231,7 @@ func (service *Service) launchTurn(
 	turnExtra := service.outputsInstructions(ctx, stored)
 	turnExtra += service.focusInstructions(ctx, scope, stored.Focus)
 	extra += service.serverFactsFor(scope)
-	extra += service.deployInstructions(ctx, scope)
+	extra += service.deployInstructions(ctx, scope, stored.Chat)
 	extra += toolInstructions
 	// While the vision is planned, every turn of the chat it is planned in
 	// carries the plan as it stands (ADR-039).
@@ -400,7 +410,7 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 				// Compared once project_id is settled, as her tool's
 				// actions were (recordAct).
 				keyed := proposed
-				_ = service.checkProject(ctx, stored.Scope, &keyed)
+				_ = service.checkProject(ctx, stored.Scope, stored.Chat, &keyed)
 				if stored.actedOn(keyed) {
 					// She already acted on it with her tool during the turn.
 					continue
@@ -608,7 +618,7 @@ func buildTurnInstructions(
 	if stored.Chat == OwnChat {
 		builder.WriteString("\n\nThis is your own chat with the user: the one always behind your button, outside " +
 			"any project and not among their chats, where they talk with you about anything across their apps. " +
-			"Unlike the loose chats your rules describe, it never moves and keeps its history. An app, a " +
+			"It never moves and keeps its history. An app, a " +
 			"project, or a workspace made from it starts with a chat of its own, and nothing said here goes " +
 			"with it: put everything settled into app_brief, leave topic_start empty, propose a new " +
 			"workspace's projects from here, and tell the user the new work has its own chat.")
@@ -647,7 +657,7 @@ func recentConversation(stored record, promptRole string) string {
 // selfName tells the assistant its name, and when to use it.
 const selfName = `Your name is Mayka (said like "Mica"): use it when it comes up naturally, such as when the user asks who you are, and never sign your messages with it.`
 
-func rules(scope string, settings Settings) string {
+func rules(scope, chat string, settings Settings) string {
 	where := "You are Mayka, Commitarium's assistant for this project. The user develops it: they plan work orders and " +
 		"run sessions themselves, and you are their consultant."
 	if scope == TopLevel {
@@ -660,6 +670,24 @@ func rules(scope string, settings Settings) string {
 			"yet part of a project: research, sketch, and explain freely, but create no work; once the user makes " +
 			"it a project, or approves your plan_project (or create_app, in Developer mode), this chat moves into the new app or " +
 			"project with everything said in it, and you carry on there."
+	}
+	if isOwnChat(scope, chat) {
+		// Her own chat reaches every project (MAYKA_EVERYWHERE_PLAN.md).
+		where = "You are Mayka, Commitarium's assistant, in your own chat with the user, across all their projects " +
+			"and apps. Your state names every project with its work that is not finished, and describes in full " +
+			"the one the user is looking at, when a turn says they are looking at one: \"this\" and \"here\" " +
+			"then mean that project, and when you cannot tell which project they mean, ask. You act in any " +
+			"project from here as you would in its own chat, under that project's say: every action on a project " +
+			"names it in project_id; Commitarium refuses one that names none, or a project there is not. " +
+			"Research, answer_helper, revise, a delegate that does not test an app, and the server's setup cards " +
+			"name none. When the user wants a new app, you settle with them what to build, as the closing " +
+			"instructions of each turn say, and propose create_app, or plan_project for a real project in " +
+			"Developer mode. Goals and plan mode stay with each project: the user hands a goal from a project's " +
+			"Vision page, and plans a project in its own chat, so never propose start_autopilot, drop_goal_item " +
+			"or start_planning here. There is no say of your own here: set_say always names the project whose say " +
+			"it records. You have no checkout of any project's code in this chat: a question that needs the code " +
+			"is for that project's own chat, or a helper you delegate it to; say so rather than guess. Work you " +
+			"create or start from here reports back here, each line naming its project."
 	}
 	if IsGroup(scope) {
 		where = "You are Mayka, Commitarium's assistant in one of the user's workspaces: a group of related projects " +
@@ -1022,7 +1050,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// project chat that is not planning already.
 		return dropped
 	}
-	if reason := service.checkProject(ctx, stored.Scope, &proposed); reason != "" {
+	if reason := service.checkProject(ctx, stored.Scope, stored.Chat, &proposed); reason != "" {
 		return reason
 	}
 	action := Action{
@@ -1057,7 +1085,10 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// change"), which only their messages write, and a merge
 		// is what wakes her to do it, to the address the app
 		// already has: any address change waits for the user.
-		if proposed.Type != featureartifact.AssistantDeployApp || proposed.Domain != "" {
+		// In her own chat, only for a project this turn's events are
+		// about: there project_id is hers to choose among them all.
+		if proposed.Type != featureartifact.AssistantDeployApp || proposed.Domain != "" ||
+			(isOwnChat(stored.Scope, stored.Chat) && (stored.LastTurn == nil || !slices.Contains(stored.LastTurn.About, proposed.ProjectID))) {
 			proposed.Asked = false
 		}
 		if proposed.Type == featureartifact.AssistantSetSay ||
@@ -1073,10 +1104,11 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// (HardLimit); shown as one from the start.
 		proposed.Take = false
 	}
-	if stored.Scope == TopLevel && (proposed.Type == featureartifact.AssistantSetSay ||
+	if stored.Scope == TopLevel && proposed.ProjectID == "" && (proposed.Type == featureartifact.AssistantSetSay ||
 		proposed.Type == featureartifact.AssistantDropGoalItem) {
 		// A say and a goal belong to a project; outside one
-		// there is nothing to apply them to.
+		// there is nothing to apply them to. Her own chat names the
+		// project whose say it sets (checkProject).
 		return dropped
 	}
 	action.AssistantAction = proposed

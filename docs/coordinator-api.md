@@ -2793,8 +2793,8 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
 - Chats answer side by side: each runs its own turns, and a turn's
   instructions add a line for each other open chat that changed since this
   chat last answered. An event about a work order goes to the chat whose
-  action created it, or else started it, a workspace's chat included when
-  its action named the project; one about work an autopilot goal drives,
+  action created it, or else started it, a workspace's chat and Mayka's own
+  chat included when its action named the project; one about work an autopilot goal drives,
   and the goal's own events, to the chat that started the goal; anything
   else to the project's most recently used chat, or, when the project has
   no open chat and is in a workspace, to the workspace's (W3). There each
@@ -2884,7 +2884,12 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   `/api/v1/attachments/{scope}`; the message may then be empty. The message
   records them as `attachments`, and its turn receives them (see
   [Message attachments](#message-attachments)). `400 invalid_assistant_request` when one
-  is not there any more.
+  is not there any more. `viewing` (optional) is the ID of the project on the
+  user's screen as they send it (MAYKA_EVERYWHERE_PLAN.md, E-D3). Only Mayka's
+  own chat (`commitarium`, chat `mayka`) reads it: that turn is told which
+  project the user is looking at and sees it in full; it is not kept. Any
+  other chat ignores it, and so does her own when it names no project (one
+  deleted while on screen): the message is sent all the same.
 - While a turn runs, the conversation's `activity` is `{"label", "detail",
   "started_at", "retry"}`: the assistant's latest step, read from its
   worker's activity stream and put in plain words (`label`, such as
@@ -3064,6 +3069,13 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   app, and the server's cards name none; `create_app` and `plan_project`
   make the new project inside the workspace, and the chat stays there. In a
   project's own chat `project_id` is empty or names that project.
+  Mayka's own chat (`commitarium`, chat `mayka`; MAYKA_EVERYWHERE_PLAN.md)
+  acts the same way over every project: an action on a project carries its
+  `project_id` and is applied on it as its own chat's card would be, and the
+  work's events come back to her own chat. `409 action_needs_project` when
+  it names none or a project that does not exist, and for a goal or plan
+  mode. `set_say` there always names a project. The other chats at the top
+  level carry no `project_id`.
   Workspace cards (WORKSPACE_ACTIONS_PLAN.md) always wait for the user's
   approval, also when `asked`. `create_workspace` creates a workspace named
   `title` and moves `project_ids` into it; from a project's chat that

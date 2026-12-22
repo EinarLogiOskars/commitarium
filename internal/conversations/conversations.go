@@ -96,6 +96,35 @@ func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	return true, true
 }
 
+// Across reports whether a chat acts across projects, each action naming
+// its own in project_id: a workspace's chats over its projects, and Mayka's
+// own chat over every project (MAYKA_EVERYWHERE_PLAN.md, E-D1). The loose
+// chats at the top level do not: each becomes a project.
+func Across(scope, chat string) bool {
+	return IsGroup(scope) || isOwnChat(scope, chat)
+}
+
+// isOwnChat reports whether a chat is Mayka's own (OwnChat).
+func isOwnChat(scope, chat string) bool {
+	return scope == TopLevel && chat == OwnChat
+}
+
+// Carries says how a chat that acts across projects carries an action: a
+// workspace's as InGroup says, and Mayka's own chat the same way but for
+// what the top level differs in. It makes workspaces, and has no say of its
+// own, so set_say there always names a project.
+func Carries(scope string, action featureartifact.AssistantAction) (may, needsProject bool) {
+	if !IsGroup(scope) {
+		switch action.Type {
+		case featureartifact.AssistantCreateWorkspace:
+			return true, false
+		case featureartifact.AssistantSetSay:
+			return true, true
+		}
+	}
+	return InGroup(action)
+}
+
 // inProject reports whether a scope is one project's chats: neither the top
 // level nor a workspace's, which have no project's work of their own.
 func inProject(scope string) bool {
@@ -179,6 +208,10 @@ type Message struct {
 	Attachments []string `json:"attachments,omitempty"`
 	// Spoken marks a user's message said aloud on a call (voice.go).
 	Spoken bool `json:"spoken,omitempty"`
+	// Viewing, only on a message that waits for its turn in Mayka's own
+	// chat, is the project the user was looking at when they sent it
+	// (viewing.go); it is told to her with that turn and not kept.
+	Viewing string `json:"viewing,omitempty"`
 	// Outputs name the files a helper made, on the event that hands them
 	// back (task.go).
 	Outputs []string `json:"outputs,omitempty"`
@@ -377,8 +410,11 @@ type record struct {
 	// changed meanwhile; elsewhere the other chats' actions, when loaded.
 	// groupHelpers are the helpers its workspace's chats started for the
 	// project, when loaded (readProject); never written back.
-	base         sharedState
-	elsewhere    []Action
+	base      sharedState
+	elsewhere []Action
+	// eventsAbout are the projects the events a turn is about to hear are
+	// about, in Mayka's own chat (hearEvents).
+	eventsAbout  []string
 	groupHelpers []Helper
 }
 

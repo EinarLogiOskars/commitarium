@@ -137,6 +137,14 @@ func (watcher Watcher) Tick(ctx context.Context) {
 			scopes = append(scopes, member.ID)
 		}
 	}
+	// So is a project Mayka's own chat acted in: work she started there
+	// reports to her own chat, whether or not the project has chats.
+	reached := watcher.Service.ownChatProjects()
+	for _, each := range projects {
+		if slices.Contains(reached, each.ID) && !slices.Contains(scopes, each.ID) {
+			scopes = append(scopes, each.ID)
+		}
+	}
 	for _, scope := range scopes {
 		if watcher.Service.forgetIfDeleted(ctx, scope) {
 			continue
@@ -171,9 +179,13 @@ func (watcher Watcher) Tick(ctx context.Context) {
 		watcher.Service.tendLibrary(ctx, scope)
 	}
 	// The top level has no project's work, but research it started comes
-	// back to it, and is sent without a card (research.go).
+	// back to it, and is sent without a card (research.go). What Mayka's
+	// own chat takes on a project applies in that project's look.
 	watcher.followHelpers(ctx, TopLevel)
 	watcher.autopilot(ctx, TopLevel)
+	for _, target := range watcher.Service.groupTargets(ctx, TopLevel) {
+		watcher.autopilot(ctx, target)
+	}
 	if err := watcher.Service.wakeChats(ctx, TopLevel); err != nil {
 		log.Printf("assistant events for %s: %v", TopLevel, err)
 	}
@@ -727,13 +739,15 @@ func (service *Service) observe(
 	slices.SortFunc(wheres, func(a, b route) int {
 		return strings.Compare(a.scope+"/"+a.chat, b.scope+"/"+b.chat)
 	})
-	toGroup := false
+	outside := make([]string, 0)
 	for _, where := range wheres {
 		events := routed[where]
 		if where.scope != scope {
-			// A workspace's chat hears of many projects: each line names
-			// its own.
-			toGroup = true
+			// A workspace's chat, like Mayka's own, hears of many projects:
+			// each line names its own.
+			if !slices.Contains(outside, where.scope) {
+				outside = append(outside, where.scope)
+			}
 			events = slices.Clone(events)
 			for index := range events {
 				events[index].Text = service.aboutProject(ctx, scope, events[index].Text)
@@ -747,8 +761,8 @@ func (service *Service) observe(
 			return err
 		}
 	}
-	if toGroup {
-		if err := service.wakeChats(ctx, at.group); err != nil {
+	for _, told := range outside {
+		if err := service.wakeChats(ctx, told); err != nil {
 			return err
 		}
 	}
@@ -814,28 +828,28 @@ func (service *Service) startWaitingTurn(ctx context.Context, stored record, set
 	if len(stored.Queued) == 0 {
 		// What happened and how things stand, never what to do: her rules
 		// and her say decide that (ADR-041).
-		prompt := eventsPrompt(stored.Scope, stored.PendingEvents)
-		stored.PendingEvents = nil
+		prompt := service.hearEvents(ctx, &stored)
 		_, err := service.startTurn(ctx, stored, settings, key, "event", prompt)
 		return err
 	}
 	texts := make([]string, 0, len(stored.Queued))
 	now := service.now()
-	spoken := false
+	spoken, viewing := false, ""
 	for _, queued := range stored.Queued {
 		texts = append(texts, withAttachments(queued.Text, queued.Attachments))
 		stored.Messages = append(stored.Messages, Message{
 			ID: messageID(stored, len(stored.Messages)), Role: "user", Text: queued.Text,
 			Attachments: queued.Attachments, Spoken: queued.Spoken, OccurredAt: now,
 		})
-		// The last word decides how she answers: aloud if it was said.
-		spoken = queued.Spoken
+		// The last word decides how she answers: aloud if it was said,
+		// and about the project the user was then looking at.
+		spoken, viewing = queued.Spoken, queued.Viewing
 	}
 	stored.Queued = nil
+	ctx = Viewing(ctx, viewing)
 	prompt := userSays(spoken) + strings.Join(texts, "\n\n")
 	if len(stored.PendingEvents) > 0 {
-		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
-		stored.PendingEvents = nil
+		prompt = service.hearEvents(ctx, &stored) + "\n\n" + prompt
 	}
 	_, err := service.startTurn(ctx, stored, settings, "queued:"+key, "user", prompt)
 	return err
@@ -1015,11 +1029,36 @@ func (service *Service) wakeQuietly(ctx context.Context, scope, chat, note, text
 	return err
 }
 
-func eventsPrompt(scope string, events []string) string {
+// hearEvents takes the chat's waiting events into a turn's prompt. In
+// Mayka's own chat it notes the projects they are about, by the words
+// Commitarium itself opens each line with (aboutProject): on a turn nobody
+// asked for, she deploys only those (admit).
+func (service *Service) hearEvents(ctx context.Context, stored *record) string {
+	prompt := eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents)
+	if isOwnChat(stored.Scope, stored.Chat) {
+		if projects, err := service.config.Projects.List(ctx); err == nil {
+			for _, each := range projects {
+				about := service.aboutProject(ctx, each.ID, "")
+				if !slices.Contains(stored.eventsAbout, each.ID) && slices.ContainsFunc(stored.PendingEvents, func(event string) bool {
+					return strings.HasPrefix(event, about)
+				}) {
+					stored.eventsAbout = append(stored.eventsAbout, each.ID)
+				}
+			}
+		}
+	}
+	stored.PendingEvents = nil
+	return prompt
+}
+
+func eventsPrompt(scope, chat string, events []string) string {
 	where := "the project"
-	if IsGroup(scope) {
+	switch {
+	case IsGroup(scope):
 		// Each line names its project (aboutProject).
 		where = "the workspace's projects"
+	case isOwnChat(scope, chat):
+		where = "the user's projects"
 	}
 	return "Commitarium reports what happened in " + where + " since your last turn:\n- " + strings.Join(events, "\n- ")
 }

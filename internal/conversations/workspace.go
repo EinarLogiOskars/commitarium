@@ -47,56 +47,84 @@ func Member(ctx context.Context, projects ProjectReader, groupID, projectID stri
 	return nil
 }
 
+// Reaches answers why a chat that acts across projects does not reach
+// projectID (ErrNotMember), or nil when it does: a workspace's chats reach
+// its projects, and Mayka's own chat every project there is. Any other
+// error means it could not be told now.
+func Reaches(ctx context.Context, projects ProjectReader, scope, projectID string) error {
+	if IsGroup(scope) {
+		return Member(ctx, projects, scope, projectID)
+	}
+	if projectID == "" {
+		return notMember{"an action on a project names it in project_id"}
+	}
+	if _, err := projects.GetByID(ctx, projectID); errors.Is(err, project.ErrNotFound) {
+		return notMember{fmt.Sprintf("there is no project %s", projectID)}
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
 // checkProject checks the project an action names against the chat it is
 // proposed in, and answers why the chat cannot carry it; "" when it can. A
 // project's own chat acts only on its project, so project_id names that
-// project or none, and is cleared, as at the top level. In a workspace's
-// chat an action on a project names one of its projects; one that needs
-// none has it cleared. Work it follows in another project is checked too
-// (checkAfter).
-func (service *Service) checkProject(ctx context.Context, scope string, action *featureartifact.AssistantAction) string {
+// project or none, and is cleared, as in a loose chat at the top level. In
+// a chat that acts across projects (Across), an action on a project names
+// one the chat reaches; one that needs none has it cleared. Work it follows
+// in another project is checked too (checkAfter).
+func (service *Service) checkProject(ctx context.Context, scope, chat string, action *featureartifact.AssistantAction) string {
 	if why, err := WorkspaceScope(ctx, service.config.Projects, scope, action); why != "" {
 		return why
 	} else if err != nil {
 		return "Commitarium could not check the projects it names now; propose it again in a moment"
 	}
-	if !IsGroup(scope) {
+	if !Across(scope, chat) {
 		if action.ProjectID != "" && action.ProjectID != scope {
 			return "this chat acts only in its own project; leave project_id empty"
 		}
 		action.ProjectID = ""
 		return service.checkAfter(ctx, scope, action)
 	}
-	may, needs := InGroup(*action)
+	may, needs := Carries(scope, *action)
 	if !may {
-		return strings.ReplaceAll(string(action.Type), "_", " ") + " is done in a project's own chat, not a workspace's"
+		where := "your own chat"
+		if IsGroup(scope) {
+			where = "a workspace's"
+		}
+		return strings.ReplaceAll(string(action.Type), "_", " ") + " is done in a project's own chat, not " + where
 	}
 	if !needs {
 		action.ProjectID = ""
 		return ""
 	}
-	if err := Member(ctx, service.config.Projects, scope, action.ProjectID); err != nil {
+	if err := Reaches(ctx, service.config.Projects, scope, action.ProjectID); err != nil {
 		return err.Error()
 	}
 	return service.checkAfter(ctx, scope, action)
 }
 
-// projectOf is the project an action acts on: the one it names, from a
-// workspace's chat, or else the chat's own scope.
+// projectOf is the project an action acts on: the one it names, from a chat
+// that acts across projects, or else the chat's own scope. Only Mayka's own
+// chat keeps a project_id at the top level (checkProject).
 func projectOf(scope string, action featureartifact.AssistantAction) string {
-	if IsGroup(scope) && action.ProjectID != "" {
+	if (IsGroup(scope) || scope == TopLevel) && action.ProjectID != "" {
 		return action.ProjectID
 	}
 	return scope
 }
 
-// groupTargets are the workspace's projects its chats' waiting actions name,
-// for the watcher to look at each. A taken action whose project has left
-// the workspace is left for the user, with why.
+// groupTargets are the projects the waiting actions of a workspace's chats
+// name, or of Mayka's own chat for the top level, for the watcher to look
+// at each. A taken action whose project has left the workspace, or is gone,
+// is left for the user, with why.
 func (service *Service) groupTargets(ctx context.Context, group string) []string {
-	chats, err := service.chatsOf(group)
-	if err != nil {
-		return nil
+	chats := service.ownChats()
+	if group != TopLevel {
+		var err error
+		if chats, err = service.chatsOf(group); err != nil {
+			return nil
+		}
 	}
 	targets := make([]string, 0)
 	for _, chat := range chats {
@@ -110,10 +138,10 @@ func (service *Service) groupTargets(ctx context.Context, group string) []string
 			if action.Status != ActionProposed || action.AutoTried || action.ProjectID == "" {
 				continue
 			}
-			if err := Member(ctx, service.config.Projects, group, action.ProjectID); err != nil {
+			if err := Reaches(ctx, service.config.Projects, group, action.ProjectID); err != nil {
 				if !errors.Is(err, ErrNotMember) {
 					// Not known now: the next look tries again.
-					log.Printf("is %s in workspace %s: %v", action.ProjectID, group, err)
+					log.Printf("does %s reach %s: %v", group, action.ProjectID, err)
 					continue
 				}
 				if taken(*action) {
@@ -140,12 +168,26 @@ func (service *Service) groupTargets(ctx context.Context, group string) []string
 }
 
 // readProject reads a project's actions as readEvery does, with those its
-// workspace's chats name it in among the other chats' (elsewhere), and the
-// helpers they started for it (groupHelpers).
+// workspace's chats and Mayka's own chat name it in among the other chats'
+// (elsewhere), and the helpers they started for it (groupHelpers).
 func (service *Service) readProject(ctx context.Context, scope string) (record, error) {
 	stored, err := service.readEvery(scope)
 	if err != nil {
 		return record{}, err
+	}
+	if len(service.ownChats()) > 0 {
+		if own, err := service.readChat(TopLevel, OwnChat); err == nil {
+			for _, action := range own.Actions {
+				if action.ProjectID == scope {
+					stored.elsewhere = append(stored.elsewhere, action)
+				}
+			}
+			for _, helper := range own.Helpers {
+				if helper.ProjectID == scope {
+					stored.groupHelpers = append(stored.groupHelpers, helper)
+				}
+			}
+		}
 	}
 	if group := service.groupOf(ctx, scope); group != "" {
 		if shared, err := service.readEvery(group); err == nil {
