@@ -137,7 +137,10 @@ export function useCall(
     [standsBy],
   );
   const awakeAtOpen = useRef<boolean | null>(null);
-  const heardAwake = useRef<{ awake: boolean; at: number }[]>([]);
+  const heardAwake = useRef<{ awake: boolean; at: number; cut: boolean }[]>([]);
+  // The remark that was being said as the call was muted: cut off, it is
+  // not sent. One finished before the mute still is.
+  const cutOff = useRef(-1);
   // When a remark last reached her. One that began soon after is hers too,
   // though the one before it was still being made out as it began.
   const reached = useRef(0);
@@ -272,6 +275,7 @@ export function useCall(
     duringHers.current = null;
     heardAwake.current = [];
     mutedNow.current = false;
+    cutOff.current = -1;
     setMuted(false);
     heldBack.current = [];
     unsettled.current = 0;
@@ -351,6 +355,7 @@ export function useCall(
         case "closed": {
           // The remark is over: the server's wording is what was begun at
           // the lull, or begun now, while the phone settles on its own.
+          const cut = cutOff.current === remark.current;
           remark.current += 1;
           unsettled.current += 1;
           open.current = false;
@@ -358,7 +363,11 @@ export function useCall(
           better.current = { text: "", words: 0 };
           heardDuringHers.current.push(duringHers.current);
           duringHers.current = null;
-          heardAwake.current.push({ awake: awakeAtOpen.current ?? awake(), at: openedAt.current });
+          heardAwake.current.push({
+            awake: awakeAtOpen.current ?? awake(),
+            at: openedAt.current,
+            cut,
+          });
           awakeAtOpen.current = null;
           const whole = voiceAudio(true);
           madeOut.current.push(early.current ?? whole.then(makeOut).catch(() => null));
@@ -368,16 +377,15 @@ export function useCall(
         case "heard": {
           const made = madeOut.current.shift() ?? Promise.resolve(null);
           const hers = heardDuringHers.current.shift() ?? null;
-          const began = heardAwake.current.shift() ?? { awake: true, at: 0 };
+          const began = heardAwake.current.shift() ?? { awake: true, at: 0, cut: false };
           const call = calls.current;
           inTurn.current = inTurn.current.then(async () => {
             // The server's wording, or the phone's when it has none.
             const wording = await made;
             let text = wording || event.text;
             if (call !== calls.current) return;
-            // Said as the call was muted: not for her.
-            if (mutedNow.current) return;
             if (!phoneWords.current) setHearing("");
+            if (began.cut) return;
             const wasAwake =
               began.awake || (reached.current > 0 && began.at - reached.current < AWAKE_MS);
             if (wording === null && voiceWordless()) {
@@ -643,16 +651,23 @@ export function useCall(
 
   const mute = useCallback(
     (next: boolean) => {
-      if (!onRef.current || mutedNow.current === next) return;
+      // Not before the microphone is there to mute.
+      if (!onRef.current || !listeningNow.current || mutedNow.current === next) return;
       mutedNow.current = next;
       setMuted(next);
       voiceMute(next);
       if (next) {
-        // She stops where she is; the rest of that reply stays unsaid.
+        if (open.current) cutOff.current = remark.current;
+        // Muted over her goodbye, the call ends as it was about to.
+        if (closing.current) {
+          void voiceStop();
+          over();
+          return;
+        }
+        // She stops where she is; what she says next waits.
         if (speakingNow.current) {
           speakingNow.current = false;
           setSpeaking(false);
-          talkedOver.current = turn.current;
           hush();
         }
         return;
@@ -666,7 +681,7 @@ export function useCall(
           : held,
       );
     },
-    [say, hush],
+    [say, hush, over],
   );
 
   // Whether she stands by now, looked at as time passes.
