@@ -180,9 +180,11 @@ export function CallGraphic({
         x.lineDashOffset = -t * 22;
       }
       // The user's voice, as the microphone tells it: quick to rise, slow
-      // to settle, as behind a message being said.
-      const loud = state === "listening" && ms - myVoice.at < 300 ? myVoice.level : 0;
-      mine += (loud - mine) * (still ? 1 : loud > mine ? 0.35 : 0.08);
+      // to settle, as behind a message being said. Gone at once when the
+      // word passes to her, so it never waves over her thinking or speaking.
+      const mineNow = state === "listening";
+      const loud = mineNow && ms - myVoice.at < 300 ? myVoice.level : 0;
+      mine += (loud - mine) * (still ? 1 : loud > mine || !mineNow ? 0.35 : 0.08);
       const cell = R * 0.92 * (1 - mine * 0.07);
       hexagon(x, cx, cy, cell);
       x.stroke();
