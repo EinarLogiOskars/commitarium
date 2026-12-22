@@ -1567,7 +1567,9 @@ progress {
 }
 .call-screen__buttons {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 .call-screen--window .call-screen__end {
@@ -1595,8 +1597,10 @@ progress {
 .call-screen__says .call-bar__waiting {
   align-self: center;
 }
-.call-screen__end {
+.call-screen__buttons {
   margin-top: 10px;
+}
+.call-screen__end {
   padding: 10px 26px;
   border-radius: 999px;
 }

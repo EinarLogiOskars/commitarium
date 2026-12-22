@@ -58,6 +58,9 @@ export function CallWindow() {
         <button className="ghost" onClick={() => tell("back")}>
           Back into the app
         </button>
+        <button className="ghost" onClick={() => tell("mute")}>
+          {shown.state === "muted" ? "Unmute" : "Mute"}
+        </button>
         <button className="call-screen__end" onClick={() => tell("end")}>
           End call
         </button>

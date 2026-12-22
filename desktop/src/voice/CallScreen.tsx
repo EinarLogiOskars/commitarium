@@ -82,15 +82,22 @@ export function CallScreen({
           </button>
         )}
       </div>
-      <button
-        className="call-screen__end"
-        onClick={() => {
-          onEnd();
-          call.end();
-        }}
-      >
-        End call
-      </button>
+      <div className="call-screen__buttons">
+        {call.mute && (
+          <button className="ghost" onClick={() => call.mute?.(call.state !== "muted")}>
+            {call.state === "muted" ? "Unmute" : "Mute"}
+          </button>
+        )}
+        <button
+          className="call-screen__end"
+          onClick={() => {
+            onEnd();
+            call.end();
+          }}
+        >
+          End call
+        </button>
+      </div>
       {decision && deciding && (
         <div className="call-screen__sheet" role="dialog" aria-label="Waiting for you">
           <div className="call-screen__decision">{decision}</div>
