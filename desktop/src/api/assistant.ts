@@ -21,6 +21,9 @@ export interface AssistantSettings {
   /** The recognition model the server listens with; absent, the one it
    * comes with. */
   hearing?: string;
+  /** The voice runs on the server's NVIDIA graphics card, where it has one
+   * Docker can reach. */
+  voice_card?: boolean;
   updated_at?: string;
 }
 

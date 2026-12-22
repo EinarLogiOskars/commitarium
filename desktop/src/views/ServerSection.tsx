@@ -1675,19 +1675,23 @@ function VoiceSection() {
   const state = hearing?.models[chosen];
   // Turned on and not here yet (the server is downloading it), or a model
   // on its way: look again until it is here.
-  const arriving = on && (!hearing || state === "downloading");
+  // The same after asking for the graphics card, or no longer: the server
+  // swaps its voice service within a minute.
+  const card = on && !!settings?.voice_card;
+  const arriving = on && (!hearing || state === "downloading" || card !== !!hearing.card);
   useEffect(() => {
     if (!arriving) return;
     const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
     return () => clearInterval(timer);
   }, [arriving]);
 
-  const save = async (change: Pick<AssistantSettings, "voice" | "hearing">) => {
+  const save = async (change: Pick<AssistantSettings, "voice" | "hearing" | "voice_card">) => {
     setError(null);
     try {
       const now = { ...(await getAssistantSettings()) };
       delete now.voice;
       delete now.hearing;
+      delete now.voice_card;
       setSettings(await saveAssistantSettings({ ...now, ...change }));
       // The chosen model is fetched now, not during the next call.
       setHearing(await serverHearing(true));
@@ -1712,11 +1716,40 @@ function VoiceSection() {
           type="checkbox"
           checked={on}
           onChange={(e) =>
-            void save({ voice: e.target.checked ? "on" : undefined, hearing: settings.hearing })
+            void save({
+              voice: e.target.checked ? "on" : undefined,
+              hearing: settings.hearing,
+              voice_card: settings.voice_card,
+            })
           }
         />
         <span>Use this server&apos;s voice</span>
       </label>
+      {on && (
+        <>
+          <label className="set__row">
+            <input
+              type="checkbox"
+              checked={card}
+              onChange={(e) =>
+                void save({
+                  voice: "on",
+                  hearing: settings.hearing,
+                  voice_card: e.target.checked || undefined,
+                })
+              }
+            />
+            <span>Use the server&apos;s graphics card</span>
+          </label>
+          <p className="muted set__note" aria-live="polite">
+            {card && hearing?.card
+              ? "The graphics card is in use."
+              : card
+                ? "Switching over, which takes a minute, and the first time a download of about 3 GB. A server with no card Docker can reach keeps using its processor."
+                : "She hears and speaks several times faster on an NVIDIA graphics card. The server needs the card set up for Docker (the NVIDIA Container Toolkit)."}
+          </p>
+        </>
+      )}
       {on && !hearing && (
         <p className="muted set__note" aria-live="polite">
           Getting the voice ready: the server is downloading it, which can take several minutes.
@@ -1735,6 +1768,7 @@ function VoiceSection() {
                 void save({
                   voice: "on",
                   hearing: e.target.value === hearing.built_in ? undefined : e.target.value,
+                  voice_card: settings.voice_card,
                 })
               }
             >

@@ -15,6 +15,10 @@ downloaded once and kept. Until it is there the built-in one listens.
 
 Nothing is loaded until it is asked for, and what has not been used for a
 while is let go, so a server that never takes a call spends no memory on one.
+
+Where the image has the libraries for it and the server an NVIDIA graphics
+card, both models run on the card, which is several times faster. Anything
+the card cannot do is done on the processor instead.
 """
 
 import gc
@@ -28,7 +32,9 @@ import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import ctranslate2
 import numpy as np
+import onnxruntime
 from faster_whisper import WhisperModel
 from faster_whisper.utils import download_model
 from kokoro_onnx import Kokoro
@@ -64,6 +70,49 @@ NAME = re.compile(r"\bMayka\b", re.IGNORECASE)
 KNOWN = "Mayka, Commitarium."
 # Her name as it is still heard at times: it sounds like all of these.
 HEARD_NAME = re.compile(r"\b(Myka|Micah|Maika|Mica)\b", re.IGNORECASE)
+
+
+
+
+def card_found() -> bool:
+    try:
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:  # noqa: BLE001 - no driver, no libraries
+        return False
+
+
+# Whether each model goes on a graphics card. Turned off for good the first
+# time the card cannot take that model, so a call is slowed once and not
+# each time.
+on_card = {
+    part: os.environ.get("COMMITARIUM_VOICE_CARD", "") != "off" and card_found() for part in ("ears", "voice")
+}
+
+
+def no_card(part: str, error: Exception) -> None:
+    on_card[part] = False
+    print(f"[voice] the graphics card could not take the {part}, the processor does: {error}", flush=True)
+
+
+def listener(name: str) -> WhisperModel:
+    if on_card["ears"]:
+        try:
+            return WhisperModel(where(name), device="cuda", compute_type="float32")
+        except Exception as error:  # noqa: BLE001 - too old a driver, no room left
+            no_card("ears", error)
+    return WhisperModel(where(name), device="cpu", compute_type="int8")
+
+
+def speaker() -> Kokoro:
+    if on_card["voice"] and "CUDAExecutionProvider" in onnxruntime.get_available_providers():
+        try:
+            session = onnxruntime.InferenceSession(
+                "/model/kokoro-v1.0.onnx", providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
+            )
+            return Kokoro.from_session(session, "/model/voices-v1.0.bin")
+        except Exception as error:  # noqa: BLE001
+            no_card("voice", error)
+    return Kokoro("/model/kokoro-v1.0.onnx", "/model/voices-v1.0.bin")
 
 
 def where(name: str) -> str:
@@ -113,6 +162,8 @@ def hearing() -> dict:
     return {
         "built_in": BUILT_IN,
         "loaded": whisper_name,
+        # Whether the graphics card does any of the work.
+        "card": any(on_card.values()),
         "models": {name: "ready" if ready(name) else on_their_way.get(name, "absent") for name in OFFERED},
     }
 
@@ -131,7 +182,7 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
         if whisper_name != name:
             whisper, whisper_name = None, None
             gc.collect()
-            whisper, whisper_name = WhisperModel(where(name), device="cpu", compute_type="int8"), name
+            whisper, whisper_name = listener(name), name
         used = time.monotonic()
         # Each remark stands alone; the parts with no voice in them are left
         # out, since the model makes up words for silence.
@@ -152,7 +203,7 @@ def speech(text: str) -> bytes:
     global kokoro, used
     with one_at_a_time:
         if kokoro is None:
-            kokoro = Kokoro("/model/kokoro-v1.0.onnx", "/model/voices-v1.0.bin")
+            kokoro = speaker()
         used = time.monotonic()
         samples, rate = kokoro.create(NAME.sub("Myka", text), voice=VOICE, speed=1.0, lang="en-us")
     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")

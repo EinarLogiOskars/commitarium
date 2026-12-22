@@ -39,6 +39,7 @@ const RELEASE_REPOSITORIES: &[&str] = &[
     "ghcr.io/einarlogioskars/commitarium-codex-worker",
     "ghcr.io/einarlogioskars/commitarium-claude-worker",
     "ghcr.io/einarlogioskars/commitarium-voice",
+    "ghcr.io/einarlogioskars/commitarium-voice-card",
 ];
 const ENVIRONMENT_REPOSITORIES: &[&str] = &[
     "commitarium-codex-environment",

@@ -23,6 +23,7 @@ release.
   - `commitarium-codex-worker`
   - `commitarium-claude-worker`
   - `commitarium-voice` (Mayka's voice on a call; optional in the stack)
+  - `commitarium-voice-card` (the same for a server with an NVIDIA graphics card; `linux/amd64` only)
 - Keep the workflows' `contents: write` and `packages: write` permissions
   available to `GITHUB_TOKEN`.
 - Configure the repository Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and

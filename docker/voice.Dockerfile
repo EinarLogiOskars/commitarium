@@ -4,8 +4,27 @@
 # with the phone's own.
 FROM python:3.11-slim
 
+# CARD=1 builds the image for a server with an NVIDIA graphics card
+# (commitarium-voice-card): the same service with the libraries that run both
+# models on the card, several times faster and a few GB larger. They are the
+# CUDA 12 ones at versions that still run on cards and drivers some years
+# old; the speech library is held back to its last release for CUDA 12.
+# Without a card the image works as the plain one does.
+ARG CARD=
 RUN pip install --no-cache-dir kokoro-onnx==0.6.1 onnxruntime==1.32.0 numpy==2.4.6 \
-    faster-whisper==1.2.1 ctranslate2==4.9.4
+    faster-whisper==1.2.1 ctranslate2==4.9.4 \
+    && if [ -n "$CARD" ]; then \
+      pip uninstall -y onnxruntime \
+      && pip install --no-cache-dir onnxruntime-gpu==1.23.2 \
+        nvidia-cublas-cu12==12.9.3.13 nvidia-cudnn-cu12==9.1.0.70 nvidia-cuda-runtime-cu12==12.9.79 \
+        nvidia-cufft-cu12==11.4.1.4 nvidia-curand-cu12==10.3.10.19 nvidia-cuda-nvrtc-cu12==12.9.86 \
+        nvidia-nvjitlink-cu12==12.9.86; \
+    fi
+# Where those libraries are (nothing is there in the plain image), and what
+# of the card the container asks its host for.
+ARG NVIDIA=/usr/local/lib/python3.11/site-packages/nvidia
+ENV LD_LIBRARY_PATH=${NVIDIA}/cublas/lib:${NVIDIA}/cudnn/lib:${NVIDIA}/cuda_runtime/lib:${NVIDIA}/cufft/lib:${NVIDIA}/curand/lib:${NVIDIA}/cuda_nvrtc/lib:${NVIDIA}/nvjitlink/lib \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 # The model and its voices, pinned by checksum.
 ADD --chmod=0755 --checksum=sha256:7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5 \
