@@ -85,6 +85,8 @@ const LOOK_TICK_MS = 300;
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
 const AWAKE_MS = 30_000;
+/** How long after a remark is sent its turn may still be about to start. */
+const SENT_MS = 10_000;
 /** How many sentences held back while muted are still said after it; a
  * longer answer is left to the chat. */
 const SAID_AFTER_MUTE = 6;
@@ -419,6 +421,7 @@ export function useCall(
               if (asked === null) return;
               stirred.current = Date.now();
               reached.current = Date.now();
+              unsaidNext.current = false;
               setAsleep(false);
               if (!asked) {
                 say(["Yes?"]);
@@ -576,6 +579,10 @@ export function useCall(
     const last = replies[replies.length - 1]?.id ?? null;
     if (conversation.status === "running") {
       turn.current = conversation.turn_started_at ?? null;
+      if (unsaidNext.current) {
+        unsaidNext.current = false;
+        talkedOver.current = turn.current;
+      }
       if (talkedOver.current && talkedOver.current === turn.current) return;
       // What she says while she works, each line once.
       const lines = conversation.activity?.said ?? [];
@@ -691,15 +698,25 @@ export function useCall(
     };
   }, [on, say]);
 
+  // Sent to stand by just after a remark went to her: its answer, on a turn
+  // that had yet to start, is left unsaid.
+  const unsaidNext = useRef(false);
   // Standing by at the user's word, not after a silence: as if nothing had
   // been said for a long while. What she was saying stops, and a remark
   // being said is not hers.
   const standBy = useCallback(() => {
     if (!onRef.current || mutedNow.current) return;
+    // A remark just sent, whose turn has yet to start, goes unsaid too.
+    unsaidNext.current = !turn.current && Date.now() - reached.current < SENT_MS;
     stirred.current = 0;
     spokeAt.current = 0;
     reached.current = 0;
-    if (open.current) cutOff.current = remark.current;
+    // The remark being said is not hers, nor are those still being made out.
+    if (open.current) {
+      cutOff.current = remark.current;
+      awakeAtOpen.current = false;
+    }
+    for (const waiting of heardAwake.current) waiting.cut = true;
     // The answer she is on stays in the chat, unsaid.
     if (turn.current) talkedOver.current = turn.current;
     speakingNow.current = false;

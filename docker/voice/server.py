@@ -181,11 +181,7 @@ PHANTOMS = {
     "thanks",
     "thanks for watching",
     "thank you for watching",
-    "bye",
-    "bye bye",
     "you",
-    "okay",
-    "so",
 }
 
 
