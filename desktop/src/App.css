@@ -1523,6 +1523,27 @@ progress {
   position: absolute;
   top: calc(env(safe-area-inset-top) + 10px);
   right: 14px;
+  display: flex;
+  gap: 6px;
+}
+/* The call in a window of its own (CallWindow): small, so the picture
+   takes what the window's height leaves it. */
+.call-screen--window {
+  gap: 10px;
+  padding: 12px;
+}
+.call-screen--window .call-screen__graphic {
+  width: min(86vw, calc(100vh - 170px));
+  height: min(86vw, calc(100vh - 170px));
+}
+.call-screen__buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.call-screen--window .call-screen__end {
+  margin-top: 0;
+  padding: 8px 18px;
 }
 .call-screen__picture {
   padding: 0;

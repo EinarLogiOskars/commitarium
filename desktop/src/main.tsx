@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppChat, AppChatLayer, AppWindow } from "./views/AppWindow";
+import { CallWindow } from "./voice/CallWindow";
 import { PhonePairing, StartChoice } from "./views/StartChoice";
 import { askCoordinatorToken, connectBridge } from "./api/client";
 import { setPhone, setServer } from "./connection";
@@ -27,6 +28,7 @@ if (
 // M5), told which app by its query, and has a way back.
 // An app not live yet on a server opens waiting for it instead.
 const told = window as {
+  __COMMITARIUM_CALL__?: boolean;
   __COMMITARIUM_APP__?: string;
   __COMMITARIUM_PREVIEW__?: boolean;
   __COMMITARIUM_WAITING__?: boolean;
@@ -56,6 +58,12 @@ const main = (
 );
 
 async function start() {
+  // A call's own window shows the call the main window holds, and nothing
+  // else (voice/ownWindow.ts).
+  if (told.__COMMITARIUM_CALL__) {
+    show(<CallWindow />);
+    return;
+  }
   // On this computer the coordinator's token is read once the stack has made
   // it; on a server the bridge's token is set below.
   const localToken = () => coordinatorConnection().then((connection) => connection?.token ?? null);

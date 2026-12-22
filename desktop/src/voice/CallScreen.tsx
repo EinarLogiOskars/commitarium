@@ -15,6 +15,7 @@ export function CallScreen({
   waiting,
   decision,
   onChat,
+  onWindow,
   onEnd,
 }: {
   call: Call;
@@ -26,6 +27,8 @@ export function CallScreen({
   decision: ReactNode | null;
   /** Shows the chat, with the call going on in a bar. */
   onChat: () => void;
+  /** Moves the call to a window of its own, where there can be one. */
+  onWindow?: () => void;
   /** The call is hung up from here: the next one opens on this screen. */
   onEnd: () => void;
 }) {
@@ -46,9 +49,16 @@ export function CallScreen({
   // Over the whole window, whatever the chat sits inside.
   return createPortal(
     <div className="call-screen" role="dialog" aria-label="Call with Mayka">
-      <button className="ghost call-screen__chat" onClick={onChat}>
-        Show the chat
-      </button>
+      <div className="call-screen__chat">
+        {onWindow && (
+          <button className="ghost" onClick={onWindow}>
+            Own window
+          </button>
+        )}
+        <button className="ghost" onClick={onChat}>
+          Show the chat
+        </button>
+      </div>
       {decision ? (
         <button
           className="call-screen__picture"

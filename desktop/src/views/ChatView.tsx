@@ -33,6 +33,7 @@ import { useReadAloud } from "../voice/useReadAloud";
 import { MessageTools } from "../voice/MessageTools";
 import { CallBar } from "../voice/CallBar";
 import { CallScreen } from "../voice/CallScreen";
+import { useCallWindow } from "../voice/ownWindow";
 import { CALL_ASKED, takeCallAsked } from "../voice/asked";
 import {
   useCallback,
@@ -930,6 +931,9 @@ export function ChatView({
       text: `Looking up: ${title}`,
     })),
   ];
+  // On a computer the call can move to a window of its own, with the chat
+  // and the rest of the app free under it.
+  const callWindow = useCallWindow(call, runningNow.length, waitingForUser);
   const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
   const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
 
@@ -1453,15 +1457,18 @@ export function ChatView({
         )}
         {call.problem && <p className="note composer__problem">{call.problem}</p>}
         {dictation.problem && <p className="note composer__problem">{dictation.problem}</p>}
-        {calling && callInChat && (
+        {calling && (callInChat || callWindow.on) && (
           <CallBar
             call={call}
             running={runningNow.length}
             waiting={waitingForUser}
-            onOpen={() => setCallInChat(false)}
+            onOpen={() => {
+              callWindow.close();
+              setCallInChat(false);
+            }}
           />
         )}
-        {calling && !callInChat && (
+        {calling && !callInChat && !callWindow.on && (
           <CallScreen
             call={call}
             running={runningNow.length}
@@ -1479,6 +1486,7 @@ export function ChatView({
               ) : null
             }
             onChat={() => setCallInChat(true)}
+            onWindow={callWindow.can ? callWindow.open : undefined}
             onEnd={() => setCallInChat(false)}
           />
         )}

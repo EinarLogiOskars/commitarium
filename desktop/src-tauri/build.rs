@@ -20,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "voice_audio",
     "voice_read",
     "voice_read_stop",
+    "call_window_open",
+    "call_window_close",
     "app_chat_shown",
     "app_chat_hidden",
     "open_in_app",
