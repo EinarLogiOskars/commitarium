@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "call",
+  "description": "The call's own window (call_window.rs): it hears what to show and says what was pressed, as events, and invokes none of Commitarium's commands",
+  "platforms": ["macOS", "windows", "linux"],
+  "windows": ["call"],
+  "permissions": ["core:event:default"]
+}
