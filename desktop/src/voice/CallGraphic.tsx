@@ -3,8 +3,8 @@ import type { CallState } from "./useCall";
 import { herVoice, myVoice } from "./level";
 
 // The call's picture: the logo's hexagon as the centre cell of a honeycomb.
-// In the centre a sphere of dots turns, swelling with her voice and drawing
-// in towards the user's; around it a cell lights for each thing she has
+// In the centre a sphere of dots turns, growing and shrinking with how loud
+// her voice is and drawing in towards the user's; around it a cell lights for each thing she has
 // running, and amber for what waits for the user. The centre cell answers
 // the user's voice too: it draws in a little, and the lines that wave behind
 // a message being said wave along its sides.
@@ -192,7 +192,8 @@ export function CallGraphic({
           : 0;
       ease += (level - ease) * (told ? 0.45 : 0.2);
       const thinking = state === "thinking" || state === "starting";
-      spin += still ? 0 : thinking ? 0.035 : 0.008 + ease * 0.02;
+      // A steady turn while she speaks: her voice shows in its size alone.
+      spin += still ? 0 : thinking ? 0.035 : 0.008;
       x.strokeStyle = blue;
       x.lineWidth = 2.5 * thick;
       if (thinking) {
@@ -229,7 +230,7 @@ export function CallGraphic({
         }
         x.globalAlpha = 1;
       }
-      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.56 + ease * 0.16);
+      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.54 + ease * 0.2);
       x.save();
       hexagon(x, cx, cy, cell - R * 0.06);
       x.clip();
@@ -240,11 +241,9 @@ export function CallGraphic({
         const sz = -px * Math.sin(spin) + pz * Math.cos(spin);
         const ty = py * 0.94 - sz * 0.34;
         const depth = (py * 0.34 + sz * 0.94 + 1) / 2;
-        // Her voice runs over the sphere as a wave from pole to pole.
-        const wave = speaking ? 1 + ease * 0.24 * Math.sin(py * 5 - t * 10) : 1;
         x.globalAlpha = 0.18 + depth * 0.82;
         x.beginPath();
-        x.arc(cx + sx * r * wave, cy + ty * r * wave, size * (0.0035 + depth * 0.006), 0, 7);
+        x.arc(cx + sx * r, cy + ty * r, size * (0.0035 + depth * 0.006), 0, 7);
         x.fill();
       }
       x.restore();
