@@ -21,6 +21,8 @@ permissions = [
   "allow-voice-audio",
   "allow-voice-read",
   "allow-voice-read-stop",
+  "allow-call-window-open",
+  "allow-call-window-close",
   "allow-app-chat-shown",
   "allow-app-chat-hidden",
   "allow-open-in-app",
