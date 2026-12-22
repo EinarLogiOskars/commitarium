@@ -32,28 +32,26 @@ export function CallWindow() {
       void levels.then((stop) => stop());
     };
   }, []);
-  const picture = (
-    <CallGraphic
-      className="call-screen__graphic"
-      state={shown.state}
-      heard={shown.hearing}
-      running={shown.running}
-      waiting={shown.waiting}
-    />
-  );
   return (
     <div className="call-screen call-screen--window" role="dialog" aria-label="Call with Mayka">
-      {shown.waiting > 0 ? (
-        <button
-          className="call-screen__picture"
-          onClick={() => tell("app")}
-          aria-label="Show what waits for you"
-        >
-          {picture}
-        </button>
-      ) : (
-        <div className="call-screen__picture">{picture}</div>
-      )}
+      {/* One element whether or not something waits: the picture keeps
+          turning as a decision is settled. */}
+      <button
+        className="call-screen__picture"
+        onClick={() => shown.waiting > 0 && tell("app")}
+        tabIndex={shown.waiting > 0 ? 0 : -1}
+        aria-label={shown.waiting > 0 ? "Show what waits for you" : undefined}
+        aria-hidden={shown.waiting > 0 ? undefined : true}
+        style={{ cursor: shown.waiting > 0 ? "pointer" : "default" }}
+      >
+        <CallGraphic
+          className="call-screen__graphic"
+          state={shown.state}
+          heard={shown.hearing}
+          running={shown.running}
+          waiting={shown.waiting}
+        />
+      </button>
       <div className="call-screen__says" role="status" aria-live="polite">
         <strong>{SAYS[shown.state]}</strong>
         <span className="muted">{shown.hearing || "\u00a0"}</span>

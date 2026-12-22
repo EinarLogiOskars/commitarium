@@ -234,14 +234,14 @@ export function useCall(
   const heldBack = useRef<string[]>([]);
   const say = useCallback((sentences: string[]) => {
     if (!sentences.length) return;
+    // What the user said stays shown until she answers it.
+    if (!open.current) setHearing("");
     if (mutedNow.current) {
       heldBack.current.push(...sentences);
       return;
     }
     speakingNow.current = true;
     setSpeaking(true);
-    // What the user said stays shown until she answers it.
-    if (!open.current) setHearing("");
     said.current = [...said.current, ...sentences].slice(-REMEMBERED);
     for (const sentence of sentences) {
       const hushed = hushes.current;
@@ -508,21 +508,33 @@ export function useCall(
     let looking = false;
     let looked = 0;
     let lookedIn = -1;
+    let slow = 0;
     const timer = setInterval(() => {
+      const at = Date.now();
+      // Quick looks only where the server's card makes them cheap, and not
+      // while she speaks: a finished remark waits behind a look still being
+      // made out, and a short clip of her own voice heard back is the one
+      // most easily taken for the user's.
+      const wordless = voiceWordless();
+      const fast = wordless && quick.current && !speakingNow.current;
+      if (!fast) {
+        if (at - slow < LOOK_EVERY_MS) return;
+        slow = at;
+      }
       if (looking || !serverHearing.current) return;
       // Standing by, a remark is made out once, when it is whole.
       if (awakeAtOpen.current === false) return;
-      const wordless = voiceWordless();
       const words = count(phoneWords.current);
       if (wordless ? !open.current : words < LOOK_FROM_WORDS || words === better.current.words)
         return;
-      const at = Date.now();
-      if (wordless && at - openedAt.current < LOOK_AFTER_MS) return;
-      // A new remark is not held back by the looks at the one before.
-      if (lookedIn !== remark.current) looked = 0;
-      lookedIn = remark.current;
-      if (at - looked < (wordless && quick.current ? LOOK_EVERY_QUICK_MS : LOOK_EVERY_MS)) return;
-      looked = at;
+      if (fast) {
+        if (at - openedAt.current < LOOK_AFTER_MS) return;
+        // A new remark is not held back by the looks at the one before.
+        if (lookedIn !== remark.current) looked = 0;
+        lookedIn = remark.current;
+        if (at - looked < LOOK_EVERY_QUICK_MS) return;
+        looked = at;
+      }
       const of = remark.current;
       const call = calls.current;
       looking = true;
@@ -605,6 +617,8 @@ export function useCall(
       }
     }
     reader.current.reset();
+    // Her turn is over, with or without a word said: so is what it answered.
+    if (turn.current !== null && !open.current) setHearing("");
     turn.current = null;
   }, [on, conversation, say, over]);
 

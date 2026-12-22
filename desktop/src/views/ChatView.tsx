@@ -1001,7 +1001,8 @@ export function ChatView({
   // What waits, asked for from that window, shows over the app.
   const [decidingHere, setDecidingHere] = useState(false);
   const callWindow = useCallWindow(call, runningNow.length, waitingForUser, () =>
-    setDecidingHere(true),
+    // Asked for a moment after it was settled, there is nothing to show.
+    setDecidingHere(waitingForUser > 0),
   );
   const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
   const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);

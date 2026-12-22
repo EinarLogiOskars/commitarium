@@ -102,16 +102,20 @@ export function CallGraphic({
     // or moved to a sharper screen, is drawn anew and never stretched.
     let size = 0;
     let scale = 0;
+    // Setting a canvas's size wipes it, so only a real change does; whether
+    // it did tells the caller to draw again.
     const fit = () => {
-      size = el.clientWidth;
-      scale = window.devicePixelRatio || 1;
+      const wide = el.clientWidth;
+      const sharp = window.devicePixelRatio || 1;
+      if (wide === size && sharp === scale) return false;
+      size = wide;
+      scale = sharp;
       el.width = Math.round(size * scale);
       el.height = Math.round(size * scale);
       x.setTransform(scale, 0, 0, scale, 0, 0);
+      return true;
     };
     fit();
-    const resized = new ResizeObserver(fit);
-    resized.observe(el);
     const colour = (name: string) =>
       getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
     let ease = 0;
@@ -123,9 +127,13 @@ export function CallGraphic({
     const amberness = [0, 0, 0, 0, 0, 0];
     let frame = 0;
     const draw = (ms: number) => {
+      paint(ms);
+      if (!still) frame = requestAnimationFrame(draw);
+    };
+    const paint = (ms: number) => {
       const t = still ? 2 : ms / 1000;
       const { state, running, waiting, word } = now.current;
-      if ((window.devicePixelRatio || 1) !== scale) fit();
+      fit();
       // Lines as thick as the picture is large; never thinner than in the bar.
       const thick = Math.max(1, size / 340);
       const blue = colour("--blue");
@@ -241,8 +249,13 @@ export function CallGraphic({
       }
       x.restore();
       x.globalAlpha = 1;
-      if (!still) frame = requestAnimationFrame(draw);
     };
+    // A new size is told after the frame is drawn and before it shows: drawn
+    // again at once, the picture never shows wiped or stretched.
+    const resized = new ResizeObserver(() => {
+      if (fit()) paint(performance.now());
+    });
+    resized.observe(el);
     frame = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(frame);
