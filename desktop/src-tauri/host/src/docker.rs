@@ -801,8 +801,8 @@ pub fn stack_down_blocking() -> Result<(), String> {
     // leaves what its profiles do not name: it would stay and hold the
     // network.
     let mut profiles = PROVIDER_PROFILES.to_vec();
-    profiles.push(crate::voice::VOICE);
-    profiles.push(crate::voice::VOICE_CARD);
+    profiles.push("voice");
+    profiles.push("voice-card");
     compose(&profiles, &["down", "--remove-orphans"]).map(|_| ())
 }
 
