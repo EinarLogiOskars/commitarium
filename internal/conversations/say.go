@@ -185,3 +185,39 @@ func HardLimit(action Action, limits Limits) string {
 func taken(action Action) bool {
 	return action.Take || sentAtOnce(action.Type)
 }
+
+// DoingOf says what a project's own chats are busy with, for Mayka's own
+// chat, which sees the project's work orders and not its chats: a new app
+// on its way, a goal being built, a turn running there now. "" for none.
+func (service *Service) DoingOf(scope string) string {
+	var doing []string
+	if shared, err := service.sharedOf(scope); err == nil {
+		if shared.Launch != nil {
+			switch shared.Launch.Stage {
+			case LaunchVision:
+				doing = append(doing, "a new app on its way: its vision is being written, and no work order exists until it is")
+			case LaunchSetup:
+				doing = append(doing, "a new app on its way: it is being set up on its stack, and its building starts once that merges")
+			}
+		}
+		if goal := shared.Goal; goal != nil && goal.Status == GoalActive {
+			done := 0
+			for _, item := range goal.Items {
+				if item.Done {
+					done++
+				}
+			}
+			doing = append(doing, fmt.Sprintf("its own chat is building the goal %q by itself (%d of %d done)",
+				goal.Title, done, len(goal.Items)))
+		}
+	}
+	if chats, err := service.chatsOf(scope); err == nil {
+		for _, chat := range chats {
+			if chat.Status == StatusRunning && !chat.Archived {
+				doing = append(doing, "you are at work in its own chat right now, planning or starting what comes next")
+				break
+			}
+		}
+	}
+	return strings.Join(doing, "; ")
+}

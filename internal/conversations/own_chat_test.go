@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -564,5 +565,67 @@ func TestWhereTheUserIsIsSaidOnceOrNotAtAll(t *testing.T) {
 	if len(worker.puts) != 2 || strings.Count(put, "The user is looking at") != 1 ||
 		!strings.Contains(put, "The user is looking at the project “API” (prj_api).") || !strings.Contains(put, "Deploy this.") {
 		t.Fatalf("the carried turn (%d turns):\n%s", len(worker.puts), put)
+	}
+}
+
+// What the standing call says by itself is kept in her chat as hers, and
+// she hears of it with the next thing the user says, once.
+func TestWhatTheCallAnnouncedIsKeptAndToldToHer(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	said := "Hey, just to let you know. In API, “Orders”: work order merged. Ask me if you want to hear more."
+	kept, err := service.Announce(ctx, said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := kept.Messages[len(kept.Messages)-1]; last.Role != "assistant" || !last.Announced || last.Text != said {
+		t.Fatalf("kept = %+v", last)
+	}
+	if _, err := service.Announce(ctx, "  "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an empty line was kept: %v", err)
+	}
+	if _, err := service.Send(inOwnChat(ctx), TopLevel, "Tell me more.", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	if put := worker.puts[0].Instructions; !strings.Contains(put, "the call told the user this aloud") ||
+		!strings.Contains(put, "- "+said+"\n\nThe user says:\nTell me more.") {
+		t.Fatalf("her turn does not know what was announced:\n%s", put)
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "It merged.",
+	})
+	if err := service.wakeChats(ctx, TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Send(inOwnChat(ctx), TopLevel, "Thanks.", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	if put := worker.puts[len(worker.puts)-1].Instructions; len(worker.puts) != 2 || strings.Contains(put, "told the user this aloud") {
+		t.Fatalf("the announcement was told twice (%d turns):\n%s", len(worker.puts), put)
+	}
+}
+
+// Her own chat sees what a project's own chat is busy with: a new app on
+// its way has no work order to show for it yet.
+func TestHerOwnChatSeesWhatAProjectsChatIsDoing(t *testing.T) {
+	service, _ := shopService(t)
+	if doing := service.DoingOf("prj_api"); doing != "" {
+		t.Fatalf("an idle project is doing %q", doing)
+	}
+	if err := service.updateShared("prj_api", func(shared *sharedState) bool {
+		shared.Launch = &Launch{Stage: LaunchVision}
+		shared.Goal = &Goal{Title: "First version", Status: GoalActive, Items: []GoalItem{{ID: "a", Done: true}, {ID: "b"}}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	doing := service.DoingOf("prj_api")
+	if !strings.Contains(doing, "its vision is being written") || !strings.Contains(doing, `the goal "First version" by itself (1 of 2 done)`) {
+		t.Fatalf("doing = %q", doing)
+	}
+	var builder strings.Builder
+	StateDescriber{Doing: service.DoingOf}.writeDoing(&builder, "prj_api")
+	if !strings.HasPrefix(builder.String(), "  - now: a new app on its way") {
+		t.Fatalf("her state says %q", builder.String())
 	}
 }

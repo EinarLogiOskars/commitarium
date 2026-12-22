@@ -58,6 +58,7 @@ import {
   type DeletedWorkspace,
   WORKSPACE_DELETED,
   dismissAssistantAction,
+  recordAnnounced,
   getAssistantSettings,
   type AssistantSettings,
   getConversation,
@@ -745,10 +746,16 @@ export function ChatView({
   const announce = call.announce;
   useEffect(() => {
     if (!holder) return;
-    const said = (event: Event) => announce((event as CustomEvent<string>).detail);
+    const said = (event: Event) => {
+      const line = (event as CustomEvent<string>).detail;
+      announce(line);
+      // Kept in her chat as hers: to read back, and for her to know of
+      // when the user asks about it.
+      void recordAnnounced(line).then(setConversation, () => undefined);
+    };
     window.addEventListener(ANNOUNCED, said);
     return () => window.removeEventListener(ANNOUNCED, said);
-  }, [holder, announce]);
+  }, [holder, announce, setConversation]);
   // Asked for before her chat has loaded, the call starts once it has.
   const [standingAsked, setStandingAsked] = useState(false);
   useEffect(() => {

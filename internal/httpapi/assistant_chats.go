@@ -41,6 +41,8 @@ func (api *API) registerChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+chat+"/actions/{actionID}/approve", inChat(api.approveConversationActionHandler))
 	mux.HandleFunc("POST "+chat+"/actions/{actionID}/dismiss", inChat(api.dismissConversationActionHandler))
 	mux.HandleFunc("POST "+chat+"/autopilot", inChat(api.startAutopilotHandler))
+	mux.HandleFunc("POST /api/v1/assistant/conversations/"+conversations.TopLevel+"/chats/"+conversations.OwnChat+"/announced",
+		api.announcedHandler)
 	// The notes are the scope's; the answer is the chat they were saved from.
 	mux.HandleFunc("PUT "+chat+"/notes", inChat(api.saveConversationNotesHandler))
 	mux.HandleFunc("POST /api/v1/assistant/conversations/"+conversations.TopLevel+"/chats/{chat}/project", api.makeProjectHandler)
@@ -215,4 +217,31 @@ func (api *API) answerQuestionsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, conversation, "assistant conversation")
+}
+
+// announcer records a line the app's standing call said in Mayka's voice.
+type announcer interface {
+	Announce(ctx context.Context, text string) (conversations.Conversation, error)
+}
+
+// announcedHandler keeps in Mayka's own chat what the standing call said
+// by itself when something landed (MAYKA_EVERYWHERE_PLAN.md, E-D8).
+func (api *API) announcedHandler(w http.ResponseWriter, r *http.Request) {
+	recorder, ok := api.conversations.(announcer)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "the assistant's chats are unavailable")
+		return
+	}
+	var request struct {
+		Text string `json:"text"`
+	}
+	if !decodeSingleJSON(w, r, &request) {
+		return
+	}
+	conversation, err := recorder.Announce(r.Context(), request.Text)
+	if err != nil {
+		writeConversationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, conversation, "assistant conversation")
 }

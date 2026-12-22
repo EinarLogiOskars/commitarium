@@ -91,6 +91,9 @@ type StateDescriber struct {
 	Notes  func(scope string) string
 	// Overview, when set, reads what a project does and offers other apps.
 	Overview func(scope string) string
+	// Doing, when set, says what a project's own chats are busy with, for
+	// Mayka's own chat (Service.DoingOf).
+	Doing func(scope string) string
 	// Facts, when set, says what a project still lacks to run, as plain
 	// facts (Watcher.Facts, ADR-041).
 	Facts func(ctx context.Context, scope string) []string
@@ -169,6 +172,7 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		if viewed, err := describer.Projects.GetByID(ctx, viewingIn(ctx)); err == nil {
 			viewing = viewed.ID
 			describer.writeProject(ctx, &builder, viewed, viewedHeading, maxWorkOrders)
+			describer.writeDoing(&builder, viewed.ID)
 		}
 	}
 	builder.WriteString("\n## Projects\n")
@@ -201,6 +205,7 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		}
 		builder.WriteString(fmt.Sprintf("- %s (%s)%s%s\n", other.Name, other.ID, in, statement))
 		if own {
+			describer.writeDoing(&builder, other.ID)
 			describer.writeUnfinished(ctx, &builder, other.ID)
 		}
 	}
@@ -215,6 +220,17 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		}
 	}
 	return strings.TrimSpace(builder.String()), nil
+}
+
+// writeDoing adds what a project's own chats are busy with: work that is on
+// its way and is no work order yet.
+func (describer StateDescriber) writeDoing(builder *strings.Builder, projectID string) {
+	if describer.Doing == nil {
+		return
+	}
+	if doing := describer.Doing(projectID); doing != "" {
+		builder.WriteString("  - now: " + doing + "\n")
+	}
 }
 
 // overviewOf is a project's overview, if one is kept.

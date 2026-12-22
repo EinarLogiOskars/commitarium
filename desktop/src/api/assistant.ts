@@ -33,6 +33,9 @@ export interface AssistantMessage {
   text: string;
   /** The files attached to it, among the scope's documents. */
   attachments?: string[];
+  /** A line the app's standing call said in her voice by itself, when
+   * something landed: already said, so a call does not say it again. */
+  announced?: boolean;
   /** The files a helper made, on the event that hands them back
    * (HELPERS_PLAN.md). */
   outputs?: string[];
@@ -414,6 +417,13 @@ export const dismissAssistantAction = (
 ): Promise<Conversation> =>
   request(`${conversationPath(scope)}/actions/${encodeURIComponent(actionId)}/dismiss`, {
     method: "POST",
+  });
+
+/** Keeps in Mayka's own chat a line the standing call said by itself. */
+export const recordAnnounced = (text: string): Promise<Conversation> =>
+  request(`${conversationPath({ scope: TOP_LEVEL, chat: MAYKA_CHAT })}/announced`, {
+    method: "POST",
+    body: { text },
   });
 
 export const startAutopilot = (scope: string, level: number): Promise<Conversation> =>

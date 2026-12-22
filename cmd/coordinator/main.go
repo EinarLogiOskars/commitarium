@@ -488,6 +488,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 				Say:      func(scope string) conversations.Say { return settingsOf.SayOf(scope) },
 				Notes:    func(scope string) string { return settingsOf.NotesOf(scope) },
 				Overview: func(scope string) string { return settingsOf.OverviewOf(scope) },
+				Doing:    func(scope string) string { return settingsOf.DoingOf(scope) },
 				Groups:   groupService,
 				Facts: func(ctx context.Context, scope string) []string {
 					if assistantWatcher == nil {

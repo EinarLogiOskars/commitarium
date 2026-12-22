@@ -569,7 +569,10 @@ export function useCall(
   // Her reply, said as it is written and once more when it is whole.
   useEffect(() => {
     if (!on || !conversation) return;
-    const replies = conversation.messages.filter((message) => message.role === "assistant");
+    const replies = conversation.messages.filter(
+      // What the call said by itself is in the chat as hers, and said already.
+      (message) => message.role === "assistant" && !message.announced,
+    );
     const last = replies[replies.length - 1]?.id ?? null;
     if (conversation.status === "running") {
       turn.current = conversation.turn_started_at ?? null;
@@ -628,7 +631,10 @@ export function useCall(
     serverVoice.current = true;
     serverHearing.current = true;
     // What she said before the call stays unsaid.
-    const replies = conversation?.messages.filter((message) => message.role === "assistant") ?? [];
+    const replies =
+      conversation?.messages.filter(
+        (message) => message.role === "assistant" && !message.announced,
+      ) ?? [];
     lastReply.current = replies[replies.length - 1]?.id ?? null;
     talkedOver.current = null;
     reader.current.reset();

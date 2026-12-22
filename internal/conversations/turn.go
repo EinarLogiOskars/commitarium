@@ -97,6 +97,9 @@ func (service *Service) send(
 		Spoken: spoken, OccurredAt: service.now(),
 	})
 	prompt := userSays(spoken) + withAttachments(message, attachments)
+	if said := announcedSince(stored.Messages[:len(stored.Messages)-1]); said != "" {
+		prompt = said + "\n\n" + prompt
+	}
 	if stored.SignIn != nil && stored.LastTurn != nil {
 		// The turn kept for its agent's login is still unanswered: this one
 		// carries it along.
