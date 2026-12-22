@@ -11,7 +11,7 @@ import {
   voiceStop,
 } from "../ipc";
 import { serverSpeech, serverText } from "../api/voice";
-import { heardHerVoice } from "./level";
+import { heardHerVoice, heardMyVoice } from "./level";
 import { Reader, echoes } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
@@ -209,6 +209,10 @@ export function useCall(
     const stop = onVoice((event) => {
       if (event.kind === "level") {
         heardHerVoice(Number(event.text));
+        return;
+      }
+      if (event.kind === "loud") {
+        heardMyVoice(Number(event.text));
         return;
       }
       // Her own voice, heard back: judged by when the words came, since a
