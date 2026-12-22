@@ -28,6 +28,9 @@ pub const VOICE_CARD: &str = "voice-card";
 /// How often the choice is looked at. Turning voice on is rare and its
 /// download takes minutes, so half a minute more is not felt.
 const EVERY: Duration = Duration::from_secs(30);
+/// How many looks in a row the card's service may need bringing up before
+/// the plain one is run instead.
+const CARD_TRIES: u32 = 4;
 
 #[derive(Deserialize)]
 struct Choice {
@@ -49,19 +52,27 @@ pub fn watch() {
         // version's image even when one runs: the host starts anew on an
         // upgrade, and nothing else moves the voice to the new release.
         let mut first = true;
-        // The card's service could not be started this run (a driver too
-        // old, say): the plain one speaks until the host starts anew.
-        let mut card_failed = false;
+        // Looks in a row at which the card's service had to be brought up
+        // or could not be. After a few (a driver too old, a service that
+        // starts and falls over) the plain one speaks until the host starts
+        // anew.
+        let mut card_troubles = 0;
         loop {
             // No answer (the stack is starting, say) changes nothing.
             if let Ok(choice) = block_on(chosen(&client)) {
-                let card = choice.on && choice.card && !card_failed && card_reachable();
+                let card =
+                    choice.on && choice.card && card_troubles < CARD_TRIES && card_reachable();
                 let wanted = choice.on.then_some(if card { VOICE_CARD } else { VOICE });
                 // Tried again on the next look when it did not work.
-                if follow(wanted, first) {
+                let followed = follow(wanted, first);
+                if followed.is_ok() {
                     first = false;
-                } else if card {
-                    card_failed = true;
+                }
+                if card {
+                    card_troubles = match followed {
+                        Ok(Followed::AsItWas) => 0,
+                        _ => card_troubles + 1,
+                    };
                 }
             }
             thread::sleep(EVERY);
@@ -102,40 +113,44 @@ fn running(service: &str) -> bool {
     .unwrap_or(false)
 }
 
+enum Followed {
+    /// Nothing had to be started.
+    AsItWas,
+    Started,
+}
+
 /// Brings up the form of the service that is `wanted` and removes the other,
-/// or both when none is. False when what was to be done could not be.
-fn follow(wanted: Option<&str>, first: bool) -> bool {
-    let mut done = true;
-    for service in [VOICE, VOICE_CARD] {
+/// or both when none is.
+fn follow(wanted: Option<&str>, first: bool) -> Result<Followed, ()> {
+    let both = [VOICE, VOICE_CARD];
+    let start = wanted.filter(|service| first || !running(service));
+    // Fetched while the other form still speaks: the card's is some GB.
+    if let Some(service) = start {
+        docker::compose(&both, &["pull", service]).map_err(|error| {
+            eprintln!("[voice] could not fetch the {service} service: {error}");
+        })?;
+    }
+    for service in both {
         if wanted == Some(service) {
             continue;
         }
         // Removed, not only stopped: a stopped container would hold an old
         // image past the cleanup after an upgrade. Both forms answer to one
         // name, so the other goes before the wanted one comes.
-        let there = docker::compose(&[VOICE, VOICE_CARD], &["ps", "-a", "-q", service])
+        let there = docker::compose(&both, &["ps", "-a", "-q", service])
             .map(|found| !found.trim().is_empty())
-            .unwrap_or(false);
+            .unwrap_or(true);
         if there {
-            if let Err(error) =
-                docker::compose(&[VOICE, VOICE_CARD], &["rm", "--stop", "--force", service])
-            {
+            docker::compose(&both, &["rm", "--stop", "--force", service]).map_err(|error| {
                 eprintln!("[voice] could not stop the {service} service: {error}");
-                done = false;
-            }
+            })?;
         }
     }
-    let Some(service) = wanted else {
-        return done;
+    let Some(service) = start else {
+        return Ok(Followed::AsItWas);
     };
-    if running(service) && !first {
-        return done;
-    }
-    if let Err(error) = docker::compose(&[VOICE, VOICE_CARD], &["pull", service])
-        .and_then(|_| docker::compose(&[VOICE, VOICE_CARD], &["up", "-d", "--no-build", service]))
-    {
+    docker::compose(&both, &["up", "-d", "--no-build", service]).map_err(|error| {
         eprintln!("[voice] could not start the {service} service: {error}");
-        return false;
-    }
-    done
+    })?;
+    Ok(Followed::Started)
 }

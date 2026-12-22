@@ -184,7 +184,8 @@ Before publishing the draft release:
 
 1. Confirm that both release workflows completed successfully.
 2. Confirm that every GHCR version tag has `linux/amd64` and `linux/arm64`
-   manifests and remains publicly pullable without a registry login.
+   manifests (`commitarium-voice-card` has `linux/amd64` only) and remains
+   publicly pullable without a registry login.
 3. Install the artifact on a clean machine for each supported operating system.
 4. With Docker stopped, confirm that the loading screen gives an actionable
    Docker message and retry works.

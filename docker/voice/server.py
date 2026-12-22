@@ -104,15 +104,19 @@ def listener(name: str) -> WhisperModel:
 
 
 def speaker() -> Kokoro:
+    model, voices = "/model/kokoro-v1.0.onnx", "/model/voices-v1.0.bin"
     if on_card["voice"] and "CUDAExecutionProvider" in onnxruntime.get_available_providers():
         try:
-            session = onnxruntime.InferenceSession(
-                "/model/kokoro-v1.0.onnx", providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
-            )
-            return Kokoro.from_session(session, "/model/voices-v1.0.bin")
+            session = onnxruntime.InferenceSession(model, providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+            # A card it cannot use is not an error to the library: it takes
+            # the processor and says nothing.
+            if "CUDAExecutionProvider" in session.get_providers():
+                return Kokoro.from_session(session, voices)
+            no_card("voice", RuntimeError("the speech library would not use it"))
         except Exception as error:  # noqa: BLE001
             no_card("voice", error)
-    return Kokoro("/model/kokoro-v1.0.onnx", "/model/voices-v1.0.bin")
+    on_card["voice"] = False
+    return Kokoro.from_session(onnxruntime.InferenceSession(model, providers=["CPUExecutionProvider"]), voices)
 
 
 def where(name: str) -> str:
@@ -184,17 +188,32 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
             gc.collect()
             whisper, whisper_name = listener(name), name
         used = time.monotonic()
-        # Each remark stands alone; the parts with no voice in them are left
-        # out, since the model makes up words for silence.
-        parts, _ = whisper.transcribe(
-            samples,
-            language="en",
-            beam_size=5,
-            initial_prompt=KNOWN,
-            condition_on_previous_text=False,
-            vad_filter=True,
-        )
-        return HEARD_NAME.sub("Mayka", " ".join(part.text.strip() for part in parts).strip())
+
+        def heard() -> str:
+            # Each remark stands alone; the parts with no voice in them are
+            # left out, since the model makes up words for silence.
+            parts, _ = whisper.transcribe(
+                samples,
+                language="en",
+                beam_size=5,
+                initial_prompt=KNOWN,
+                condition_on_previous_text=False,
+                vad_filter=True,
+            )
+            return HEARD_NAME.sub("Mayka", " ".join(part.text.strip() for part in parts).strip())
+
+        try:
+            return heard()
+        except Exception as error:  # noqa: BLE001
+            if not on_card["ears"]:
+                raise
+            # The card gave out mid-remark (no room left, say): the
+            # processor hears this one and those after it.
+            no_card("ears", error)
+            whisper = None
+            gc.collect()
+            whisper = listener(name)
+            return heard()
     finally:
         one_remark_at_a_time.release()
 
@@ -205,7 +224,18 @@ def speech(text: str) -> bytes:
         if kokoro is None:
             kokoro = speaker()
         used = time.monotonic()
-        samples, rate = kokoro.create(NAME.sub("Myka", text), voice=VOICE, speed=1.0, lang="en-us")
+        said = NAME.sub("Myka", text)
+        try:
+            samples, rate = kokoro.create(said, voice=VOICE, speed=1.0, lang="en-us")
+        except Exception as error:  # noqa: BLE001
+            if not on_card["voice"]:
+                raise
+            # As with the ears: the processor says this and what follows.
+            no_card("voice", error)
+            kokoro = None
+            gc.collect()
+            kokoro = speaker()
+            samples, rate = kokoro.create(said, voice=VOICE, speed=1.0, lang="en-us")
     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
     out = io.BytesIO()
     with wave.open(out, "wb") as audio:

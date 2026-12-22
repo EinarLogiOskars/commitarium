@@ -1653,6 +1653,10 @@ const HEARING: Record<string, { name: string; note: string }> = {
   "large-v3": { name: "Largest", note: "hears best, slowest without a graphics card; about 3 GB" },
 };
 
+/** How long Settings waits for the server to swap its voice service for the
+ * one on the graphics card, or back, before saying it did not. */
+const SWAP_WAIT_MS = 4 * 60_000;
+
 /** The server's own voice: whether it speaks and listens on a call itself,
  * and how strong a recognition model it listens with. Off until turned on:
  * the server then downloads its voice service once. Kept with Mayka's
@@ -1678,7 +1682,18 @@ function VoiceSection() {
   // The same after asking for the graphics card, or no longer: the server
   // swaps its voice service within a minute.
   const card = on && !!settings?.voice_card;
-  const arriving = on && (!hearing || state === "downloading" || card !== !!hearing.card);
+  const swapping = on && !!hearing && card !== !!hearing.card;
+  // A server with no card it can use never swaps: waited for a while only.
+  const [swapWaited, setSwapWaited] = useState(false);
+  useEffect(() => {
+    if (!swapping) return;
+    const timer = setTimeout(() => setSwapWaited(true), SWAP_WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+      setSwapWaited(false);
+    };
+  }, [swapping, card]);
+  const arriving = on && (!hearing || state === "downloading" || (swapping && !swapWaited));
   useEffect(() => {
     if (!arriving) return;
     const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
@@ -1744,9 +1759,11 @@ function VoiceSection() {
           <p className="muted set__note" aria-live="polite">
             {card && hearing?.card
               ? "The graphics card is in use."
-              : card
-                ? "Switching over, which takes a minute, and the first time a download of about 3 GB. A server with no card Docker can reach keeps using its processor."
-                : "She hears and speaks several times faster on an NVIDIA graphics card. The server needs the card set up for Docker (the NVIDIA Container Toolkit)."}
+              : card && swapWaited
+                ? "No graphics card that Docker can reach was put to use, so the processor does the work."
+                : card
+                  ? "Switching over, which takes a minute, and the first time a download of about 3 GB. A server with no card Docker can reach keeps using its processor."
+                  : "She hears and speaks several times faster on an NVIDIA graphics card. The server needs the card set up for Docker (the NVIDIA Container Toolkit)."}
           </p>
         </>
       )}
