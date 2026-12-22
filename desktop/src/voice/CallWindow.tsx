@@ -32,17 +32,28 @@ export function CallWindow() {
       void levels.then((stop) => stop());
     };
   }, []);
+  const picture = (
+    <CallGraphic
+      className="call-screen__graphic"
+      state={shown.state}
+      heard={shown.hearing}
+      running={shown.running}
+      waiting={shown.waiting}
+    />
+  );
   return (
     <div className="call-screen call-screen--window" role="dialog" aria-label="Call with Mayka">
-      <div className="call-screen__picture">
-        <CallGraphic
-          className="call-screen__graphic"
-          state={shown.state}
-          heard={shown.hearing}
-          running={shown.running}
-          waiting={shown.waiting}
-        />
-      </div>
+      {shown.waiting > 0 ? (
+        <button
+          className="call-screen__picture"
+          onClick={() => tell("app")}
+          aria-label="Show what waits for you"
+        >
+          {picture}
+        </button>
+      ) : (
+        <div className="call-screen__picture">{picture}</div>
+      )}
       <div className="call-screen__says" role="status" aria-live="polite">
         <strong>{SAYS[shown.state]}</strong>
         <span className="muted">{shown.hearing || "\u00a0"}</span>

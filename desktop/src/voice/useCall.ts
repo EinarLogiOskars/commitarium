@@ -72,6 +72,12 @@ const LOOK_MS = 5000;
  * many words it needs first. */
 const LOOK_EVERY_MS = 2500;
 const LOOK_FROM_WORDS = 4;
+/** On a computer the server's looks are the only words there are to show:
+ * a remark is looked at once this much of it is said, and as often as this
+ * where the server's graphics card makes each look quick. */
+const LOOK_AFTER_MS = 700;
+const LOOK_EVERY_QUICK_MS = 900;
+const LOOK_TICK_MS = 300;
 
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
@@ -184,6 +190,8 @@ export function useCall(
   const early = useRef<Promise<string | null> | null>(null);
   // A remark is being said: on a computer, the only sign of it.
   const open = useRef(false);
+  // The server makes a remark out quickly, on its graphics card.
+  const quick = useRef(false);
   const makeOut = useCallback(async (sound: Uint8Array) => {
     if (!serverHearing.current || !sound.length) return null;
     const heard = await serverText(sound, HEARING_MS);
@@ -232,6 +240,8 @@ export function useCall(
     }
     speakingNow.current = true;
     setSpeaking(true);
+    // What the user said stays shown until she answers it.
+    if (!open.current) setHearing("");
     said.current = [...said.current, ...sentences].slice(-REMEMBERED);
     for (const sentence of sentences) {
       const hushed = hushes.current;
@@ -423,6 +433,9 @@ export function useCall(
               hush();
             }
             stirred.current = Date.now();
+            // What reached her, in the server's wording, while she works on
+            // it: on a computer often the first the user sees of it.
+            if (!open.current) setHearing(text);
             await sendRef.current(text).catch(() => {
               say(["That did not reach me. Say it again?"]);
             });
@@ -463,9 +476,12 @@ export function useCall(
     void stop
       // A computer has no recognition of its own: without the server's the
       // call would hear nothing, so it does not start.
-      .then(async (): Promise<boolean> =>
-        wanted && voiceWordless() ? Boolean(await serverCanHear()) : true,
-      )
+      .then(async (): Promise<boolean> => {
+        if (!wanted || !voiceWordless()) return true;
+        const ears = await serverCanHear();
+        quick.current = Boolean(ears?.card);
+        return Boolean(ears);
+      })
       .then((ears) => {
         if (!wanted) return;
         if (!ears) {
@@ -490,6 +506,8 @@ export function useCall(
   useEffect(() => {
     if (!on) return;
     let looking = false;
+    let looked = 0;
+    let lookedIn = -1;
     const timer = setInterval(() => {
       if (looking || !serverHearing.current) return;
       // Standing by, a remark is made out once, when it is whole.
@@ -498,6 +516,13 @@ export function useCall(
       const words = count(phoneWords.current);
       if (wordless ? !open.current : words < LOOK_FROM_WORDS || words === better.current.words)
         return;
+      const at = Date.now();
+      if (wordless && at - openedAt.current < LOOK_AFTER_MS) return;
+      // A new remark is not held back by the looks at the one before.
+      if (lookedIn !== remark.current) looked = 0;
+      lookedIn = remark.current;
+      if (at - looked < (wordless && quick.current ? LOOK_EVERY_QUICK_MS : LOOK_EVERY_MS)) return;
+      looked = at;
       const of = remark.current;
       const call = calls.current;
       looking = true;
@@ -525,7 +550,7 @@ export function useCall(
         .finally(() => {
           looking = false;
         });
-    }, LOOK_EVERY_MS);
+    }, LOOK_TICK_MS);
     return () => clearInterval(timer);
   }, [on, hush]);
 

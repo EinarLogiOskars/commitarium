@@ -39,7 +39,13 @@ const FRESH_MS = 300;
  * The call's own window, as the chat holding the call uses it: whether there
  * can be one, whether it is open, and opening and closing it.
  */
-export function useCallWindow(call: Call, running: number, waiting: number) {
+export function useCallWindow(
+  call: Call,
+  running: number,
+  waiting: number,
+  /** What waits for the user was asked for from the call's window. */
+  onWaiting?: () => void,
+) {
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
   const calling = call.state !== "off";
@@ -49,6 +55,8 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
   end.current = call.end;
   const muteNow = useRef(() => {});
   muteNow.current = () => call.mute?.(call.state !== "muted");
+  const waitingAsked = useRef(onWaiting);
+  waitingAsked.current = onWaiting;
 
   const close = useCallback(() => {
     setOn(false);
@@ -104,6 +112,7 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
         const main = getCurrentWindow();
         void main.unminimize().catch(() => {});
         void main.setFocus().catch(() => {});
+        waitingAsked.current?.();
       }
     });
     return () => {

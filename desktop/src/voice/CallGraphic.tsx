@@ -98,11 +98,20 @@ export function CallGraphic({
     const x = el?.getContext("2d");
     if (!el || !x) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const size = el.clientWidth;
-    const scale = window.devicePixelRatio || 1;
-    el.width = size * scale;
-    el.height = size * scale;
-    x.setTransform(scale, 0, 0, scale, 0, 0);
+    // Drawn at the size it shows at, on this screen: a window made larger,
+    // or moved to a sharper screen, is drawn anew and never stretched.
+    let size = 0;
+    let scale = 0;
+    const fit = () => {
+      size = el.clientWidth;
+      scale = window.devicePixelRatio || 1;
+      el.width = Math.round(size * scale);
+      el.height = Math.round(size * scale);
+      x.setTransform(scale, 0, 0, scale, 0, 0);
+    };
+    fit();
+    const resized = new ResizeObserver(fit);
+    resized.observe(el);
     const colour = (name: string) =>
       getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
     let ease = 0;
@@ -116,6 +125,9 @@ export function CallGraphic({
     const draw = (ms: number) => {
       const t = still ? 2 : ms / 1000;
       const { state, running, waiting, word } = now.current;
+      if ((window.devicePixelRatio || 1) !== scale) fit();
+      // Lines as thick as the picture is large; never thinner than in the bar.
+      const thick = Math.max(1, size / 340);
       const blue = colour("--blue");
       const amber = colour("--warn");
       const line = colour("--muted");
@@ -140,7 +152,7 @@ export function CallGraphic({
         hexagon(x, px, py, R * 0.92);
         x.globalAlpha = 0.18 * (1 - lit[i]);
         x.strokeStyle = line;
-        x.lineWidth = 1;
+        x.lineWidth = thick;
         x.stroke();
         // Blue under amber: as the amber fades, the blue of running work
         // (or nothing) is what is left.
@@ -151,7 +163,7 @@ export function CallGraphic({
           if (much < 0.01) continue;
           x.globalAlpha = much;
           x.strokeStyle = shade;
-          x.lineWidth = 2;
+          x.lineWidth = 2 * thick;
           x.stroke();
           x.globalAlpha = much * (shade === amber ? 0.25 + 0.35 * beat : 0.1 + 0.2 * beat);
           x.fillStyle = shade;
@@ -174,10 +186,10 @@ export function CallGraphic({
       const thinking = state === "thinking" || state === "starting";
       spin += still ? 0 : thinking ? 0.035 : 0.008 + ease * 0.02;
       x.strokeStyle = blue;
-      x.lineWidth = 2.5;
+      x.lineWidth = 2.5 * thick;
       if (thinking) {
-        x.setLineDash([8, 6]);
-        x.lineDashOffset = -t * 22;
+        x.setLineDash([8 * thick, 6 * thick]);
+        x.lineDashOffset = -t * 22 * thick;
       }
       // The user's voice, as the microphone tells it: quick to rise, slow
       // to settle, as behind a message being said. Gone at once when the
@@ -191,7 +203,7 @@ export function CallGraphic({
       x.setLineDash([]);
       if (mine > 0.02 && !still) {
         const reach = cell * 0.11 * mine;
-        x.lineWidth = 1.5;
+        x.lineWidth = 1.5 * thick;
         for (let wave = 0; wave < 3; wave++) {
           x.globalAlpha = (0.55 - wave * 0.13) * (0.25 + 0.75 * mine);
           wavy(
@@ -232,7 +244,10 @@ export function CallGraphic({
       if (!still) frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+    };
   }, []);
 
   // Standing by, the picture dims: she is there, and not listening.

@@ -26,7 +26,6 @@ pub async fn call_window_open(app: AppHandle) -> Result<(), String> {
             .inner_size(300.0, 400.0)
             .min_inner_size(220.0, 300.0)
             .always_on_top(true)
-            .maximizable(false)
             // The page shows the call and nothing else (main.tsx).
             .initialization_script("window.__COMMITARIUM_CALL__ = true;")
             .build()
