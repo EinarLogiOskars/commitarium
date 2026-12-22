@@ -239,7 +239,9 @@ export function CallGraphic({
   return (
     <canvas
       ref={canvas}
-      className={state === "standby" ? `${className} call-graphic--standby` : className}
+      className={
+        state === "standby" || state === "muted" ? `${className} call-graphic--standby` : className
+      }
       aria-hidden="true"
     />
   );

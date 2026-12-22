@@ -29,7 +29,7 @@ export interface CallLevels {
 export const SHOWN = "call-shown";
 export const LEVELS = "call-levels";
 /** From the call's window (and its closing) to the main one: "ready",
- * "end", "app", "back" or "closed". */
+ * "end", "app", "back", "mute" or "closed". */
 export const PRESSED = "call-window";
 
 /** How fresh a loudness must be to be worth telling. */
@@ -47,6 +47,8 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
   shown.current = { state: call.state, hearing: call.hearing, running, waiting };
   const end = useRef(call.end);
   end.current = call.end;
+  const muteNow = useRef(() => {});
+  muteNow.current = () => call.mute?.(call.state !== "muted");
 
   const close = useCallback(() => {
     setOn(false);
@@ -97,6 +99,7 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
       else if (event.payload === "end") end.current();
       else if (event.payload === "closed") setOn(false);
       else if (event.payload === "back") close();
+      else if (event.payload === "mute") muteNow.current();
       else if (event.payload === "app") {
         const main = getCurrentWindow();
         void main.unminimize().catch(() => {});

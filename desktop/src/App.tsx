@@ -4,6 +4,7 @@ import { ReconnectingNotice } from "./views/ReconnectingNotice";
 import { coordinatorReachable } from "./api/health";
 import { useAttention } from "./attention/useAttention";
 import { useNotifier } from "./attention/useNotifier";
+import { useCallAnnouncer } from "./voice/useCallAnnouncer";
 import { usePush } from "./attention/usePush";
 import { useDesktopSettings } from "./settings/useDesktopSettings";
 import { useBoot } from "./boot/useBoot";
@@ -248,6 +249,7 @@ function App() {
     shown: [foreground, chatShown].filter((shown): shown is string => shown !== null),
     onTap: (tap) => followPush.current(tap),
   });
+  useCallAnnouncer({ items: attention.items, loaded: attention.loaded, foreground });
   useNotifier({
     items: attention.items,
     loaded: attention.loaded,
