@@ -801,7 +801,7 @@ function App() {
           conversation, or the top-level one. The chat shell is its own. */}
       {/* On a computer one call with Mayka stands above every page, in her
           own chat (MAYKA_EVERYWHERE_PLAN.md): this view holds it. */}
-      {!phone && (
+      {!onPhone() && (
         <ChatView
           variant="drawer"
           scope={TOP_LEVEL}

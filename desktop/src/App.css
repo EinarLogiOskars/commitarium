@@ -1507,8 +1507,10 @@ progress {
 /* The standing call's bar, over the app while the user works in it. */
 .call-float {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  /* Top centre: clear of Mayka's drawer and its composer on the right. */
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 240;
   width: min(420px, calc(100vw - 32px));
 }

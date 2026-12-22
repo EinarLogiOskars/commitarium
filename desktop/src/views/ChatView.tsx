@@ -375,7 +375,8 @@ export function ChatView({
   const [error, setError] = useState<string | null>(null);
   // A draft waits per chat while the user is in another chat or another
   // part of the app (until the app quits).
-  const draftKey = `${variant}:${targetKey}`;
+  // The call's holder keeps none of its own beside the chat on screen.
+  const draftKey = `${standing ? "call" : variant}:${targetKey}`;
   const [draft, setDraft] = useState(() => keptDrafts.get(draftKey) ?? "");
   const draftNow = useRef(draft);
   draftNow.current = draft;
@@ -646,16 +647,26 @@ export function ChatView({
     useCallback(
       async (text: string) => {
         const key = crypto.randomUUID();
-        try {
-          setConversation(await sendToAssistant(target, text, key, [], true, viewing.current));
-        } catch (e) {
-          // A server from before calls refuses the mark: the words still
-          // reach her, as written ones.
-          if (!(e instanceof ApiError) || e.status !== 400) throw e;
-          setConversation(await sendToAssistant(target, text, key));
+        // A server from before a mark refuses it: the words still reach
+        // her, without where the user is, and at worst as written ones.
+        const tries = [
+          () => sendToAssistant(target, text, key, [], true, viewing.current),
+          () => sendToAssistant(target, text, key, [], true),
+          () => sendToAssistant(target, text, key),
+        ].slice(viewing.current ? 0 : 1);
+        for (const [index, send] of tries.entries()) {
+          try {
+            setConversation(await send());
+            break;
+          } catch (e) {
+            const last = index === tries.length - 1;
+            if (last || !(e instanceof ApiError) || e.status !== 400) throw e;
+          }
         }
+        // The same chat on screen shows it without waiting for its look.
+        if (holder) window.dispatchEvent(new Event(ASSISTANT_CHANGED));
       },
-      [target, setConversation],
+      [target, setConversation, holder],
     ),
     useCallback(
       async (cards: string[]) => {
@@ -727,11 +738,19 @@ export function ChatView({
   // A notification's Call Mayka button opens this chat on a call.
   const startCall = call.start;
   const canCall = call.available && !calling && open && conversation !== null;
+  // Asked for before her chat has loaded, the call starts once it has.
+  const [standingAsked, setStandingAsked] = useState(false);
   useEffect(() => {
-    if (!holder || !canCall) return;
-    window.addEventListener(STANDING_ASKED, startCall);
-    return () => window.removeEventListener(STANDING_ASKED, startCall);
-  }, [holder, canCall, startCall]);
+    if (!holder) return;
+    const asked = () => setStandingAsked(true);
+    window.addEventListener(STANDING_ASKED, asked);
+    return () => window.removeEventListener(STANDING_ASKED, asked);
+  }, [holder]);
+  useEffect(() => {
+    if (!standingAsked || !canCall) return;
+    setStandingAsked(false);
+    startCall();
+  }, [standingAsked, canCall, startCall]);
   useEffect(() => {
     if (!canCall || holder || elsewhere) return;
     const take = () => {
@@ -1536,7 +1555,7 @@ export function ChatView({
           value={dictated ? (draft.trim() ? `${draft.trimEnd()} ${dictated}` : dictated) : draft}
           backdrop={dictation.on ? <DictationWave /> : null}
           trailing={
-            dictation.available && !calling ? (
+            dictation.available && !onCall ? (
               <MicButton dictation={dictation} disabled={sending} />
             ) : null
           }
@@ -1642,6 +1661,10 @@ export function ChatView({
   );
 
   const [problemSeen, setProblemSeen] = useState<string | null>(null);
+  // A call that fails the same way again says so again.
+  useEffect(() => {
+    if (calling) setProblemSeen(null);
+  }, [calling]);
   if (holder) {
     const problem = !calling && call.problem !== problemSeen ? call.problem : null;
     // In its own window the call needs no bar here.
