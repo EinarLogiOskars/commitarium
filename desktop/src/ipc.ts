@@ -12,6 +12,7 @@ import {
   webVoiceAudio,
   webVoiceCan,
   webVoiceHush,
+  webVoiceMute,
   webVoicePlay,
   webVoiceRead,
   webVoiceReadStop,
@@ -1379,6 +1380,11 @@ export const voiceSpeak = (text: string): Promise<void> =>
 /** Plays a recorded sentence (audio bytes) after what is waiting. */
 export const voicePlay = (sound: Uint8Array): Promise<void> =>
   pageVoice() ? Promise.resolve(webVoicePlay(sound)) : invoke("voice_play", sound);
+/** Mutes a computer's microphone on a call, or opens it again; a phone's
+ * call has no mute. */
+export const voiceMute = (muted: boolean): void => {
+  if (pageVoice()) webVoiceMute(muted);
+};
 export const voiceHush = (): Promise<void> =>
   pageVoice() ? Promise.resolve(webVoiceHush()) : invoke("voice_hush");
 /** Gets the device ready to read a reply aloud outside a call; sentences

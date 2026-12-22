@@ -222,6 +222,11 @@ export async function webVoiceStart(): Promise<void> {
   say("started");
 }
 
+/** Mutes the microphone, or opens it again: muted, it hears nothing. */
+export function webVoiceMute(muted: boolean) {
+  for (const track of stream?.getTracks() ?? []) track.enabled = !muted;
+}
+
 export function webVoiceStop() {
   if (!active) {
     // Not listening yet: a start still asking for the microphone is dropped.

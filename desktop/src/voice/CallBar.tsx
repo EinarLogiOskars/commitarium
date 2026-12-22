@@ -8,6 +8,7 @@ export const SAYS: Record<Call["state"], string> = {
   thinking: "Mayka is working on it",
   speaking: "Mayka is speaking",
   standby: "Say “Hey Mayka”",
+  muted: "Muted",
 };
 
 /** The call while the chat shows: a bar where the message box was. A tap on
@@ -43,6 +44,11 @@ export function CallBar({
           </button>
         )}
       </div>
+      {call.mute && (
+        <button className="ghost" onClick={() => call.mute?.(call.state !== "muted")}>
+          {call.state === "muted" ? "Unmute" : "Mute"}
+        </button>
+      )}
       <button
         className="call-bar__end"
         onClick={() => {

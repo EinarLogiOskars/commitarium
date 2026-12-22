@@ -5,6 +5,7 @@ import {
   voiceAudio,
   voiceAvailable,
   voiceHush,
+  voiceMute,
   voicePlay,
   voiceSpeak,
   voiceStart,
@@ -32,7 +33,12 @@ import { Reader, calledFor, echoes, speakable } from "./speech";
 // her, until a remark calls her by name. She stays awake a short while
 // after each reply, so a follow-up needs no name.
 
-export type CallState = "off" | "starting" | "listening" | "thinking" | "speaking" | "standby";
+//
+// Muted, the microphone hears nothing and she says nothing: what she would
+// have said waits, and is said once the call is unmuted.
+
+export type CallState =
+  "off" | "starting" | "listening" | "thinking" | "speaking" | "standby" | "muted";
 
 export interface Call {
   /** Whether this device can call her. */
@@ -47,6 +53,8 @@ export interface Call {
   /** Says a line of the app's own, such as what just landed, once nobody
    * has the word. */
   announce: (line: string) => void;
+  /** Mutes the call, where it can be (a computer), or opens it again. */
+  mute?: (muted: boolean) => void;
 }
 
 /** How many words talked over her stop her; fewer is likely a noise. */
@@ -67,7 +75,10 @@ const LOOK_FROM_WORDS = 4;
 
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
-const AWAKE_MS = 20_000;
+const AWAKE_MS = 60_000;
+/** How many sentences held back while muted are still said after it; a
+ * longer answer is left to the chat. */
+const SAID_AFTER_MUTE = 6;
 /** How long a turn the user asked for keeps her awake; one that started on
  * its own does not, or a room would talk to her all through it. */
 const TURN_MS = 5 * 60_000;
@@ -134,6 +145,7 @@ export function useCall(
   const unsettled = useRef(0);
   const openedAt = useRef(0);
   const [asleep, setAsleep] = useState(false);
+  const [muted, setMuted] = useState(false);
   // The last reply of hers the call has dealt with, so each is said once.
   const lastReply = useRef<string | null>(null);
   // The turn the user talked over: the rest of it goes unsaid.
@@ -207,8 +219,14 @@ export function useCall(
   const recording = useRef<Promise<unknown>>(Promise.resolve());
   // Sentences on their way to the phone: she is not done while any is.
   const coming = useRef(0);
+  const mutedNow = useRef(false);
+  const heldBack = useRef<string[]>([]);
   const say = useCallback((sentences: string[]) => {
     if (!sentences.length) return;
+    if (mutedNow.current) {
+      heldBack.current.push(...sentences);
+      return;
+    }
     speakingNow.current = true;
     setSpeaking(true);
     said.current = [...said.current, ...sentences].slice(-REMEMBERED);
@@ -253,6 +271,9 @@ export function useCall(
     heardDuringHers.current = [];
     duringHers.current = null;
     heardAwake.current = [];
+    mutedNow.current = false;
+    setMuted(false);
+    heldBack.current = [];
     unsettled.current = 0;
     awakeAtOpen.current = null;
     reached.current = 0;
@@ -354,6 +375,8 @@ export function useCall(
             const wording = await made;
             let text = wording || event.text;
             if (call !== calls.current) return;
+            // Said as the call was muted: not for her.
+            if (mutedNow.current) return;
             if (!phoneWords.current) setHearing("");
             const wasAwake =
               began.awake || (reached.current > 0 && began.at - reached.current < AWAKE_MS);
@@ -598,6 +621,7 @@ export function useCall(
       if (!waiting.current.length) return;
       // A remark still being made out may be hers, and would cut the line
       // off: it waits for that too, and for the call's greeting.
+      if (mutedNow.current) return;
       if (!listeningNow.current || open.current || unsettled.current > 0) return;
       if (speakingNow.current || working.current) return;
       // One at a time, so talking over one loses only that one.
@@ -617,6 +641,34 @@ export function useCall(
     };
   }, [on, say]);
 
+  const mute = useCallback(
+    (next: boolean) => {
+      if (!onRef.current || mutedNow.current === next) return;
+      mutedNow.current = next;
+      setMuted(next);
+      voiceMute(next);
+      if (next) {
+        // She stops where she is; the rest of that reply stays unsaid.
+        if (speakingNow.current) {
+          speakingNow.current = false;
+          setSpeaking(false);
+          talkedOver.current = turn.current;
+          hush();
+        }
+        return;
+      }
+      // Back: she is awake, and says what she held back.
+      stirred.current = Date.now();
+      const held = heldBack.current.splice(0);
+      say(
+        held.length > SAID_AFTER_MUTE
+          ? ["I answered while you were muted. It is in the chat."]
+          : held,
+      );
+    },
+    [say, hush],
+  );
+
   // Whether she stands by now, looked at as time passes.
   useEffect(() => {
     if (!on || !standsBy) return;
@@ -629,12 +681,23 @@ export function useCall(
     ? "off"
     : !listening
       ? "starting"
-      : speaking
-        ? "speaking"
-        : conversation?.status === "running"
-          ? "thinking"
-          : asleep
-            ? "standby"
-            : "listening";
-  return { available, state, hearing, problem, start, end, announce };
+      : muted
+        ? "muted"
+        : speaking
+          ? "speaking"
+          : conversation?.status === "running"
+            ? "thinking"
+            : asleep
+              ? "standby"
+              : "listening";
+  return {
+    available,
+    state,
+    hearing,
+    problem,
+    start,
+    end,
+    announce,
+    mute: voiceWordless() ? mute : undefined,
+  };
 }
