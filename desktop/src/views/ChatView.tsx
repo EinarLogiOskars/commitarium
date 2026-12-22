@@ -34,6 +34,13 @@ import { MessageTools } from "../voice/MessageTools";
 import { CallBar } from "../voice/CallBar";
 import { CallScreen } from "../voice/CallScreen";
 import { useCallWindow } from "../voice/ownWindow";
+import {
+  STANDING_ASKED,
+  askStandingCall,
+  holdStanding,
+  setStandingOn,
+  useStanding,
+} from "../voice/standing";
 import { CALL_ASKED, takeCallAsked } from "../voice/asked";
 import {
   useCallback,
@@ -197,10 +204,14 @@ export function ChatView({
   work,
   reveal,
   onRevealed,
+  standing,
 }: {
   scope: string;
   /** The chat to show; without one, the scope's most recently used chat. */
   chat?: string;
+  /** This view holds the app's standing call (voice/standing.ts) and shows
+   * only the call: `viewing` is the project on screen, told to her. */
+  standing?: { viewing: string | null };
   /** A message to scroll to, as one a search found. */
   reveal?: string;
   onRevealed?: () => void;
@@ -260,6 +271,9 @@ export function ChatView({
       ? (projectNameOf?.(action.project_id) ?? action.project_id)
       : undefined;
   const page = variant === "page";
+  const holder = standing !== undefined;
+  const viewing = useRef(standing?.viewing ?? null);
+  viewing.current = standing?.viewing ?? null;
   // A slow answer for a chat the user has since left is dropped.
   const targetKey = chat ? `${scope}/${chat}` : scope;
   const shown = useRef(targetKey);
@@ -580,6 +594,8 @@ export function ChatView({
   }, [scope, focusOn]);
 
   useEffect(() => {
+    // The call's holder shows no chat: the chat on screen answers.
+    if (holder) return;
     const openWith = (event: Event) => {
       const detail = (
         event as CustomEvent<{
@@ -604,7 +620,7 @@ export function ChatView({
     };
     window.addEventListener(OPEN_ASSISTANT, openWith);
     return () => window.removeEventListener(OPEN_ASSISTANT, openWith);
-  }, [onOpenChange, scope, focusOn]);
+  }, [onOpenChange, scope, focusOn, holder]);
 
   useEffect(() => {
     const composer = composerRef.current;
@@ -631,7 +647,7 @@ export function ChatView({
       async (text: string) => {
         const key = crypto.randomUUID();
         try {
-          setConversation(await sendToAssistant(target, text, key, [], true));
+          setConversation(await sendToAssistant(target, text, key, [], true, viewing.current));
         } catch (e) {
           // A server from before calls refuses the mark: the words still
           // reach her, as written ones.
@@ -657,9 +673,23 @@ export function ChatView({
     ),
   );
   const calling = call.state !== "off";
+  // Where the app holds one call for every page, this chat has none of its
+  // own: its Call Mayka asks for that one.
+  const app = useStanding();
+  const elsewhere = app.held && !holder;
+  useEffect(() => {
+    if (!holder) return;
+    holdStanding(true);
+    return () => holdStanding(false);
+  }, [holder]);
+  useEffect(() => {
+    if (holder) setStandingOn(calling);
+  }, [holder, calling]);
+  // A call anywhere has the microphone and her voice.
+  const onCall = calling || (elsewhere && app.on);
   // Saying a message: each remark joins the draft, to read over and send.
   const callingNow = useRef(calling);
-  callingNow.current = calling;
+  callingNow.current = onCall;
   // The chat a message is being said in. Words that land after another chat
   // took its place (the last remark is made out a moment after the stop) go
   // to the draft kept for their own chat.
@@ -679,8 +709,8 @@ export function ChatView({
     if (dictationOn) dictatedIn.current = draftKeyNow.current;
   }, [dictationOn]);
   useEffect(() => {
-    if (calling || !open) stopDictation();
-  }, [calling, open, stopDictation]);
+    if (onCall || !open) stopDictation();
+  }, [onCall, open, stopDictation]);
   // A message being said belongs to its chat: another chat shown in its
   // place ends it, so its words do not land in the wrong draft.
   useEffect(() => () => stopDictation(), [draftKey, stopDictation]);
@@ -691,21 +721,26 @@ export function ChatView({
   const isReading = readAloud.reading !== null;
   const dictating = dictation.on;
   useEffect(() => {
-    if (isReading && (calling || dictating)) stopReading();
-  }, [isReading, calling, dictating, stopReading]);
-  const aloud = readAloud.available && !calling && !dictating ? readAloud : null;
+    if (isReading && (onCall || dictating)) stopReading();
+  }, [isReading, onCall, dictating, stopReading]);
+  const aloud = readAloud.available && !onCall && !dictating ? readAloud : null;
   // A notification's Call Mayka button opens this chat on a call.
   const startCall = call.start;
   const canCall = call.available && !calling && open && conversation !== null;
   useEffect(() => {
-    if (!canCall) return;
+    if (!holder || !canCall) return;
+    window.addEventListener(STANDING_ASKED, startCall);
+    return () => window.removeEventListener(STANDING_ASKED, startCall);
+  }, [holder, canCall, startCall]);
+  useEffect(() => {
+    if (!canCall || holder || elsewhere) return;
     const take = () => {
       if (takeCallAsked(scope)) startCall();
     };
     take();
     window.addEventListener(CALL_ASKED, take);
     return () => window.removeEventListener(CALL_ASKED, take);
-  }, [canCall, scope, startCall]);
+  }, [canCall, scope, startCall, holder, elsewhere]);
   // Quickly while it answers; slowly otherwise, for the turns that project
   // events start on their own. A call reads her reply as it grows, so it
   // looks more often still.
@@ -1334,6 +1369,42 @@ export function ChatView({
       </header>
     );
 
+  // The call's bar and its screen: in the composer of the chat the call is
+  // in, or over the app for the standing call.
+  const callBar = calling && (callInChat || callWindow.on) && (
+    <CallBar
+      call={call}
+      running={runningNow.length}
+      waiting={waitingForUser}
+      onOpen={() => {
+        callWindow.close();
+        setCallInChat(false);
+      }}
+    />
+  );
+  const callScreen = calling && !callInChat && !callWindow.on && (
+    <CallScreen
+      call={call}
+      running={runningNow.length}
+      waiting={waitingForUser}
+      decision={
+        waitingCard ? (
+          renderAction(waitingCard)
+        ) : lastOfHers?.questions?.some((question) => !question.answer) ? (
+          <QuestionCards
+            target={chatId ? { scope, chat: chatId } : null}
+            messageId={lastOfHers.id}
+            questions={lastOfHers.questions}
+            onChanged={setConversation}
+          />
+        ) : null
+      }
+      onChat={() => setCallInChat(true)}
+      chatLabel={holder ? "Use the app" : undefined}
+      onWindow={callWindow.can ? callWindow.open : undefined}
+      onEnd={() => setCallInChat(false)}
+    />
+  );
   const body = !conversation ? (
     error ? (
       <div className="banner banner--error">{error}</div>
@@ -1457,39 +1528,8 @@ export function ChatView({
         )}
         {call.problem && <p className="note composer__problem">{call.problem}</p>}
         {dictation.problem && <p className="note composer__problem">{dictation.problem}</p>}
-        {calling && (callInChat || callWindow.on) && (
-          <CallBar
-            call={call}
-            running={runningNow.length}
-            waiting={waitingForUser}
-            onOpen={() => {
-              callWindow.close();
-              setCallInChat(false);
-            }}
-          />
-        )}
-        {calling && !callInChat && !callWindow.on && (
-          <CallScreen
-            call={call}
-            running={runningNow.length}
-            waiting={waitingForUser}
-            decision={
-              waitingCard ? (
-                renderAction(waitingCard)
-              ) : lastOfHers?.questions?.some((question) => !question.answer) ? (
-                <QuestionCards
-                  target={chatId ? { scope, chat: chatId } : null}
-                  messageId={lastOfHers.id}
-                  questions={lastOfHers.questions}
-                  onChanged={setConversation}
-                />
-              ) : null
-            }
-            onChat={() => setCallInChat(true)}
-            onWindow={callWindow.can ? callWindow.open : undefined}
-            onEnd={() => setCallInChat(false)}
-          />
-        )}
+        {!holder && callBar}
+        {!holder && callScreen}
         <ComposerBox
           textareaRef={composerRef}
           // What is being said shows after the draft until it lands in it.
@@ -1525,12 +1565,14 @@ export function ChatView({
           disabled={sending}
           onFiles={attachments.add}
           options={[
-            ...(call.available && !calling
+            ...(call.available && !onCall
               ? [
                   {
                     label: "Call Mayka",
-                    hint: "Talk instead of typing",
-                    onSelect: call.start,
+                    hint: elsewhere
+                      ? "Talk to her about anything, on any page"
+                      : "Talk instead of typing",
+                    onSelect: elsewhere ? askStandingCall : call.start,
                   },
                 ]
               : []),
@@ -1598,6 +1640,33 @@ export function ChatView({
       </div>
     </>
   );
+
+  const [problemSeen, setProblemSeen] = useState<string | null>(null);
+  if (holder) {
+    const problem = !calling && call.problem !== problemSeen ? call.problem : null;
+    // In its own window the call needs no bar here.
+    const bar = callWindow.on ? null : callBar;
+    return (
+      <>
+        {callScreen}
+        {(bar || problem) &&
+          createPortal(
+            <div className="call-float">
+              {bar}
+              {problem && (
+                <p className="note call-float__problem" role="alert">
+                  {problem}
+                  <button className="ghost" onClick={() => setProblemSeen(problem)}>
+                    Close
+                  </button>
+                </p>
+              )}
+            </div>,
+            document.body,
+          )}
+      </>
+    );
+  }
 
   return (
     <>

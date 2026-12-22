@@ -31,7 +31,8 @@ import { ServerBanner, ServerQuestion } from "./views/ServerSection";
 import { ServerCompatBanner, useServerCompat } from "./views/ServerCompat";
 import { connectedServer, onPhone } from "./connection";
 import { PLACES_CHANGED } from "./confirm";
-import type { AutopilotGoal, LaunchStage } from "./api/assistant";
+import { MAYKA_CHAT, TOP_LEVEL, type AutopilotGoal, type LaunchStage } from "./api/assistant";
+import { ChatView } from "./views/ChatView";
 import { Launcher } from "./views/Launcher";
 import { Projects } from "./views/Projects";
 import { ProjectWorkspace } from "./views/ProjectWorkspace";
@@ -798,6 +799,17 @@ function App() {
 
       {/* The assistant follows where the user is: the open project's
           conversation, or the top-level one. The chat shell is its own. */}
+      {/* On a computer one call with Mayka stands above every page, in her
+          own chat (MAYKA_EVERYWHERE_PLAN.md): this view holds it. */}
+      {!phone && (
+        <ChatView
+          variant="drawer"
+          scope={TOP_LEVEL}
+          chat={MAYKA_CHAT}
+          title="Mayka"
+          standing={{ viewing: projectId }}
+        />
+      )}
       {!chatShell && (
         <AssistantDrawer
           scope={projectId ?? "commitarium"}

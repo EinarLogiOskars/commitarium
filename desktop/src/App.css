@@ -1504,6 +1504,29 @@ progress {
   width: 112px;
   height: 112px;
 }
+/* The standing call's bar, over the app while the user works in it. */
+.call-float {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 240;
+  width: min(420px, calc(100vw - 32px));
+}
+.call-float .call-bar {
+  margin-bottom: 0;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
+}
+.call-float__problem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
+}
 /* The call's own screen, over the chat (CallScreen). */
 .call-screen {
   position: fixed;
