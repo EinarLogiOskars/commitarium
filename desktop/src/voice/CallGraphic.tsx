@@ -145,8 +145,10 @@ export function CallGraphic({
       const cx = size / 2;
       const cy = size / 2;
       // Small enough that the outer cells' lines stay whole inside the edge.
-      const R = size * 0.18;
-      const apart = R * Math.sqrt(3) * 1.06;
+      const R = size * 0.175;
+      // As her cell opens the six move out with it, so the gap between
+      // their edges and its own stays as it was.
+      const apart = R * Math.sqrt(3) * 1.06 + R * 0.92 * hers * 0.06 * (Math.sqrt(3) / 2);
       x.clearRect(0, 0, size, size);
       // The cells around: what waits for the user first, then what runs.
       for (let i = 0; i < 6; i++) {
