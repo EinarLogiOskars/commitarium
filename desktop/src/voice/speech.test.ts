@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Reader, clauses, echoes, speakable } from "./speech";
+import { Reader, calledFor, clauses, echoes, speakable } from "./speech";
 
 describe("speakable", () => {
   it("takes out what a voice would stumble on", () => {
@@ -150,5 +150,20 @@ describe("clauses", () => {
     expect(parts.join(" ")).toBe(long);
     expect(parts.length).toBeGreaterThan(1);
     for (const part of parts) expect(part.length).toBeGreaterThanOrEqual(50);
+  });
+});
+
+describe("calledFor", () => {
+  it("takes the request out of a remark that calls her by name", () => {
+    expect(calledFor("Hey Mayka, what is running?")).toBe("what is running?");
+    expect(calledFor("Micah deploy the shop")).toBe("deploy the shop");
+    expect(calledFor("Okay, Mica. Start it.")).toBe("Start it.");
+    expect(calledFor("Hey, Mayka!")).toBe("");
+  });
+
+  it("leaves a remark that is not for her", () => {
+    expect(calledFor("So I told Mayka to deploy it")).toBeNull();
+    expect(calledFor("Hey, can you pass the salt?")).toBeNull();
+    expect(calledFor("Mikael said so")).toBeNull();
   });
 });

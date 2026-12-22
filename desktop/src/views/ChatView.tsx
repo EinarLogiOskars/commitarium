@@ -682,6 +682,8 @@ export function ChatView({
       },
       [target, setConversation],
     ),
+    // The app's standing call stays on while the user works.
+    holder,
   );
   const calling = call.state !== "off";
   // Where the app holds one call for every page, this chat has none of its

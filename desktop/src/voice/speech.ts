@@ -183,3 +183,21 @@ export function echoes(heard: string, said: string[], speaking: boolean): boolea
   const known = new Set(hers);
   return theirs.filter((word) => known.has(word)).length / theirs.length >= 0.8;
 }
+
+/** Her name as speech recognition writes it: said like "Mica". */
+const NAMES = "mayka|maika|maica|meika|mica|micah|myka|mika";
+const CALLED = new RegExp(
+  `^(?:(?:hey|hi|hello|ok|okay|yo)[\\s,]+)?(?:${NAMES})(?![a-z])[\\s,.!?:;-]*`,
+  "i",
+);
+
+/**
+ * What the user asks of her in a remark that calls her by name ("Hey Mayka,
+ * what is running?"), and null for a remark that does not begin with her
+ * name: on a call standing by, that one is not for her.
+ */
+export function calledFor(remark: string): string | null {
+  const text = remark.trim().replace(/^["'“‘]+/, "");
+  const called = CALLED.exec(text);
+  return called ? text.slice(called[0].length).trim() : null;
+}

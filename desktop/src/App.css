@@ -1529,6 +1529,10 @@ progress {
   background: var(--panel);
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
 }
+.call-graphic--standby {
+  opacity: 0.4;
+  transition: opacity 0.6s;
+}
 /* The call's own screen, over the chat (CallScreen). */
 .call-screen {
   position: fixed;

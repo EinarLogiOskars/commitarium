@@ -7,6 +7,7 @@ export const SAYS: Record<Call["state"], string> = {
   listening: "Listening",
   thinking: "Mayka is working on it",
   speaking: "Mayka is speaking",
+  standby: "Say “Hey Mayka”",
 };
 
 /** The call while the chat shows: a bar where the message box was. A tap on
