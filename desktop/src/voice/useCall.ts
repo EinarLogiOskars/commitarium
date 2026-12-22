@@ -65,6 +65,9 @@ const LOOK_FROM_WORDS = 4;
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
 const AWAKE_MS = 20_000;
+/** How long a turn the user asked for keeps her awake; one that started on
+ * its own does not, or a room would talk to her all through it. */
+const TURN_MS = 5 * 60_000;
 
 const count = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
@@ -112,12 +115,16 @@ export function useCall(
     () =>
       !standsBy ||
       speakingNow.current ||
-      working.current ||
+      (working.current && Date.now() - stirred.current < TURN_MS) ||
       Date.now() - Math.max(stirred.current, spokeAt.current) < AWAKE_MS,
     [standsBy],
   );
   const awakeAtOpen = useRef<boolean | null>(null);
-  const heardAwake = useRef<boolean[]>([]);
+  const heardAwake = useRef<{ awake: boolean; at: number }[]>([]);
+  // When a remark last reached her. One that began soon after is hers too,
+  // though the one before it was still being made out as it began.
+  const reached = useRef(0);
+  const openedAt = useRef(0);
   const [asleep, setAsleep] = useState(false);
   // The last reply of hers the call has dealt with, so each is said once.
   const lastReply = useRef<string | null>(null);
@@ -239,6 +246,7 @@ export function useCall(
     duringHers.current = null;
     heardAwake.current = [];
     awakeAtOpen.current = null;
+    reached.current = 0;
     setAsleep(false);
     phoneWords.current = "";
     better.current = { text: "", words: 0 };
@@ -284,7 +292,10 @@ export function useCall(
           if (!(voiceWordless() && nearHer)) closing.current = false;
           open.current = true;
           // A remark is for her if she was awake as it began.
-          awakeAtOpen.current ??= awake();
+          if (awakeAtOpen.current === null) {
+            awakeAtOpen.current = awake();
+            openedAt.current = Date.now();
+          }
           phoneWords.current = event.text;
           if (awakeAtOpen.current) setHearing(shown());
           if (speakingNow.current && event.text.trim().split(/\s+/).length >= INTERRUPTS) {
@@ -316,7 +327,7 @@ export function useCall(
           better.current = { text: "", words: 0 };
           heardDuringHers.current.push(duringHers.current);
           duringHers.current = null;
-          heardAwake.current.push(awakeAtOpen.current ?? awake());
+          heardAwake.current.push({ awake: awakeAtOpen.current ?? awake(), at: openedAt.current });
           awakeAtOpen.current = null;
           const whole = voiceAudio(true);
           madeOut.current.push(early.current ?? whole.then(makeOut).catch(() => null));
@@ -326,7 +337,7 @@ export function useCall(
         case "heard": {
           const made = madeOut.current.shift() ?? Promise.resolve(null);
           const hers = heardDuringHers.current.shift() ?? null;
-          const wasAwake = heardAwake.current.shift() ?? true;
+          const began = heardAwake.current.shift() ?? { awake: true, at: 0 };
           const call = calls.current;
           inTurn.current = inTurn.current.then(async () => {
             // The server's wording, or the phone's when it has none.
@@ -334,19 +345,8 @@ export function useCall(
             let text = wording || event.text;
             if (call !== calls.current) return;
             if (!phoneWords.current) setHearing("");
-            if (!wasAwake) {
-              // Standing by: only a remark that calls her is hers, and the
-              // rest of it is what is asked. Anything else is dropped here.
-              const asked = calledFor(text);
-              if (asked === null) return;
-              stirred.current = Date.now();
-              setAsleep(false);
-              if (!asked) {
-                say(["Yes?"]);
-                return;
-              }
-              text = asked;
-            }
+            const wasAwake =
+              began.awake || (reached.current > 0 && began.at - reached.current < AWAKE_MS);
             if (wording === null && voiceWordless()) {
               // A computer has no words of its own to fall back on.
               if (!serverHearing.current) {
@@ -358,7 +358,22 @@ export function useCall(
               }
               return;
             }
+            if (!wasAwake) {
+              // Standing by: only a remark that calls her is hers, and the
+              // rest of it is what is asked. Anything else is dropped here.
+              const asked = calledFor(text);
+              if (asked === null) return;
+              stirred.current = Date.now();
+              reached.current = Date.now();
+              setAsleep(false);
+              if (!asked) {
+                say(["Yes?"]);
+                return;
+              }
+              text = asked;
+            }
             if (!text || (hers && echoes(text, said.current, hers === "speaking"))) return;
+            reached.current = Date.now();
             if (speakingNow.current) {
               // A single word over her voice counts once it is a whole remark.
               speakingNow.current = false;
@@ -560,7 +575,8 @@ export function useCall(
   // Whether she stands by now, looked at as time passes.
   useEffect(() => {
     if (!on || !standsBy) return;
-    const timer = setInterval(() => setAsleep(!awake()), 500);
+    // A remark of the user's that is hers keeps the picture awake too.
+    const timer = setInterval(() => setAsleep(!awake() && !awakeAtOpen.current), 500);
     return () => clearInterval(timer);
   }, [on, standsBy, awake]);
 

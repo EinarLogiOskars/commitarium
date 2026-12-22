@@ -159,11 +159,14 @@ describe("calledFor", () => {
     expect(calledFor("Micah deploy the shop")).toBe("deploy the shop");
     expect(calledFor("Okay, Mica. Start it.")).toBe("Start it.");
     expect(calledFor("Hey, Mayka!")).toBe("");
+    expect(calledFor("Hey. Mayka, start it")).toBe("start it");
+    expect(calledFor("- Hey Mayka… what's up")).toBe("what's up");
   });
 
   it("leaves a remark that is not for her", () => {
     expect(calledFor("So I told Mayka to deploy it")).toBeNull();
     expect(calledFor("Hey, can you pass the salt?")).toBeNull();
     expect(calledFor("Mikael said so")).toBeNull();
+    expect(calledFor("Mayka's deploy failed again")).toBeNull();
   });
 });
