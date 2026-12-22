@@ -35,6 +35,7 @@ import { CallBar } from "../voice/CallBar";
 import { CallScreen } from "../voice/CallScreen";
 import { useCallWindow } from "../voice/ownWindow";
 import {
+  ANNOUNCED,
   STANDING_ASKED,
   askStandingCall,
   holdStanding,
@@ -682,6 +683,8 @@ export function ChatView({
       },
       [target, setConversation],
     ),
+    // The app's standing call stays on while the user works.
+    holder,
   );
   const calling = call.state !== "off";
   // Where the app holds one call for every page, this chat has none of its
@@ -738,6 +741,14 @@ export function ChatView({
   // A notification's Call Mayka button opens this chat on a call.
   const startCall = call.start;
   const canCall = call.available && !calling && open && conversation !== null;
+  // What lands while the call is on is said on it (useCallAnnouncer).
+  const announce = call.announce;
+  useEffect(() => {
+    if (!holder) return;
+    const said = (event: Event) => announce((event as CustomEvent<string>).detail);
+    window.addEventListener(ANNOUNCED, said);
+    return () => window.removeEventListener(ANNOUNCED, said);
+  }, [holder, announce]);
   // Asked for before her chat has loaded, the call starts once it has.
   const [standingAsked, setStandingAsked] = useState(false);
   useEffect(() => {

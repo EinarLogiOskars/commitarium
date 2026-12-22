@@ -235,5 +235,14 @@ export function CallGraphic({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  return <canvas ref={canvas} className={className} aria-hidden="true" />;
+  // Standing by, the picture dims: she is there, and not listening.
+  return (
+    <canvas
+      ref={canvas}
+      className={
+        state === "standby" || state === "muted" ? `${className} call-graphic--standby` : className
+      }
+      aria-hidden="true"
+    />
+  );
 }
