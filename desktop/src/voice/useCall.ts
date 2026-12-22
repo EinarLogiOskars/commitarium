@@ -44,6 +44,9 @@ export interface Call {
   problem: string | null;
   start: () => void;
   end: () => void;
+  /** Says a line of the app's own, such as what just landed, once nobody
+   * has the word. */
+  announce: (line: string) => void;
 }
 
 /** How many words talked over her stop her; fewer is likely a noise. */
@@ -557,6 +560,24 @@ export function useCall(
     [chat],
   );
 
+  // The app's own lines wait their turn: never over the user, nor over her.
+  const waiting = useRef<string[]>([]);
+  const announce = useCallback((line: string) => {
+    if (onRef.current) waiting.current.push(line);
+  }, []);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => {
+      if (!waiting.current.length) return;
+      if (open.current || speakingNow.current || working.current) return;
+      say(waiting.current.splice(0));
+    }, 500);
+    return () => {
+      clearInterval(timer);
+      waiting.current = [];
+    };
+  }, [on, say]);
+
   // Whether she stands by now, looked at as time passes.
   useEffect(() => {
     if (!on || !standsBy) return;
@@ -575,5 +596,5 @@ export function useCall(
           : asleep
             ? "standby"
             : "listening";
-  return { available, state, hearing, problem, start, end };
+  return { available, state, hearing, problem, start, end, announce };
 }

@@ -38,3 +38,10 @@ export function useStanding(): { held: boolean; on: boolean } {
   const isOn = useSyncExternalStore(watch, () => on);
   return { held: isHeld, on: isOn };
 }
+
+/** Asks the standing call to say a line of the app's own, such as what just
+ * landed (E-D8); nothing is said with no call on. */
+export const ANNOUNCED = "commitarium:standing-call-announce";
+export function announceOnCall(line: string) {
+  if (on) window.dispatchEvent(new CustomEvent<string>(ANNOUNCED, { detail: line }));
+}
