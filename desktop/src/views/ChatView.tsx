@@ -37,8 +37,10 @@ import { useCallWindow } from "../voice/ownWindow";
 import {
   ANNOUNCED,
   STANDING_ASKED,
+  STANDING_SHOWN,
   askStandingCall,
   holdStanding,
+  setStandingCan,
   setStandingOn,
   useStanding,
 } from "../voice/standing";
@@ -699,6 +701,10 @@ export function ChatView({
   useEffect(() => {
     if (holder) setStandingOn(calling);
   }, [holder, calling]);
+  const callable = call.available;
+  useEffect(() => {
+    if (holder) setStandingCan(callable);
+  }, [holder, callable]);
   // A call anywhere has the microphone and her voice.
   const onCall = calling || (elsewhere && app.on);
   // Saying a message: each remark joins the draft, to read over and send.
@@ -1433,6 +1439,16 @@ export function ChatView({
   useEffect(() => {
     if (!undecided || !inWindow) setDecidingHere(false);
   }, [undecided, inWindow]);
+  // The app's Call Mayka button, pressed while the call is on: its window
+  // comes forward, or its screen comes back over the app.
+  const windowOn = callWindow.on;
+  const windowOpen = callWindow.open;
+  useEffect(() => {
+    if (!holder) return;
+    const shown = () => (windowOn ? windowOpen() : setCallInChat(false));
+    window.addEventListener(STANDING_SHOWN, shown);
+    return () => window.removeEventListener(STANDING_SHOWN, shown);
+  }, [holder, windowOn, windowOpen]);
   const callDecision = callWindow.on && decidingHere && decision && (
     <CallDecision decision={decision} onClose={() => setDecidingHere(false)} />
   );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { CallGraphic } from "./CallGraphic";
-import { SAYS } from "./CallBar";
+import { AWAKE, SAYS } from "./CallBar";
 import { LEVELS, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
 import { heardHerVoice, heardMyVoice } from "./level";
 
@@ -67,6 +67,11 @@ export function CallWindow() {
         <button className="ghost" onClick={() => tell("back")}>
           Back into the app
         </button>
+        {AWAKE.has(shown.state) && (
+          <button className="ghost" onClick={() => tell("standby")}>
+            Stand by
+          </button>
+        )}
         <button className="ghost" onClick={() => tell("mute")}>
           {shown.state === "muted" ? "Unmute" : "Mute"}
         </button>

@@ -1,3 +1,4 @@
+import { CallButton } from "../voice/CallButton";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { connectedServer } from "../connection";
 import { createPortal } from "react-dom";
@@ -1393,6 +1394,8 @@ export function DevShell({
           <div className="chat-side__areas">{areaNav}</div>
           {sideLists}
           <div className="chat-side__foot">
+            {/* Folded away with the rest when those are shown. */}
+            {!systemOpen && <CallButton className="chat-side__item chat-side__item--quiet" />}
             <button
               className="chat-side__item chat-side__item--quiet chat-side__foot-toggle"
               onClick={() => {

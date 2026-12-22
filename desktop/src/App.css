@@ -1504,6 +1504,16 @@ progress {
   width: 112px;
   height: 112px;
 }
+/* Call Mayka, among the app's own controls (CallButton). */
+.call-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.call-button--on {
+  color: var(--blue);
+}
 /* The standing call's bar, over the app while the user works in it. */
 .call-float {
   position: fixed;

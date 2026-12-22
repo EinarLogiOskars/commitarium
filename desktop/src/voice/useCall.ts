@@ -55,6 +55,9 @@ export interface Call {
   announce: (line: string) => void;
   /** Mutes the call, where it can be (a computer), or opens it again. */
   mute?: (muted: boolean) => void;
+  /** Has her stand by now, on a call that can: she stops, and hears
+   * nothing more until she is called by name. */
+  standBy?: () => void;
 }
 
 /** How many words talked over her stop her; fewer is likely a noise. */
@@ -688,6 +691,23 @@ export function useCall(
     };
   }, [on, say]);
 
+  // Standing by at the user's word, not after a silence: as if nothing had
+  // been said for a long while. What she was saying stops, and a remark
+  // being said is not hers.
+  const standBy = useCallback(() => {
+    if (!onRef.current || mutedNow.current) return;
+    stirred.current = 0;
+    spokeAt.current = 0;
+    reached.current = 0;
+    if (open.current) cutOff.current = remark.current;
+    // The answer she is on stays in the chat, unsaid.
+    if (turn.current) talkedOver.current = turn.current;
+    speakingNow.current = false;
+    setSpeaking(false);
+    hush();
+    setAsleep(true);
+  }, [hush]);
+
   const mute = useCallback(
     (next: boolean) => {
       // Not before the microphone is there to mute.
@@ -739,10 +759,11 @@ export function useCall(
         ? "muted"
         : speaking
           ? "speaking"
-          : conversation?.status === "running"
-            ? "thinking"
-            : asleep
-              ? "standby"
+          : // Sent to stand by while she works, she is standing by.
+            asleep
+            ? "standby"
+            : conversation?.status === "running"
+              ? "thinking"
               : "listening";
   return {
     available,
@@ -753,5 +774,6 @@ export function useCall(
     end,
     announce,
     mute: voiceWordless() ? mute : undefined,
+    standBy: standsBy ? standBy : undefined,
   };
 }

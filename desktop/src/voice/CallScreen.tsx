@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CallGraphic } from "./CallGraphic";
-import { SAYS } from "./CallBar";
+import { AWAKE, SAYS } from "./CallBar";
 import type { Call } from "./useCall";
 
 /**
@@ -83,6 +83,11 @@ export function CallScreen({
         )}
       </div>
       <div className="call-screen__buttons">
+        {call.standBy && AWAKE.has(call.state) && (
+          <button className="ghost" onClick={call.standBy}>
+            Stand by
+          </button>
+        )}
         {call.mute && (
           <button className="ghost" onClick={() => call.mute?.(call.state !== "muted")}>
             {call.state === "muted" ? "Unmute" : "Mute"}
