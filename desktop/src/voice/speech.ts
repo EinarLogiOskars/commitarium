@@ -187,7 +187,7 @@ export function echoes(heard: string, said: string[], speaking: boolean): boolea
 /** Her name as speech recognition writes it: said like "Mica". */
 const NAMES = "mayka|maika|maica|meika|mica|micah|myka|mika";
 const CALLED = new RegExp(
-  `^(?:(?:hey|hi|hello|ok|okay|yo)[\\s,]+)?(?:${NAMES})(?![a-z])[\\s,.!?:;-]*`,
+  `^(?:(?:hey|hi|hello|ok|okay|yo|um|uh)[\\s,.!]+)*(?:${NAMES})(?![a-z'’-])[^a-z0-9]*`,
   "i",
 );
 
@@ -197,7 +197,7 @@ const CALLED = new RegExp(
  * name: on a call standing by, that one is not for her.
  */
 export function calledFor(remark: string): string | null {
-  const text = remark.trim().replace(/^["'“‘]+/, "");
+  const text = remark.replace(/^[^a-z0-9]+/i, "");
   const called = CALLED.exec(text);
   return called ? text.slice(called[0].length).trim() : null;
 }
