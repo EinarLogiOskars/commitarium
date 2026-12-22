@@ -7,57 +7,50 @@ import (
 )
 
 // The app's standing call speaks up when something lands
-// (MAYKA_EVERYWHERE_PLAN.md, E-D8): a line of the app's own, in her voice,
-// with no turn of hers. It is kept in her own chat as hers, so the user can
-// read it back, and told to her with the next thing the user says, so she
-// knows what "tell me more" is about.
+// (MAYKA_EVERYWHERE_PLAN.md, E-D8). The app tells her own chat what landed
+// and she is woken for a turn, as other events wake her: so what she says
+// is hers, in her chat and in her context, and "tell me more" has something
+// to go on.
 
-// maxAnnounced bounds a line the call may record.
+// maxAnnounced bounds what the call may tell her in one go.
 const maxAnnounced = 2000
 
-// Announce records in Mayka's own chat a line the standing call said.
-func (service *Service) Announce(ctx context.Context, text string) (Conversation, error) {
+// toldOnCall is how she is to speak of what landed.
+const toldOnCall = `The user is on a voice call with you, standing by while they do other things, and has not heard of this. Tell them now: your reply is read aloud to them at once. Open with a few words that get their attention, then say what happened in a sentence or two, in plain speech with nothing that only makes sense on a screen, and leave the detail for when they ask. Do no more than tell them, unless your say in the project already has you act on it.`
+
+// Announce tells Mayka's own chat what landed while the user is on the
+// standing call, and wakes her to say it.
+func (service *Service) Announce(ctx context.Context, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" || len(text) > maxAnnounced {
-		return Conversation{}, fmt.Errorf("%w: nothing to announce", ErrInvalid)
+		return fmt.Errorf("%w: nothing to announce", ErrInvalid)
 	}
 	if _, err := service.chatFor(InChat(ctx, OwnChat), TopLevel); err != nil {
-		return Conversation{}, err
+		return err
 	}
 	stored, done, err := service.open(TopLevel, OwnChat)
 	if err != nil {
-		return Conversation{}, err
+		return err
 	}
-	defer done()
 	now := service.now()
-	stored.Messages = append(stored.Messages, Message{
-		ID: messageID(stored, len(stored.Messages)), Role: "assistant", Text: text, Announced: true, OccurredAt: now,
-	})
+	stored.addEvent("Landed during the call: "+text, now)
+	stored.PendingEvents = append(stored.PendingEvents, text+"\n  "+toldOnCall)
 	stored.UpdatedAt = now
-	if err := service.write(stored); err != nil {
-		return Conversation{}, err
+	err = service.write(stored)
+	done()
+	if err == nil {
+		service.nudgeWatcher()
 	}
-	return stored.Conversation, nil
+	return err
 }
 
-// announcedSince opens the user's turn with what the call said since her
-// last turn: the announced lines at the end of the chat, before the user's
-// new message. "" when there were none.
-func announcedSince(messages []Message) string {
-	var said []string
+// lastSaidTo is the message a turn's reply answers: the chat's last one,
+// past the notes that landed while she worked.
+func lastSaidTo(messages []Message) (Message, bool) {
 	for index := len(messages) - 1; index >= 0; index-- {
-		message := messages[index]
-		if message.Role == "event" {
-			continue
+		if message := messages[index]; message.Role != "event" {
+			return message, true
 		}
-		if message.Role != "assistant" || !message.Announced {
-			break
-		}
-		said = append([]string{message.Text}, said...)
 	}
-	if len(said) == 0 {
-		return ""
-	}
-	return "Since your last turn the call told the user this aloud, in your voice and by itself; it shows in " +
-		"the chat as yours, and what the user says next may be about it:\n- " + strings.Join(said, "\n- ")
+	return Message{}, false
 }

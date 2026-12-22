@@ -49,10 +49,12 @@ project's events. So the first step is on the server.
   The wake word works only inside a call the user started.
 - **[E-D8] She speaks up when something lands.** What is worth saying is
   what already notifies (`notify` on the attention list): work finished and
-  waiting, a failure, a merge. The call says the item's own line, with no
-  turn of hers, never over the user, and tells her with the next thing the
-  user says what was announced. Replies of her own to work she started are
-  said as now.
+  waiting, a failure, a merge. The app tells her own chat what landed and
+  she is woken for a turn to say it herself, briefly and with a word for
+  the user's attention: so it is in her chat and in her context. (First
+  built as a line of the app's own with no turn of hers; that line is now
+  only what the call says when she cannot be reached.) Replies of her own
+  to work she started are said as now.
 
 ## Phases
 

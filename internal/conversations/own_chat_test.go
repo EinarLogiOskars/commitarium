@@ -568,40 +568,44 @@ func TestWhereTheUserIsIsSaidOnceOrNotAtAll(t *testing.T) {
 	}
 }
 
-// What the standing call says by itself is kept in her chat as hers, and
-// she hears of it with the next thing the user says, once.
-func TestWhatTheCallAnnouncedIsKeptAndToldToHer(t *testing.T) {
+// What lands while the user is on the standing call wakes her in her own
+// chat to say it: the chat notes it, and her turn is told how to speak of it.
+func TestWhatLandsOnACallWakesHerToSayIt(t *testing.T) {
 	service, worker := shopService(t)
 	ctx := t.Context()
-	said := "Hey, just to let you know. In API, “Orders”: work order merged. Ask me if you want to hear more."
-	kept, err := service.Announce(ctx, said)
-	if err != nil {
+	landed := "In API, “Orders”: work order merged."
+	if err := service.Announce(ctx, "  "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("nothing was announced: %v", err)
+	}
+	if err := service.Announce(ctx, landed); err != nil {
 		t.Fatal(err)
 	}
-	if last := kept.Messages[len(kept.Messages)-1]; last.Role != "assistant" || !last.Announced || last.Text != said {
-		t.Fatalf("kept = %+v", last)
-	}
-	if _, err := service.Announce(ctx, "  "); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("an empty line was kept: %v", err)
-	}
-	if _, err := service.Send(inOwnChat(ctx), TopLevel, "Tell me more.", "msg-1"); err != nil {
-		t.Fatal(err)
-	}
-	if put := worker.puts[0].Instructions; !strings.Contains(put, "the call told the user this aloud") ||
-		!strings.Contains(put, "- "+said+"\n\nThe user says:\nTell me more.") {
-		t.Fatalf("her turn does not know what was announced:\n%s", put)
-	}
-	worker.finish(workerhttp.TerminalResult{
-		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "It merged.",
-	})
 	if err := service.wakeChats(ctx, TopLevel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Send(inOwnChat(ctx), TopLevel, "Thanks.", "msg-2"); err != nil {
+	if len(worker.puts) != 1 {
+		t.Fatalf("she was woken %d times", len(worker.puts))
+	}
+	if put := worker.puts[0].Instructions; !strings.Contains(put, "- "+landed) ||
+		!strings.Contains(put, "Open with a few words that get their attention") {
+		t.Fatalf("her turn does not know what landed, or how to say it:\n%s", put)
+	}
+	stored, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if put := worker.puts[len(worker.puts)-1].Instructions; len(worker.puts) != 2 || strings.Contains(put, "told the user this aloud") {
-		t.Fatalf("the announcement was told twice (%d turns):\n%s", len(worker.puts), put)
+	noted := false
+	for _, message := range stored.Messages {
+		noted = noted || (message.Role == "event" && message.Text == "Landed during the call: "+landed)
+	}
+	if !noted {
+		t.Fatalf("the chat does not note it: %+v", stored.Messages)
+	}
+	// A note that lands while she answers something said aloud leaves that
+	// the message her reply is held against.
+	said := append(stored.Messages, Message{Role: "user", Text: "Yes, approve it.", Spoken: true}, Message{Role: "event", Text: "Landed."})
+	if heard, ok := lastSaidTo(said); !ok || !heard.Spoken {
+		t.Fatalf("her reply answers %+v", heard)
 	}
 }
 

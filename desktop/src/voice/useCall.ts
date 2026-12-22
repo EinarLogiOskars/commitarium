@@ -81,7 +81,7 @@ const LOOK_TICK_MS = 300;
 
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
-const AWAKE_MS = 60_000;
+const AWAKE_MS = 30_000;
 /** How many sentences held back while muted are still said after it; a
  * longer answer is left to the chat. */
 const SAID_AFTER_MUTE = 6;
@@ -569,10 +569,7 @@ export function useCall(
   // Her reply, said as it is written and once more when it is whole.
   useEffect(() => {
     if (!on || !conversation) return;
-    const replies = conversation.messages.filter(
-      // What the call said by itself is in the chat as hers, and said already.
-      (message) => message.role === "assistant" && !message.announced,
-    );
+    const replies = conversation.messages.filter((message) => message.role === "assistant");
     const last = replies[replies.length - 1]?.id ?? null;
     if (conversation.status === "running") {
       turn.current = conversation.turn_started_at ?? null;
@@ -631,10 +628,7 @@ export function useCall(
     serverVoice.current = true;
     serverHearing.current = true;
     // What she said before the call stays unsaid.
-    const replies =
-      conversation?.messages.filter(
-        (message) => message.role === "assistant" && !message.announced,
-      ) ?? [];
+    const replies = conversation?.messages.filter((message) => message.role === "assistant") ?? [];
     lastReply.current = replies[replies.length - 1]?.id ?? null;
     talkedOver.current = null;
     reader.current.reset();

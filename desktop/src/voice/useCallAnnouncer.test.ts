@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AttentionItem } from "../api/types";
-import { announcement } from "./useCallAnnouncer";
+import { announcement, whatLanded } from "./useCallAnnouncer";
 
 const item = (over: Partial<AttentionItem>): AttentionItem =>
   ({
@@ -13,6 +13,12 @@ const item = (over: Partial<AttentionItem>): AttentionItem =>
   }) as AttentionItem;
 
 describe("what she says of what landed", () => {
+  it("gives her the facts alone", () => {
+    expect(whatLanded([item({ detail: "" })])).toBe(
+      "In Wish Lists, “Build the foundation”: work order merged.",
+    );
+  });
+
   it("tells one thing with its detail, and that there is more to ask", () => {
     expect(announcement([item({})])).toBe(
       "Hey, just to let you know. In Wish Lists, “Build the foundation”: work order merged. " +

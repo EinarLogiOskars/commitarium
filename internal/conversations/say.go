@@ -214,7 +214,7 @@ func (service *Service) DoingOf(scope string) string {
 	if chats, err := service.chatsOf(scope); err == nil {
 		for _, chat := range chats {
 			if chat.Status == StatusRunning && !chat.Archived {
-				doing = append(doing, "you are at work in its own chat right now, planning or starting what comes next")
+				doing = append(doing, "a turn of yours is under way in its own chat, planning or starting what comes next")
 				break
 			}
 		}

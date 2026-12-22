@@ -212,9 +212,6 @@ type Message struct {
 	Attachments []string `json:"attachments,omitempty"`
 	// Spoken marks a user's message said aloud on a call (voice.go).
 	Spoken bool `json:"spoken,omitempty"`
-	// Announced marks a line the app's standing call said in her voice
-	// with no turn of hers (announce.go).
-	Announced bool `json:"announced,omitempty"`
 	// Viewing, only on a message that waits for its turn in Mayka's own
 	// chat, is the project the user was looking at when they sent it
 	// (viewing.go); it is told to her with that turn and not kept.

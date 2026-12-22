@@ -252,6 +252,8 @@ export function heldCards(
       (other) =>
         other !== action &&
         other.type === action.type &&
+        // In a workspace's chat or her own, each project has its own.
+        (other.project_id ?? "") === (action.project_id ?? "") &&
         ONE_AT_A_TIME.has(action.type) &&
         at(other) > at(action),
     );

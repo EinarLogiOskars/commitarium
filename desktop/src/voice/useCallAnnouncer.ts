@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { AttentionItem } from "../api/types";
 import { planNotifications, seenIds } from "../attention/notifications";
+import { tellLanded } from "../api/assistant";
 import { announceOnCall, useStanding } from "./standing";
 
 /** How many things one announcement tells; the rest are in the inbox. */
@@ -9,12 +10,8 @@ const TOLD_AT_ONCE = 3;
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
-/**
- * What she says of what landed: a word to get the user's attention, each
- * thing in a sentence, and that there is more to ask for. One thing alone
- * is told with its detail.
- */
-export function announcement(news: AttentionItem[]): string {
+/** What landed, each thing in a sentence; one thing alone with its detail. */
+export function whatLanded(news: AttentionItem[]): string {
   const told = news.slice(0, TOLD_AT_ONCE).map((item) => {
     const where = item.feature_title
       ? `In ${item.project_name}, “${item.feature_title}”`
@@ -27,14 +24,20 @@ export function announcement(news: AttentionItem[]): string {
     told.push(
       `And ${more === 1 ? "one more thing" : `${more} more things`} landed; the inbox has them.`,
     );
-  return `Hey, just to let you know. ${told.join(" ")} Ask me if you want to hear more.`;
+  return told.join(" ");
 }
+
+/** The app's own line for it, said when she cannot be woken to say it. */
+export const announcement = (news: AttentionItem[]): string =>
+  `Hey, just to let you know. ${whatLanded(news)} Ask me if you want to hear more.`;
 
 /**
  * On the standing call, what lands is said aloud (MAYKA_EVERYWHERE_PLAN.md,
- * E-D8): the attention items that would notify, as they appear, together in
- * a few lines of the app's own with no turn of hers, kept in her chat. What is worth saying is the
- * coordinator's call, as for notifications, whether or not those are on.
+ * E-D8): the attention items that would notify, as they appear. She is woken
+ * in her own chat to say it herself, so it is in her chat and she knows of
+ * it; only when she cannot be reached does the call say a line of the
+ * app's own. What is worth saying is the coordinator's call, as for
+ * notifications, whether or not those are on.
  */
 export function useCallAnnouncer({
   items,
@@ -64,6 +67,7 @@ export function useCallAnnouncer({
     seen.current = seenIds(items);
     primed.current = true;
     const news = landed.flatMap(({ event_id }) => items.find((each) => each.id === event_id) ?? []);
-    if (news.length) announceOnCall(announcement(news));
+    if (news.length)
+      void tellLanded(whatLanded(news)).catch(() => announceOnCall(announcement(news)));
   }, [items, loaded, foreground, on]);
 }

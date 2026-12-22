@@ -97,9 +97,6 @@ func (service *Service) send(
 		Spoken: spoken, OccurredAt: service.now(),
 	})
 	prompt := userSays(spoken) + withAttachments(message, attachments)
-	if said := announcedSince(stored.Messages[:len(stored.Messages)-1]); said != "" {
-		prompt = said + "\n\n" + prompt
-	}
 	if stored.SignIn != nil && stored.LastTurn != nil {
 		// The turn kept for its agent's login is still unanswered: this one
 		// carries it along.
@@ -400,7 +397,7 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 			reply.Questions = asked(turn.Questions)
 			// Only a reply to something said on a call can end the call or
 			// take a yes: no other turn was told what either means.
-			if heard := len(stored.Messages); heard > 0 && stored.Messages[heard-1].Role == "user" && stored.Messages[heard-1].Spoken {
+			if heard, ok := lastSaidTo(stored.Messages); ok && heard.Role == "user" && heard.Spoken {
 				reply.HangUp = turn.HangUp
 				reply.Approve = saidYesTo(stored.Actions, turn.Approve)
 			}
@@ -1148,8 +1145,11 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// buttons in the chat (planMode.ts), so it must not go on waiting.
 		for index := range stored.Actions {
 			older := &stored.Actions[index]
+			// Cards of one reply stand side by side, and one being applied
+			// right now (goal.go) is left to finish.
 			if older.Type == proposed.Type && older.ProjectID == proposed.ProjectID &&
-				older.Status == ActionProposed && !older.Queued {
+				older.Status == ActionProposed && !older.Queued && older.MessageID != messageID &&
+				!(taken(*older) && older.AutoTried && !older.LeftForUser) {
 				older.Status, older.Result, older.UpdatedAt = ActionDismissed, "A newer proposal replaced it.", now
 			}
 		}
