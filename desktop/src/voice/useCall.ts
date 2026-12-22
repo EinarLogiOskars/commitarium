@@ -14,7 +14,7 @@ import {
 import { onPhone } from "../connection";
 import { serverHearing as serverCanHear, serverSpeech, serverText } from "../api/voice";
 import { heardHerVoice, heardMyVoice } from "./level";
-import { Reader, calledFor, echoes } from "./speech";
+import { Reader, calledFor, echoes, speakable } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
 // is sent as an ordinary message, marked spoken, and her reply is said aloud
@@ -72,6 +72,9 @@ const AWAKE_MS = 20_000;
  * its own does not, or a room would talk to her all through it. */
 const TURN_MS = 5 * 60_000;
 
+/** How many of the app's own lines are said in a row; the rest are counted. */
+const ANNOUNCED_AT_ONCE = 3;
+
 const count = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
 /** What she says as a call connects, so the user hears the line is open. */
@@ -127,6 +130,8 @@ export function useCall(
   // When a remark last reached her. One that began soon after is hers too,
   // though the one before it was still being made out as it began.
   const reached = useRef(0);
+  // Remarks over but not yet made out and sent.
+  const unsettled = useRef(0);
   const openedAt = useRef(0);
   const [asleep, setAsleep] = useState(false);
   // The last reply of hers the call has dealt with, so each is said once.
@@ -248,6 +253,7 @@ export function useCall(
     heardDuringHers.current = [];
     duringHers.current = null;
     heardAwake.current = [];
+    unsettled.current = 0;
     awakeAtOpen.current = null;
     reached.current = 0;
     setAsleep(false);
@@ -325,6 +331,7 @@ export function useCall(
           // The remark is over: the server's wording is what was begun at
           // the lull, or begun now, while the phone settles on its own.
           remark.current += 1;
+          unsettled.current += 1;
           open.current = false;
           phoneWords.current = "";
           better.current = { text: "", words: 0 };
@@ -388,6 +395,9 @@ export function useCall(
             await sendRef.current(text).catch(() => {
               say(["That did not reach me. Say it again?"]);
             });
+          });
+          inTurn.current = inTurn.current.finally(() => {
+            if (call === calls.current) unsettled.current = Math.max(0, unsettled.current - 1);
           });
           break;
         }
@@ -577,6 +587,8 @@ export function useCall(
 
   // The app's own lines wait their turn: never over the user, nor over her.
   const waiting = useRef<string[]>([]);
+  const listeningNow = useRef(listening);
+  listeningNow.current = listening;
   const announce = useCallback((line: string) => {
     if (onRef.current) waiting.current.push(line);
   }, []);
@@ -584,8 +596,20 @@ export function useCall(
     if (!on) return;
     const timer = setInterval(() => {
       if (!waiting.current.length) return;
-      if (open.current || speakingNow.current || working.current) return;
-      say(waiting.current.splice(0));
+      // A remark still being made out may be hers, and would cut the line
+      // off: it waits for that too, and for the call's greeting.
+      if (!listeningNow.current || open.current || unsettled.current > 0) return;
+      if (speakingNow.current || working.current) return;
+      // One at a time, so talking over one loses only that one.
+      const more = waiting.current.length - ANNOUNCED_AT_ONCE;
+      if (more > 0) {
+        waiting.current = [
+          ...waiting.current.slice(0, ANNOUNCED_AT_ONCE - 1),
+          `And ${more + 1} more things landed. The inbox has them.`,
+        ];
+      }
+      const line = speakable(waiting.current.shift() ?? "");
+      if (line) say([line]);
     }, 500);
     return () => {
       clearInterval(timer);

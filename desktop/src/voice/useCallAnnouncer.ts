@@ -28,7 +28,9 @@ export function useCallAnnouncer({
       ? planNotifications({
           items,
           seen: seen.current,
-          foreground: document.hidden ? null : foreground,
+          // Said unless the user is looking at it: a window behind another
+          // shows them nothing.
+          foreground: document.hasFocus() ? foreground : null,
           primed: primed.current,
         })
       : [];
