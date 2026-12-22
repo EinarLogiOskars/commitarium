@@ -120,6 +120,8 @@ export function CallGraphic({
       getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
     let ease = 0;
     let mine = 0;
+    // How far her cell has opened for her turn to speak.
+    let hers = 0;
     let spin = 0;
     // How lit each cell is, and how amber: eased, so a settled decision's
     // cell fades back rather than jumping.
@@ -206,7 +208,10 @@ export function CallGraphic({
       const mineNow = state === "listening";
       const loud = mineNow && ms - myVoice.at < 300 ? myVoice.level : 0;
       mine += (loud - mine) * (still ? 1 : loud > mine || !mineNow ? 0.35 : 0.08);
-      const cell = R * 0.92 * (1 - mine * 0.07);
+      // Her cell opens a little for as long as she speaks, and closes after:
+      // smoothly, whatever her voice does.
+      hers += ((speaking ? 1 : 0) - hers) * (still ? 1 : 0.05);
+      const cell = R * 0.92 * (1 - mine * 0.07) * (1 + hers * 0.06);
       hexagon(x, cx, cy, cell);
       x.stroke();
       x.setLineDash([]);
