@@ -802,6 +802,7 @@ pub fn stack_down_blocking() -> Result<(), String> {
     // network.
     let mut profiles = PROVIDER_PROFILES.to_vec();
     profiles.push("voice");
+    profiles.push("voice-card");
     compose(&profiles, &["down", "--remove-orphans"]).map(|_| ())
 }
 
@@ -1155,7 +1156,8 @@ mod tests {
             1,
             "the Codex agent worker template must allow the nested read-only bwrap sandbox"
         );
-        // Both agent worker templates, and the optional voice service.
+        // Both agent worker templates, and the optional voice service
+        // (its graphics-card form takes the same lines from it).
         assert_eq!(
             EMBEDDED_COMPOSE.matches("no-new-privileges:true").count(),
             3

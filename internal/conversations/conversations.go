@@ -159,7 +159,11 @@ type Settings struct {
 	Voice string `json:"voice,omitempty"`
 	// Hearing is the recognition model the server listens with (voice.go);
 	// empty is the one that comes with it.
-	Hearing   string    `json:"hearing,omitempty"`
+	Hearing string `json:"hearing,omitempty"`
+	// VoiceCard asks for the voice service on the server's NVIDIA graphics
+	// card, where its host can reach one; without one the processor does
+	// the work as before.
+	VoiceCard bool      `json:"voice_card,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 

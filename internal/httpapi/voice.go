@@ -38,30 +38,31 @@ var voiceURL = func() string {
 }
 
 type voiceChooser interface {
-	VoiceChoice(ctx context.Context) (off bool, hearing string)
+	VoiceChoice(ctx context.Context) (off bool, hearing string, card bool)
 }
 
 // voiceChoice is what the user chose in Settings: the server's voice off,
-// and the recognition model it listens with (empty: the one it comes with).
-func (api *API) voiceChoice(ctx context.Context) (off bool, hearing string) {
+// the recognition model it listens with (empty: the one it comes with), and
+// whether it is to run on the server's graphics card.
+func (api *API) voiceChoice(ctx context.Context) (off bool, hearing string, card bool) {
 	if chooser, ok := api.conversations.(voiceChooser); ok {
 		return chooser.VoiceChoice(ctx)
 	}
-	return false, ""
+	return false, "", false
 }
 
 // voiceChoiceHandler tells the server's host whether the user wants the
 // server's own voice: the host then fetches and runs the voice service, or
 // stops it (host/src/voice.rs).
 func (api *API) voiceChoiceHandler(w http.ResponseWriter, r *http.Request) {
-	off, hearing := api.voiceChoice(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"on": !off, "hearing": hearing}, "voice choice")
+	off, hearing, card := api.voiceChoice(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"on": !off, "hearing": hearing, "card": card}, "voice choice")
 }
 
 // voiceOff answers a request for the server's voice where the user turned it
 // off, as a server with none would: the app then uses the phone's.
 func (api *API) voiceOff(w http.ResponseWriter, r *http.Request) bool {
-	off, _ := api.voiceChoice(r.Context())
+	off, _, _ := api.voiceChoice(r.Context())
 	if off {
 		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice is turned off")
 	}
@@ -151,7 +152,7 @@ const maxRemarkBytes = 60 * 16000 * 2
 // as 16 kHz mono 16-bit samples. A server without the voice service answers
 // 503 and the app goes by the phone's recognition.
 func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
-	off, hearing := api.voiceChoice(r.Context())
+	off, hearing, _ := api.voiceChoice(r.Context())
 	if off {
 		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server's voice is turned off")
 		return
@@ -205,13 +206,14 @@ func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
 // has: the one it comes with, and for each on offer whether it is ready,
 // downloading, failed or absent. A POST first has the model chosen in
 // Settings fetched, so it is there before the next call rather than during
-// it. 503 where the server has no voice service.
+// it. It also tells whether the service works on a graphics card. 503 where
+// the server has no voice service.
 func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	method, body := http.MethodGet, io.Reader(nil)
-	if off, _ := api.voiceChoice(ctx); r.Method == http.MethodPost && !off {
-		_, hearing := api.voiceChoice(ctx)
+	if off, _, _ := api.voiceChoice(ctx); r.Method == http.MethodPost && !off {
+		_, hearing, _ := api.voiceChoice(ctx)
 		payload, _ := json.Marshal(map[string]string{"name": hearing})
 		method, body = http.MethodPost, bytes.NewReader(payload)
 	}
@@ -230,6 +232,8 @@ func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 		BuiltIn string            `json:"built_in"`
 		Loaded  *string           `json:"loaded"`
 		Models  map[string]string `json:"models"`
+		// Whether the service works on the server's graphics card.
+		Card bool `json:"card"`
 	}
 	if response.StatusCode != http.StatusOK ||
 		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&hearing) != nil {

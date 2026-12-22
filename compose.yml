@@ -125,7 +125,7 @@ services:
   # on in Settings (host/src/voice.rs), and a stack without it uses the
   # phone's own voice. It loads nothing until a call asks. The coordinator
   # finds it by this name.
-  voice:
+  voice: &voice
     logging: *logging
     profiles: ["voice"]
     restart: unless-stopped
@@ -145,6 +145,30 @@ services:
       - no-new-privileges:true
     expose:
       - "8880"
+
+  # The same service on the server's NVIDIA graphics card, several times
+  # faster. The host runs it in place of the one above where the user asked
+  # for the card in Settings and Docker can reach one; it answers to the
+  # same name.
+  voice-card:
+    <<: *voice
+    profiles: ["voice-card"]
+    build:
+      context: .
+      dockerfile: docker/voice.Dockerfile
+      args:
+        CARD: "1"
+    networks:
+      default:
+        aliases:
+          - voice
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   forgejo:
     logging: *logging

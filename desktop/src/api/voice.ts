@@ -70,6 +70,8 @@ export interface Hearing {
   /** The model that comes with the server. */
   built_in: string;
   models: Record<string, HearingState>;
+  /** The voice service works on the server's graphics card. */
+  card?: boolean;
 }
 
 /**

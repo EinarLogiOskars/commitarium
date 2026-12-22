@@ -26,3 +26,7 @@ services:
   voice:
     build: !reset null
     image: ghcr.io/einarlogioskars/commitarium-voice:${COMMITARIUM_IMAGE_TAG:-0.25.0}
+
+  voice-card:
+    build: !reset null
+    image: ghcr.io/einarlogioskars/commitarium-voice-card:${COMMITARIUM_IMAGE_TAG:-0.25.0}

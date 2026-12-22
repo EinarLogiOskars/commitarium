@@ -64,13 +64,14 @@ const VoiceOn = "on"
 var HearingModels = []string{"tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo", "large-v3"}
 
 // VoiceChoice is what the user chose for the server's own voice: whether it
-// is off, and the recognition model it listens with (empty: its own).
-func (service *Service) VoiceChoice(ctx context.Context) (off bool, hearing string) {
+// is off, the recognition model it listens with (empty: its own), and
+// whether it is to run on the server's graphics card.
+func (service *Service) VoiceChoice(ctx context.Context) (off bool, hearing string, card bool) {
 	settings, err := service.storedSettings(ctx)
 	if err != nil {
-		return true, ""
+		return true, "", false
 	}
-	return settings.Voice != VoiceOn, settings.Hearing
+	return settings.Voice != VoiceOn, settings.Hearing, settings.VoiceCard
 }
 
 func tapOnly(action Action) bool {
