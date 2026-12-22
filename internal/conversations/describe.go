@@ -136,6 +136,10 @@ func (describer StateDescriber) buildsOn(ctx context.Context, projectID string, 
 // maxWorkOrders bounds the work orders listed for a project.
 const maxWorkOrders = 40
 
+// Describe describes a scope's state for a turn in ctx's chat (InChat).
+// Mayka's own chat reaches every project, so there each project's line
+// carries its unfinished work, and the project the user is looking at
+// (Viewing) is described in full (MAYKA_EVERYWHERE_PLAN.md, E-D2).
 func (describer StateDescriber) Describe(ctx context.Context, scope string) (string, error) {
 	var builder strings.Builder
 	agents, err := describer.Agents.List(ctx)
@@ -159,7 +163,18 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 		describer.writeGroupSay(&builder, ctx, scope)
 		describer.writeMembers(&builder, ctx, scope, projects)
 	}
+	chat, _ := ctx.Value(chatKey{}).(string)
+	own, viewing := isOwnChat(scope, chat), ""
+	if own && viewingIn(ctx) != "" {
+		if viewed, err := describer.Projects.GetByID(ctx, viewingIn(ctx)); err == nil {
+			viewing = viewed.ID
+			describer.writeProject(ctx, &builder, viewed, viewedHeading, maxWorkOrders)
+		}
+	}
 	builder.WriteString("\n## Projects\n")
+	if own {
+		builder.WriteString("Every project, with its work that is not finished; you act in any of them, naming it in project_id.\n")
+	}
 	if inProject(scope) {
 		builder.WriteString("Other projects, to read from and reuse; you act only in this one.\n")
 	} else if IsGroup(scope) {
@@ -167,7 +182,7 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 	}
 	workspaces := map[string]string{}
 	for _, other := range projects {
-		if other.ID == scope || (IsGroup(scope) && other.GroupID == scope) {
+		if other.ID == scope || other.ID == viewing || (IsGroup(scope) && other.GroupID == scope) {
 			continue
 		}
 		statement := ""
@@ -185,6 +200,9 @@ func (describer StateDescriber) Describe(ctx context.Context, scope string) (str
 			in = describer.workspaceName(ctx, workspaces, other.GroupID)
 		}
 		builder.WriteString(fmt.Sprintf("- %s (%s)%s%s\n", other.Name, other.ID, in, statement))
+		if own {
+			describer.writeUnfinished(ctx, &builder, other.ID)
+		}
 	}
 	if lister, ok := describer.Groups.(groupLister); ok && !IsGroup(scope) {
 		// Every workspace, with its ID, empty ones too, for the workspace

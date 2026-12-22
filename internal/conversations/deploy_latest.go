@@ -41,15 +41,16 @@ func (service *Service) deploysNewWork(ctx context.Context) bool {
 	return err == nil && !settings.ManualDeploys
 }
 
-// deployInstructions tell Mayka, in a project's or workspace's chat, that
-// she deploys new work herself here. In All projects, where she only creates
-// apps, she is told that their chats deploy them, so she never tells the
-// user a new app waits for them.
-func (service *Service) deployInstructions(ctx context.Context, scope string) string {
+// deployInstructions tell Mayka, in a chat that acts on projects (a
+// project's, a workspace's, or her own), that she deploys new work herself
+// here. In a loose chat, where she only creates apps, she is told that
+// their chats deploy them, so she never tells the user a new app waits for
+// them.
+func (service *Service) deployInstructions(ctx context.Context, scope, chat string) string {
 	if !service.deploysNewWork(ctx) {
 		return ""
 	}
-	if !inProject(scope) && !IsGroup(scope) {
+	if !inProject(scope) && !Across(scope, chat) {
 		return "\n\nDeploying new work: the user turned on deploying new work automatically on this server. An app " +
 			"you create is deployed from its own chat once its work merges, with no need for the user to ask: " +
 			"say so, never that its deploy waits for them."

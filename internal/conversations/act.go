@@ -155,7 +155,7 @@ func (service *Service) recordAct(ctx context.Context, scope, chat, attemptID st
 	}
 	// The key is taken once project_id is settled, so an action that needs
 	// no project dedupes with or without one.
-	if reason := service.checkProject(ctx, scope, &proposed); reason != "" {
+	if reason := service.checkProject(ctx, scope, chat, &proposed); reason != "" {
 		return "", false, fmt.Errorf("%w: %s: %s", ErrInvalid, actionName(proposed), reason)
 	}
 	key := actionKey(proposed)

@@ -373,7 +373,7 @@ func TestWorkWaitsOnlyForWorkInItsWorkspace(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			action := test.action
-			reason := service.checkProject(ctx, test.scope, &action)
+			reason := service.checkProject(ctx, test.scope, MainChat, &action)
 			if (test.refused == "") != (reason == "") || !strings.Contains(reason, test.refused) {
 				t.Fatalf("reason = %q, want %q", reason, test.refused)
 			}
@@ -383,7 +383,7 @@ func TestWorkWaitsOnlyForWorkInItsWorkspace(t *testing.T) {
 		})
 	}
 	own := start("", "prj_ui")
-	if reason := service.checkProject(ctx, "prj_ui", &own); reason != "" || own.AfterProject != "" {
+	if reason := service.checkProject(ctx, "prj_ui", MainChat, &own); reason != "" || own.AfterProject != "" {
 		t.Fatalf("its own project: %q %+v", reason, own)
 	}
 }

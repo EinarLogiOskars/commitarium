@@ -195,7 +195,7 @@ func (service *Service) retryDue(ctx context.Context, stored record) (record, er
 		prompt += "\n\n" + done
 	}
 	key := fmt.Sprintf("retry:%d:%d", stored.Turn, retry.Count)
-	if _, err := service.launchTurn(ctx, stored, settings, key, stored.LastTurn.Role, stored.LastTurn.Prompt, prompt); err != nil {
+	if _, err := service.launchTurn(sameView(ctx, stored), stored, settings, key, stored.LastTurn.Role, stored.LastTurn.Prompt, prompt); err != nil {
 		return stored, err
 	}
 	return service.readChat(stored.Scope, stored.Chat)
@@ -228,8 +228,8 @@ func (service *Service) RetryTurn(ctx context.Context, scope string) (Conversati
 	}
 	prompt := stored.LastTurn.Prompt
 	if len(stored.PendingEvents) > 0 {
-		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
+		prompt = eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
-	return service.rerunTurn(ctx, stored, settings, fmt.Sprintf("retry-turn:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
+	return service.rerunTurn(sameView(ctx, stored), stored, settings, fmt.Sprintf("retry-turn:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
 }

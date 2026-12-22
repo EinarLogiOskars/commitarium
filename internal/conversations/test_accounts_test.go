@@ -40,7 +40,7 @@ func TestTheAssistantKnowsTheTestAccountsButNoPasswords(t *testing.T) {
 
 // Mayka is told how test accounts reach the app and to propose seeding once.
 func TestThePromptExplainsTestAccountSeeding(t *testing.T) {
-	text := rules("prj_test", Settings{})
+	text := rules("prj_test", MainChat, Settings{})
 	if !strings.Contains(text, "Settings → Test accounts") || !strings.Contains(text, "Passwords never pass through the chat") ||
 		!strings.Contains(text, "propose one work order") {
 		t.Fatal("the rules do not explain test accounts")
@@ -50,7 +50,7 @@ func TestThePromptExplainsTestAccountSeeding(t *testing.T) {
 // Mayka checks the look on a test copy filled with sample data, at moments
 // she picks (APP_DESIGN_PLAN.md, Part B.7).
 func TestThePromptAsksForALookCheck(t *testing.T) {
-	text := rules("prj_test", Settings{})
+	text := rules("prj_test", MainChat, Settings{})
 	for _, want := range []string{
 		"COMMITARIUM_SAMPLE_DATA=1", "delegate with test_app a check of the look",
 		"a phone's and a computer's when it does not say", "in light and in dark", "not after every work order",

@@ -1,0 +1,430 @@
+package conversations
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/EinarLogiOskars/commitarium/internal/execution"
+	"github.com/EinarLogiOskars/commitarium/internal/feature"
+	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
+	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
+)
+
+// Mayka's own chat acts in every project (MAYKA_EVERYWHERE_PLAN.md, E1), as
+// a workspace's chat does in its projects; the loose chats beside it stay
+// as they were.
+
+// inOwnChat is ctx acting on Mayka's own chat.
+func inOwnChat(ctx context.Context) context.Context { return InChat(ctx, OwnChat) }
+
+// seedOwnChat writes Mayka's own chat with a message and actions.
+func seedOwnChat(t *testing.T, service *Service, actions ...Action) {
+	t.Helper()
+	if _, err := service.chatFor(inOwnChat(t.Context()), TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	stored, done, err := service.open(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	now := service.now()
+	stored.Messages = append(stored.Messages, Message{ID: messageID(stored, len(stored.Messages)), Role: "user",
+		Text: "Hi", OccurredAt: now})
+	stored.Actions = append(stored.Actions, actions...)
+	stored.UpdatedAt = now
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An action her own chat takes on a project names it and applies as that
+// project's own, under its say and its lock. One that names none, or a
+// project there is not, is not kept, and she hears why; a goal stays with
+// each project. A loose chat beside it still acts on no project.
+func TestHerOwnChatActsInEveryProject(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	if _, err := service.Send(inOwnChat(ctx), TopLevel, "Start the API's orders over.", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	brief := worker.puts[0].Instructions
+	for _, want := range []string{
+		"in your own chat with the user, across all their projects", "names it in project_id",
+		"How you carry the work here", "no checkout of any project's code",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("her brief lacks %q", want)
+		}
+	}
+	backToReady := func(projectID, workOrderID string) featureartifact.AssistantAction {
+		return featureartifact.AssistantAction{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Stuck",
+			WorkOrderID: workOrderID, How: "back_to_ready", Take: true, ProjectID: projectID}
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "On it.",
+		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
+			{Type: featureartifact.AssistantCreateWorkOrder, Reason: "No project", Title: "Log", Steps: "quick", Take: true},
+			{Type: featureartifact.AssistantStartAutopilot, Reason: "A goal", Priority: 0, ProjectID: "prj_api"},
+			{Type: featureartifact.AssistantCreateWorkOrder, Reason: "Gone", Title: "Log", Steps: "quick", Take: true,
+				ProjectID: "prj_gone"},
+			backToReady("prj_api", "fea_api"),
+			backToReady("prj_ui", "fea_ui"),
+			{Type: featureartifact.AssistantSetSay, Reason: "Told so", Words: "Ask before deploys.", ProjectID: "prj_out"},
+			{Type: featureartifact.AssistantResearch, Reason: "A fact", Title: "VAT", Description: "The VAT rate?",
+				ProjectID: "prj_api"},
+		}},
+	})
+	if _, err := service.Get(inOwnChat(ctx), TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Actions) != 4 {
+		t.Fatalf("kept %d actions: %+v", len(stored.Actions), stored.Actions)
+	}
+	byType := func(projectID string, kind featureartifact.AssistantActionType) Action {
+		for _, action := range stored.Actions {
+			if action.ProjectID == projectID && action.Type == kind {
+				return action
+			}
+		}
+		t.Fatalf("no %s for %q in %+v", kind, projectID, stored.Actions)
+		return Action{}
+	}
+	api, ui := byType("prj_api", featureartifact.AssistantRecoverWorkOrder), byType("prj_ui", featureartifact.AssistantRecoverWorkOrder)
+	say, research := byType("prj_out", featureartifact.AssistantSetSay), byType("", featureartifact.AssistantResearch)
+	heard := strings.Join(stored.PendingEvents, "\n")
+	// She hears why, for the first of them (maxRefusals).
+	for _, want := range []string{
+		"an action on a project names it in project_id",
+		"start autopilot is done in a project's own chat, not your own chat",
+	} {
+		if !strings.Contains(heard, want) {
+			t.Errorf("she does not hear %q in %q", want, heard)
+		}
+	}
+
+	type applied struct{ scope, id string }
+	var applies []applied
+	watcher := Watcher{Service: service, Apply: func(_ context.Context, scope, actionID string) error {
+		applies = append(applies, applied{scope, actionID})
+		if actionID == api.ID && service.autopilotLock("prj_api").TryLock() {
+			t.Errorf("the API's action applied without the API's lock")
+		}
+		return nil
+	}}
+	watcher.Tick(ctx)
+	for _, want := range []applied{{TopLevel, api.ID}, {TopLevel, say.ID}, {TopLevel, research.ID}} {
+		if !slices.Contains(applies, want) {
+			t.Errorf("did not apply %+v: %+v", want, applies)
+		}
+	}
+	stored, err = service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range stored.Actions {
+		// The UI's say is Ask first: sending work back to Ready is the
+		// user's, as in the UI's own chat.
+		if action.ID == ui.ID && (!action.LeftForUser || !strings.Contains(action.LeftReason, "Sending work back to Ready needs your approval")) {
+			t.Fatalf("the UI's action = %+v", action)
+		}
+	}
+
+	// A loose chat at the top level is told nothing of this and names no
+	// project.
+	loose, err := service.CreateChat(ctx, TopLevel, "Bank import")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(worker.puts)
+	if _, err := service.Send(InChat(ctx, loose.Chat), TopLevel, "Could something read my bank's CSVs?", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	if put := worker.puts[before].Instructions; strings.Contains(put, "across all their projects") ||
+		strings.Contains(put, "How you carry the work here") {
+		t.Fatalf("a loose chat got her own chat's brief")
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Yes.",
+		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
+			backToReady("prj_api", "fea_api"),
+		}},
+	})
+	if _, err := service.Get(InChat(ctx, loose.Chat), TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	other, err := service.readChat(TopLevel, loose.Chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other.Actions) != 0 || !strings.Contains(strings.Join(other.PendingEvents, "\n"), "this chat acts only in its own project") {
+		t.Fatalf("a loose chat's action on a project: %+v, heard %q", other.Actions, other.PendingEvents)
+	}
+}
+
+// Her own chat carries what a workspace's does, but goals and plan mode
+// stay with a project, set_say always names one, and it makes workspaces.
+func TestWhatHerOwnChatCarries(t *testing.T) {
+	service, _ := shopService(t)
+	ctx := t.Context()
+	on := func(kind featureartifact.AssistantActionType, projectID string) featureartifact.AssistantAction {
+		return featureartifact.AssistantAction{Type: kind, ProjectID: projectID}
+	}
+	for _, kind := range []featureartifact.AssistantActionType{
+		featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
+		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan,
+	} {
+		action := on(kind, "prj_api")
+		if reason := service.checkProject(ctx, TopLevel, OwnChat, &action); !strings.Contains(reason, "is done in a project's own chat") {
+			t.Errorf("%s in her own chat: %q", kind, reason)
+		}
+	}
+	say := on(featureartifact.AssistantSetSay, "")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &say); !strings.Contains(reason, "names it in project_id") {
+		t.Errorf("a say for no project: %q", reason)
+	}
+	say.ProjectID = "prj_ui"
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &say); reason != "" || say.ProjectID != "prj_ui" {
+		t.Errorf("a say for the UI: %q %+v", reason, say)
+	}
+	workspace := featureartifact.AssistantAction{Type: featureartifact.AssistantCreateWorkspace, Title: "Shop 2",
+		ProjectIDs: []string{"prj_out"}}
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &workspace); reason != "" {
+		t.Errorf("a new workspace: %q", reason)
+	}
+	research := on(featureartifact.AssistantResearch, "prj_api")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &research); reason != "" || research.ProjectID != "" {
+		t.Errorf("research: %q %+v", reason, research)
+	}
+	start := on(featureartifact.AssistantStartWorkOrder, "prj_out")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &start); reason != "" || projectOf(TopLevel, start) != "prj_out" {
+		t.Errorf("work in a project outside any workspace: %q", reason)
+	}
+	gone := on(featureartifact.AssistantStartWorkOrder, "prj_gone")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &gone); reason != "there is no project prj_gone" {
+		t.Errorf("work in a project there is not: %q", reason)
+	}
+	if reason := service.checkProject(ctx, TopLevel, MainChat, &start); !strings.Contains(reason, "acts only in its own project") {
+		t.Errorf("a loose chat naming a project: %q", reason)
+	}
+}
+
+// Her own chat's state names every project with its unfinished work, short
+// and capped, and describes in full only the project the user looks at.
+func TestHerOwnChatsStateIsShort(t *testing.T) {
+	features := shopFeatures()
+	for index := range 7 {
+		features["prj_out"] = append(features["prj_out"], feature.Feature{
+			ID: fmt.Sprintf("fea_out%d", index), Title: fmt.Sprintf("Step %d", index), State: feature.StateReviewing,
+		})
+	}
+	features["prj_api"] = append(features["prj_api"],
+		feature.Feature{ID: "fea_done", Title: "Health check", State: feature.StateCompleted},
+		feature.Feature{ID: "fea_wait", Title: "Invoices", State: feature.StateReady},
+		feature.Feature{ID: "fea_failed", Title: "Refunds", State: feature.StateReady})
+	describer := StateDescriber{Projects: shop(), Agents: agentsStub{}, Features: features, Runs: runsStub{runs: map[string][]execution.Run{
+		"fea_api": {{ID: "run_a", Status: execution.RunStatusWaitingForUser, WaitKind: execution.RunWaitKindBlocker,
+			Reason: "No database.\nSecond line."}},
+		"fea_failed": {{ID: "run_f", Status: execution.RunStatusFailed, Reason: "The worker stopped."}},
+	}}}
+	ctx := inOwnChat(t.Context())
+	state, err := describer.Describe(ctx, TopLevel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"- API (prj_api)", `  - unfinished: "Orders endpoint" (fea_api), implementing; run waiting_for_user (blocker): No database.`,
+		`  - unfinished: "Refunds" (fea_failed), ready; run failed: The worker stopped.`,
+		`  - unfinished: "Orders page" (fea_ui), implementing`, "  - …and more unfinished work.",
+		"naming it in project_id",
+	} {
+		if !strings.Contains(state, want) {
+			t.Errorf("the state lacks %q:\n%s", want, state)
+		}
+	}
+	for _, not := range []string{"Health check", "Invoices", "API guide", "Second line", "## " + viewedHeading, "### Work orders"} {
+		if strings.Contains(state, not) {
+			t.Errorf("the state holds %q:\n%s", not, state)
+		}
+	}
+	if listed := strings.Count(state, "(fea_out"); listed != maxUnfinished {
+		t.Errorf("listed %d of one project's unfinished work", listed)
+	}
+
+	state, err = describer.Describe(Viewing(ctx, "prj_ui"), TopLevel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## " + viewedHeading + ": UI (prj_ui)", "How much you do here (your say): Ask first",
+		`work order "Orders page" (fea_ui, yours)`, "- API (prj_api)",
+	} {
+		if !strings.Contains(state, want) {
+			t.Errorf("the state lacks %q:\n%s", want, state)
+		}
+	}
+	if strings.Contains(state, "- UI (prj_ui)") {
+		t.Errorf("the viewed project is listed twice:\n%s", state)
+	}
+
+	// A loose chat sees a line per project, as before, whatever it is sent.
+	state, err = describer.Describe(Viewing(InChat(t.Context(), MainChat), "prj_ui"), TopLevel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(state, "unfinished") || strings.Contains(state, viewedHeading) || !strings.Contains(state, "- UI (prj_ui)") {
+		t.Errorf("a loose chat's state:\n%s", state)
+	}
+}
+
+// A message to her own chat says which project the user is looking at: that
+// turn is told so and sees it in full, and nothing of it is kept. Any other
+// chat ignores it.
+func TestAMessageSaysWhereTheUserIs(t *testing.T) {
+	service, worker := shopService(t)
+	service.config.Describer = StateDescriber{Projects: shop(), Agents: agentsStub{}, Features: shopFeatures()}
+	ctx := t.Context()
+	if _, err := service.Send(Viewing(inOwnChat(ctx), "prj_ui"), TopLevel, "Deploy this.", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	put := worker.puts[0].Instructions
+	if !strings.Contains(put, "The user is looking at the project “UI” (prj_ui).\n\nThe user says:\nDeploy this.") ||
+		!strings.Contains(put, "## "+viewedHeading+": UI (prj_ui)") {
+		t.Fatalf("her turn does not know where the user is:\n%s", put)
+	}
+	// While she answers, the next message waits with where the user then is.
+	if _, err := service.Send(Viewing(inOwnChat(ctx), "prj_api"), TopLevel, "And this one.", "msg-2"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Deploying.",
+	})
+	if err := service.wakeChats(ctx, TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	if put := worker.puts[len(worker.puts)-1].Instructions; len(worker.puts) != 2 ||
+		!strings.Contains(put, "The user is looking at the project “API” (prj_api).") {
+		t.Fatalf("the queued message lost where the user was (%d turns):\n%s", len(worker.puts), put)
+	}
+	stored, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range stored.Messages {
+		if message.Viewing != "" {
+			t.Fatalf("a message kept where the user was: %+v", message)
+		}
+	}
+
+	loose, err := service.CreateChat(ctx, TopLevel, "Bank import")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Send(Viewing(InChat(ctx, loose.Chat), "prj_ui"), TopLevel, "Hello.", "msg-3"); err != nil {
+		t.Fatal(err)
+	}
+	if put := worker.puts[len(worker.puts)-1].Instructions; strings.Contains(put, "is looking at") || strings.Contains(put, viewedHeading) {
+		t.Fatalf("a loose chat was told where the user is:\n%s", put)
+	}
+}
+
+// Work her own chat created reports back there, naming its project, and
+// wakes her; a project's other work keeps going to the project's chat, and
+// a loose chat hears none of it.
+func TestWorkFromHerOwnChatReportsThere(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	created := Action{ID: "act_own_1", AssistantAction: featureartifact.AssistantAction{
+		Type: featureartifact.AssistantCreateWorkOrder, Title: "Orders endpoint", ProjectID: "prj_api", WorkOrderID: "fea_api",
+	}, Status: ActionApplied, UpdatedAt: service.now()}
+	seedOwnChat(t, service, created)
+	seedChat(t, service, TopLevel)
+	seedChat(t, service, "prj_api")
+	seedChat(t, service, "prj_out")
+
+	running := func(title string) work {
+		return work{Title: title, State: feature.StateImplementing, RunID: "run", RunStatus: execution.RunStatusRunning}
+	}
+	works := map[string]map[string]work{
+		"prj_api": {"fea_api": running("Orders endpoint"), "fea_other": running("Rate limits")},
+		"prj_out": {"fea_out": running("Landing page")},
+	}
+	snapshot := func(_ context.Context, scope string) (view, error) { return view{Work: works[scope]}, nil }
+	look := func() {
+		t.Helper()
+		for _, scope := range []string{"prj_api", "prj_out"} {
+			if err := service.observe(ctx, scope, snapshot); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	look()
+	blocked := func(title string) work {
+		return work{Title: title, State: feature.StateImplementing, RunID: "run", RunStatus: execution.RunStatusWaitingForUser,
+			WaitKind: execution.RunWaitKindBlocker, Reason: "No database."}
+	}
+	works["prj_api"]["fea_api"], works["prj_api"]["fea_other"], works["prj_out"]["fea_out"] =
+		blocked("Orders endpoint"), blocked("Rate limits"), blocked("Landing page")
+	look()
+
+	own, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := eventLines(own)
+	if !strings.Contains(lines, `In “API” (prj_api): "Orders endpoint" is blocked: No database.`) {
+		t.Errorf("her own chat lacks its work's event:\n%s", lines)
+	}
+	if strings.Contains(lines, "Rate limits") || strings.Contains(lines, "Landing page") {
+		t.Errorf("her own chat heard other work:\n%s", lines)
+	}
+	api, err := service.read("prj_api")
+	if err != nil || !strings.Contains(eventLines(api), `"Rate limits" is blocked`) || strings.Contains(eventLines(api), "Orders endpoint") {
+		t.Fatalf("the API's chat: %q err=%v", eventLines(api), err)
+	}
+	if loose, _ := service.readChat(TopLevel, MainChat); eventLines(loose) != "" {
+		t.Errorf("a loose chat heard %q", eventLines(loose))
+	}
+	woken := false
+	for _, put := range worker.puts {
+		woken = woken || (strings.Contains(put.Instructions, "what happened in the user's projects") &&
+			strings.Contains(put.Instructions, "In “API” (prj_api)"))
+	}
+	if !woken {
+		t.Fatalf("her own chat was not woken")
+	}
+	if scope, chat := service.WorkOrderChats(ctx, "prj_api")("fea_api"); scope != TopLevel || chat != OwnChat {
+		t.Fatalf("a notification about it opens %s/%s", scope, chat)
+	}
+}
+
+// A card in her own chat that names a project is approved aloud on a call,
+// as a card in the project's own chat is.
+func TestACardInHerOwnChatIsApprovedAloud(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	seedOwnChat(t, service, Action{ID: "act_own_1", Status: ActionProposed, AssistantAction: featureartifact.AssistantAction{
+		Type: featureartifact.AssistantStartWorkOrder, WorkOrderID: "fea_docs", ProjectID: "prj_docs",
+	}})
+	if _, err := service.Send(Spoken(inOwnChat(ctx)), TopLevel, "Yes, start the guide.", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{
+		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Starting it.",
+		AssistantTurn: &featureartifact.AssistantTurn{Approve: []string{"act_own_1"}},
+	})
+	conversation, err := service.Get(inOwnChat(ctx), TopLevel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := conversation.Messages[len(conversation.Messages)-1]; !slices.Equal(reply.Approve, []string{"act_own_1"}) {
+		t.Fatalf("her reply approves %v", reply.Approve)
+	}
+}

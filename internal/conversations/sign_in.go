@@ -37,6 +37,9 @@ type turnInput struct {
 	Prompt string `json:"prompt"`
 	// Attachments are the files the turn carried.
 	Attachments []string `json:"attachments,omitempty"`
+	// Viewing is the project the user was looking at, for the turn run
+	// again to describe the same (viewing.go).
+	Viewing string `json:"viewing,omitempty"`
 }
 
 // SignIns records agents that need the user to sign in again, shared with
@@ -135,10 +138,10 @@ func (service *Service) retrySignIn(ctx context.Context, where chatRef, force bo
 	}
 	prompt := stored.LastTurn.Prompt
 	if len(stored.PendingEvents) > 0 {
-		prompt = eventsPrompt(stored.Scope, stored.PendingEvents) + "\n\n" + prompt
+		prompt = eventsPrompt(stored.Scope, stored.Chat, stored.PendingEvents) + "\n\n" + prompt
 		stored.PendingEvents = nil
 	}
-	_, err = service.rerunTurn(ctx, stored, settings, fmt.Sprintf("sign-in:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
+	_, err = service.rerunTurn(sameView(ctx, stored), stored, settings, fmt.Sprintf("sign-in:%d", stored.Turn+1), stored.LastTurn.Role, prompt)
 	return err
 }
 

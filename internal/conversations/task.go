@@ -40,8 +40,8 @@ type documentLister interface {
 // StartTask starts a general helper on brief for the action, on the
 // assistant's agent and model. title names it in a few words. A helper that
 // tests the app (testApp) first waits for its test preview (testapp.go);
-// from a workspace's chat it tests projectID's, one of the workspace's
-// projects. Its files are the scope's either way.
+// from a workspace's chat, or Mayka's own, it tests projectID's, the
+// project its action names. Its files are the scope's either way.
 func (service *Service) StartTask(ctx context.Context, scope, projectID, actionID, title, brief string, testApp bool) (Helper, error) {
 	settings, err := service.Readiness(ctx)
 	if err != nil {
@@ -64,7 +64,8 @@ func (service *Service) StartTask(ctx context.Context, scope, projectID, actionI
 		helper.Model, helper.Brief = settings.Model, brief
 	}
 	if testApp {
-		if IsGroup(scope) {
+		if !inProject(scope) {
+			// From a workspace's chat or her own, the project it names.
 			helper.ProjectID = projectID
 		}
 		return service.requestTestPreview(ctx, helper.projectOr(scope), helper, settings.Model, brief)
