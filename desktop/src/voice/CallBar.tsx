@@ -1,6 +1,9 @@
 import { CallGraphic } from "./CallGraphic";
 import type { Call } from "./useCall";
 
+/** The states she can be sent to stand by from. */
+export const AWAKE: ReadonlySet<Call["state"]> = new Set(["listening", "thinking", "speaking"]);
+
 export const SAYS: Record<Call["state"], string> = {
   off: "",
   starting: "Starting the call…",
@@ -44,6 +47,11 @@ export function CallBar({
           </button>
         )}
       </div>
+      {call.standBy && AWAKE.has(call.state) && (
+        <button className="ghost" onClick={call.standBy}>
+          Stand by
+        </button>
+      )}
       {call.mute && (
         <button className="ghost" onClick={() => call.mute?.(call.state !== "muted")}>
           {call.state === "muted" ? "Unmute" : "Mute"}

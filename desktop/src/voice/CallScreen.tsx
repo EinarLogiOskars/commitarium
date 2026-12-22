@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CallGraphic } from "./CallGraphic";
-import { SAYS } from "./CallBar";
+import { AWAKE, SAYS } from "./CallBar";
 import type { Call } from "./useCall";
 
 /**
@@ -83,6 +83,11 @@ export function CallScreen({
         )}
       </div>
       <div className="call-screen__buttons">
+        {call.standBy && AWAKE.has(call.state) && (
+          <button className="ghost" onClick={call.standBy}>
+            Stand by
+          </button>
+        )}
         {call.mute && (
           <button className="ghost" onClick={() => call.mute?.(call.state !== "muted")}>
             {call.state === "muted" ? "Unmute" : "Mute"}
@@ -106,6 +111,29 @@ export function CallScreen({
           </button>
         </div>
       )}
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * What waits for the user, over the app: asked for from the call's own
+ * window, which shows the call and nothing to decide with.
+ */
+export function CallDecision({ decision, onClose }: { decision: ReactNode; onClose: () => void }) {
+  return createPortal(
+    <div className="call-decision" onClick={onClose}>
+      <div
+        className="call-screen__sheet"
+        role="dialog"
+        aria-label="Waiting for you"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="call-screen__decision">{decision}</div>
+        <button className="ghost" onClick={onClose}>
+          Not now
+        </button>
+      </div>
     </div>,
     document.body,
   );

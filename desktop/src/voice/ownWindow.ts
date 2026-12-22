@@ -29,7 +29,7 @@ export interface CallLevels {
 export const SHOWN = "call-shown";
 export const LEVELS = "call-levels";
 /** From the call's window (and its closing) to the main one: "ready",
- * "end", "app", "back", "mute" or "closed". */
+ * "end", "app", "back", "mute", "standby" or "closed". */
 export const PRESSED = "call-window";
 
 /** How fresh a loudness must be to be worth telling. */
@@ -39,7 +39,13 @@ const FRESH_MS = 300;
  * The call's own window, as the chat holding the call uses it: whether there
  * can be one, whether it is open, and opening and closing it.
  */
-export function useCallWindow(call: Call, running: number, waiting: number) {
+export function useCallWindow(
+  call: Call,
+  running: number,
+  waiting: number,
+  /** What waits for the user was asked for from the call's window. */
+  onWaiting?: () => void,
+) {
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
   const calling = call.state !== "off";
@@ -49,6 +55,10 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
   end.current = call.end;
   const muteNow = useRef(() => {});
   muteNow.current = () => call.mute?.(call.state !== "muted");
+  const standByNow = useRef(() => {});
+  standByNow.current = () => call.standBy?.();
+  const waitingAsked = useRef(onWaiting);
+  waitingAsked.current = onWaiting;
 
   const close = useCallback(() => {
     setOn(false);
@@ -100,10 +110,12 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
       else if (event.payload === "closed") setOn(false);
       else if (event.payload === "back") close();
       else if (event.payload === "mute") muteNow.current();
+      else if (event.payload === "standby") standByNow.current();
       else if (event.payload === "app") {
         const main = getCurrentWindow();
         void main.unminimize().catch(() => {});
         void main.setFocus().catch(() => {});
+        waitingAsked.current?.();
       }
     });
     return () => {

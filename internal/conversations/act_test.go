@@ -174,3 +174,37 @@ func TestMaykasTurnsCarryHerTool(t *testing.T) {
 		t.Fatalf("tools = %v, brief has the tool: %v", put.Tools, strings.Contains(put.Instructions, "Your act tool"))
 	}
 }
+
+// A card there is only one of at a time gives way to a newer one of its
+// kind from a later reply: the older has no buttons in the chat, so it stops
+// waiting. Cards of the same reply stand side by side.
+func TestANewerCardReplacesTheOneBeforeIt(t *testing.T) {
+	service, _ := newTestService(t)
+	runningTurn(t, service, "prj_test", "att_1")
+	stored, done, err := service.open("prj_test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.Actions = append(stored.Actions, Action{ID: "old", MessageID: "msg_before", Status: ActionProposed,
+		AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantSetUpPreview, Reason: "It does not open"}})
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	for _, guidance := range []string{"Open the home page", "Open the sign-in page"} {
+		result, err := service.Act(t.Context(), "att_1", featureartifact.AssistantAction{
+			Type: featureartifact.AssistantSetUpPreview, Reason: "It does not open", Guidance: guidance})
+		if err != nil || !strings.HasPrefix(result, "Waiting for the user's approval") {
+			t.Fatalf("act = %q, %v", result, err)
+		}
+	}
+	after, err := service.read("prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Actions) != 3 || after.Actions[0].Status != ActionDismissed ||
+		after.Actions[0].Result != "A newer proposal replaced it." ||
+		after.Actions[1].Status != ActionProposed || after.Actions[2].Status != ActionProposed {
+		t.Fatalf("actions = %+v", after.Actions)
+	}
+}

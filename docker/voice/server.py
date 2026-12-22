@@ -172,6 +172,34 @@ def hearing() -> dict:
     }
 
 
+# What the model says for a click, a breath or a hum: the closing lines of
+# the videos it learned from. Said for real they are heard clearly, so one of
+# these counts only when the model is sure of it.
+PHANTOMS = {
+    "thank you",
+    "thank you very much",
+    "thanks",
+    "thanks for watching",
+    "thank you for watching",
+    "you",
+}
+
+
+def made_up(part) -> bool:
+    """Whether a part of a remark is words the model made up for a noise."""
+    said = re.sub(r"[^a-z ]", "", part.text.lower()).strip()
+    if said not in PHANTOMS:
+        return False
+    unsure = part.no_speech_prob > 0.2 or part.avg_logprob < -0.5
+    if unsure:
+        print(
+            f"left out {part.text.strip()!r}: likely a noise "
+            f"(no speech {part.no_speech_prob:.2f}, sureness {part.avg_logprob:.2f})",
+            flush=True,
+        )
+    return unsure
+
+
 def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
     """The words in a remark; None when it would have to wait and may not."""
     global whisper, whisper_name, used
@@ -200,7 +228,8 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
                 condition_on_previous_text=False,
                 vad_filter=True,
             )
-            return HEARD_NAME.sub("Mayka", " ".join(part.text.strip() for part in parts).strip())
+            words = " ".join(part.text.strip() for part in parts if not made_up(part)).strip()
+            return HEARD_NAME.sub("Mayka", words)
 
         try:
             return heard()

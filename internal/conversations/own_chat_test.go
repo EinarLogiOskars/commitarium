@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -564,5 +565,71 @@ func TestWhereTheUserIsIsSaidOnceOrNotAtAll(t *testing.T) {
 	if len(worker.puts) != 2 || strings.Count(put, "The user is looking at") != 1 ||
 		!strings.Contains(put, "The user is looking at the project “API” (prj_api).") || !strings.Contains(put, "Deploy this.") {
 		t.Fatalf("the carried turn (%d turns):\n%s", len(worker.puts), put)
+	}
+}
+
+// What lands while the user is on the standing call wakes her in her own
+// chat to say it: the chat notes it, and her turn is told how to speak of it.
+func TestWhatLandsOnACallWakesHerToSayIt(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	landed := "In API, “Orders”: work order merged."
+	if err := service.Announce(ctx, "  "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("nothing was announced: %v", err)
+	}
+	if err := service.Announce(ctx, landed); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.wakeChats(ctx, TopLevel); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.puts) != 1 {
+		t.Fatalf("she was woken %d times", len(worker.puts))
+	}
+	if put := worker.puts[0].Instructions; !strings.Contains(put, "- "+landed) ||
+		!strings.Contains(put, "Open with a few words that get their attention") {
+		t.Fatalf("her turn does not know what landed, or how to say it:\n%s", put)
+	}
+	stored, err := service.readChat(TopLevel, OwnChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noted := false
+	for _, message := range stored.Messages {
+		noted = noted || (message.Role == "event" && message.Text == "Landed during the call: "+landed)
+	}
+	if !noted {
+		t.Fatalf("the chat does not note it: %+v", stored.Messages)
+	}
+	// A note that lands while she answers something said aloud leaves that
+	// the message her reply is held against.
+	said := append(stored.Messages, Message{Role: "user", Text: "Yes, approve it.", Spoken: true}, Message{Role: "event", Text: "Landed."})
+	if heard, ok := lastSaidTo(said); !ok || !heard.Spoken {
+		t.Fatalf("her reply answers %+v", heard)
+	}
+}
+
+// Her own chat sees what a project's own chat is busy with: a new app on
+// its way has no work order to show for it yet.
+func TestHerOwnChatSeesWhatAProjectsChatIsDoing(t *testing.T) {
+	service, _ := shopService(t)
+	if doing := service.DoingOf("prj_api"); doing != "" {
+		t.Fatalf("an idle project is doing %q", doing)
+	}
+	if err := service.updateShared("prj_api", func(shared *sharedState) bool {
+		shared.Launch = &Launch{Stage: LaunchVision}
+		shared.Goal = &Goal{Title: "First version", Status: GoalActive, Items: []GoalItem{{ID: "a", Done: true}, {ID: "b"}}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	doing := service.DoingOf("prj_api")
+	if !strings.Contains(doing, "its vision is being written") || !strings.Contains(doing, `the goal "First version" by itself (1 of 2 done)`) {
+		t.Fatalf("doing = %q", doing)
+	}
+	var builder strings.Builder
+	StateDescriber{Doing: service.DoingOf}.writeDoing(&builder, "prj_api")
+	if !strings.HasPrefix(builder.String(), "  - now: a new app on its way") {
+		t.Fatalf("her state says %q", builder.String())
 	}
 }

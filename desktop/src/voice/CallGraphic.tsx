@@ -3,8 +3,8 @@ import type { CallState } from "./useCall";
 import { herVoice, myVoice } from "./level";
 
 // The call's picture: the logo's hexagon as the centre cell of a honeycomb.
-// In the centre a sphere of dots turns, swelling with her voice and drawing
-// in towards the user's; around it a cell lights for each thing she has
+// In the centre a sphere of dots turns, growing and shrinking with how loud
+// her voice is and drawing in towards the user's; around it a cell lights for each thing she has
 // running, and amber for what waits for the user. The centre cell answers
 // the user's voice too: it draws in a little, and the lines that wave behind
 // a message being said wave along its sides.
@@ -98,15 +98,30 @@ export function CallGraphic({
     const x = el?.getContext("2d");
     if (!el || !x) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const size = el.clientWidth;
-    const scale = window.devicePixelRatio || 1;
-    el.width = size * scale;
-    el.height = size * scale;
-    x.setTransform(scale, 0, 0, scale, 0, 0);
+    // Drawn at the size it shows at, on this screen: a window made larger,
+    // or moved to a sharper screen, is drawn anew and never stretched.
+    let size = 0;
+    let scale = 0;
+    // Setting a canvas's size wipes it, so only a real change does; whether
+    // it did tells the caller to draw again.
+    const fit = () => {
+      const wide = el.clientWidth;
+      const sharp = window.devicePixelRatio || 1;
+      if (wide === size && sharp === scale) return false;
+      size = wide;
+      scale = sharp;
+      el.width = Math.round(size * scale);
+      el.height = Math.round(size * scale);
+      x.setTransform(scale, 0, 0, scale, 0, 0);
+      return true;
+    };
+    fit();
     const colour = (name: string) =>
       getComputedStyle(el).getPropertyValue(name).trim() || "#0070f3";
     let ease = 0;
     let mine = 0;
+    // How far her cell has opened for her turn to speak.
+    let hers = 0;
     let spin = 0;
     // How lit each cell is, and how amber: eased, so a settled decision's
     // cell fades back rather than jumping.
@@ -114,8 +129,15 @@ export function CallGraphic({
     const amberness = [0, 0, 0, 0, 0, 0];
     let frame = 0;
     const draw = (ms: number) => {
+      paint(ms);
+      if (!still) frame = requestAnimationFrame(draw);
+    };
+    const paint = (ms: number) => {
       const t = still ? 2 : ms / 1000;
       const { state, running, waiting, word } = now.current;
+      fit();
+      // Lines as thick as the picture is large; never thinner than in the bar.
+      const thick = Math.max(1, size / 340);
       const blue = colour("--blue");
       const amber = colour("--warn");
       const line = colour("--muted");
@@ -123,8 +145,10 @@ export function CallGraphic({
       const cx = size / 2;
       const cy = size / 2;
       // Small enough that the outer cells' lines stay whole inside the edge.
-      const R = size * 0.18;
-      const apart = R * Math.sqrt(3) * 1.06;
+      const R = size * 0.175;
+      // As her cell opens the six move out with it, so the gap between
+      // their edges and its own stays as it was.
+      const apart = R * Math.sqrt(3) * 1.06 + R * 0.92 * hers * 0.06 * (Math.sqrt(3) / 2);
       x.clearRect(0, 0, size, size);
       // The cells around: what waits for the user first, then what runs.
       for (let i = 0; i < 6; i++) {
@@ -140,7 +164,7 @@ export function CallGraphic({
         hexagon(x, px, py, R * 0.92);
         x.globalAlpha = 0.18 * (1 - lit[i]);
         x.strokeStyle = line;
-        x.lineWidth = 1;
+        x.lineWidth = thick;
         x.stroke();
         // Blue under amber: as the amber fades, the blue of running work
         // (or nothing) is what is left.
@@ -151,7 +175,7 @@ export function CallGraphic({
           if (much < 0.01) continue;
           x.globalAlpha = much;
           x.strokeStyle = shade;
-          x.lineWidth = 2;
+          x.lineWidth = 2 * thick;
           x.stroke();
           x.globalAlpha = much * (shade === amber ? 0.25 + 0.35 * beat : 0.1 + 0.2 * beat);
           x.fillStyle = shade;
@@ -172,12 +196,13 @@ export function CallGraphic({
           : 0;
       ease += (level - ease) * (told ? 0.45 : 0.2);
       const thinking = state === "thinking" || state === "starting";
-      spin += still ? 0 : thinking ? 0.035 : 0.008 + ease * 0.02;
+      // A steady turn while she speaks: her voice shows in its size alone.
+      spin += still ? 0 : thinking ? 0.035 : 0.008;
       x.strokeStyle = blue;
-      x.lineWidth = 2.5;
+      x.lineWidth = 2.5 * thick;
       if (thinking) {
-        x.setLineDash([8, 6]);
-        x.lineDashOffset = -t * 22;
+        x.setLineDash([8 * thick, 6 * thick]);
+        x.lineDashOffset = -t * 22 * thick;
       }
       // The user's voice, as the microphone tells it: quick to rise, slow
       // to settle, as behind a message being said. Gone at once when the
@@ -185,13 +210,16 @@ export function CallGraphic({
       const mineNow = state === "listening";
       const loud = mineNow && ms - myVoice.at < 300 ? myVoice.level : 0;
       mine += (loud - mine) * (still ? 1 : loud > mine || !mineNow ? 0.35 : 0.08);
-      const cell = R * 0.92 * (1 - mine * 0.07);
+      // Her cell opens a little for as long as she speaks, and closes after:
+      // smoothly, whatever her voice does.
+      hers += ((speaking ? 1 : 0) - hers) * (still ? 1 : 0.05);
+      const cell = R * 0.92 * (1 - mine * 0.07) * (1 + hers * 0.06);
       hexagon(x, cx, cy, cell);
       x.stroke();
       x.setLineDash([]);
       if (mine > 0.02 && !still) {
         const reach = cell * 0.11 * mine;
-        x.lineWidth = 1.5;
+        x.lineWidth = 1.5 * thick;
         for (let wave = 0; wave < 3; wave++) {
           x.globalAlpha = (0.55 - wave * 0.13) * (0.25 + 0.75 * mine);
           wavy(
@@ -209,7 +237,7 @@ export function CallGraphic({
         }
         x.globalAlpha = 1;
       }
-      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.56 + ease * 0.16);
+      const r = R * (state === "listening" ? 0.6 - ease * 0.12 : 0.54 + ease * 0.2);
       x.save();
       hexagon(x, cx, cy, cell - R * 0.06);
       x.clip();
@@ -220,19 +248,25 @@ export function CallGraphic({
         const sz = -px * Math.sin(spin) + pz * Math.cos(spin);
         const ty = py * 0.94 - sz * 0.34;
         const depth = (py * 0.34 + sz * 0.94 + 1) / 2;
-        // Her voice runs over the sphere as a wave from pole to pole.
-        const wave = speaking ? 1 + ease * 0.24 * Math.sin(py * 5 - t * 10) : 1;
         x.globalAlpha = 0.18 + depth * 0.82;
         x.beginPath();
-        x.arc(cx + sx * r * wave, cy + ty * r * wave, size * (0.0035 + depth * 0.006), 0, 7);
+        x.arc(cx + sx * r, cy + ty * r, size * (0.0035 + depth * 0.006), 0, 7);
         x.fill();
       }
       x.restore();
       x.globalAlpha = 1;
-      if (!still) frame = requestAnimationFrame(draw);
     };
+    // A new size is told after the frame is drawn and before it shows: drawn
+    // again at once, the picture never shows wiped or stretched.
+    const resized = new ResizeObserver(() => {
+      if (fit()) paint(performance.now());
+    });
+    resized.observe(el);
     frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+    };
   }, []);
 
   // Standing by, the picture dims: she is there, and not listening.

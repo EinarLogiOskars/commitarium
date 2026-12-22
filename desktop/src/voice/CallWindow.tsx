@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { CallGraphic } from "./CallGraphic";
-import { SAYS } from "./CallBar";
+import { AWAKE, SAYS } from "./CallBar";
 import { LEVELS, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
 import { heardHerVoice, heardMyVoice } from "./level";
 
@@ -34,7 +34,16 @@ export function CallWindow() {
   }, []);
   return (
     <div className="call-screen call-screen--window" role="dialog" aria-label="Call with Mayka">
-      <div className="call-screen__picture">
+      {/* One element whether or not something waits: the picture keeps
+          turning as a decision is settled. */}
+      <button
+        className="call-screen__picture"
+        onClick={() => shown.waiting > 0 && tell("app")}
+        tabIndex={shown.waiting > 0 ? 0 : -1}
+        aria-label={shown.waiting > 0 ? "Show what waits for you" : undefined}
+        aria-hidden={shown.waiting > 0 ? undefined : true}
+        style={{ cursor: shown.waiting > 0 ? "pointer" : "default" }}
+      >
         <CallGraphic
           className="call-screen__graphic"
           state={shown.state}
@@ -42,7 +51,7 @@ export function CallWindow() {
           running={shown.running}
           waiting={shown.waiting}
         />
-      </div>
+      </button>
       <div className="call-screen__says" role="status" aria-live="polite">
         <strong>{SAYS[shown.state]}</strong>
         <span className="muted">{shown.hearing || "\u00a0"}</span>
@@ -58,6 +67,11 @@ export function CallWindow() {
         <button className="ghost" onClick={() => tell("back")}>
           Back into the app
         </button>
+        {AWAKE.has(shown.state) && (
+          <button className="ghost" onClick={() => tell("standby")}>
+            Stand by
+          </button>
+        )}
         <button className="ghost" onClick={() => tell("mute")}>
           {shown.state === "muted" ? "Unmute" : "Mute"}
         </button>

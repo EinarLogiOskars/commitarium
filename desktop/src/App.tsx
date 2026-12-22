@@ -32,6 +32,7 @@ import { ServerBanner, ServerQuestion } from "./views/ServerSection";
 import { ServerCompatBanner, useServerCompat } from "./views/ServerCompat";
 import { connectedServer, onPhone } from "./connection";
 import { PLACES_CHANGED } from "./confirm";
+import { CallButton } from "./voice/CallButton";
 import { MAYKA_CHAT, TOP_LEVEL, type AutopilotGoal, type LaunchStage } from "./api/assistant";
 import { ChatView } from "./views/ChatView";
 import { Launcher } from "./views/Launcher";
@@ -513,6 +514,7 @@ function App() {
   // list keeps them in a top bar.
   const systemNav = (
     <>
+      <CallButton className="ghost system-nav__item" />
       {attention.supported && (
         <button className="ghost topbar__inbox system-nav__item" onClick={() => setShowInbox(true)}>
           Inbox

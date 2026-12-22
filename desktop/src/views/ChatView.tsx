@@ -32,13 +32,15 @@ import { DictationWave } from "../voice/DictationWave";
 import { useReadAloud } from "../voice/useReadAloud";
 import { MessageTools } from "../voice/MessageTools";
 import { CallBar } from "../voice/CallBar";
-import { CallScreen } from "../voice/CallScreen";
+import { CallDecision, CallScreen } from "../voice/CallScreen";
 import { useCallWindow } from "../voice/ownWindow";
 import {
   ANNOUNCED,
   STANDING_ASKED,
+  STANDING_SHOWN,
   askStandingCall,
   holdStanding,
+  setStandingCan,
   setStandingOn,
   useStanding,
 } from "../voice/standing";
@@ -699,6 +701,10 @@ export function ChatView({
   useEffect(() => {
     if (holder) setStandingOn(calling);
   }, [holder, calling]);
+  const callable = call.available;
+  useEffect(() => {
+    if (holder) setStandingCan(callable);
+  }, [holder, callable]);
   // A call anywhere has the microphone and her voice.
   const onCall = calling || (elsewhere && app.on);
   // Saying a message: each remark joins the draft, to read over and send.
@@ -998,7 +1004,12 @@ export function ChatView({
   ];
   // On a computer the call can move to a window of its own, with the chat
   // and the rest of the app free under it.
-  const callWindow = useCallWindow(call, runningNow.length, waitingForUser);
+  // What waits, asked for from that window, shows over the app.
+  const [decidingHere, setDecidingHere] = useState(false);
+  const callWindow = useCallWindow(call, runningNow.length, waitingForUser, () =>
+    // Asked for a moment after it was settled, there is nothing to show.
+    setDecidingHere(waitingForUser > 0),
+  );
   const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
   const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
 
@@ -1412,23 +1423,41 @@ export function ChatView({
       }}
     />
   );
+  const decision = !calling ? null : waitingCard ? (
+    renderAction(waitingCard)
+  ) : lastOfHers?.questions?.some((question) => !question.answer) ? (
+    <QuestionCards
+      target={chatId ? { scope, chat: chatId } : null}
+      messageId={lastOfHers.id}
+      questions={lastOfHers.questions}
+      onChanged={setConversation}
+    />
+  ) : null;
+  // Settled, or the call back in the app: nothing is left to show here.
+  const undecided = decision !== null;
+  const inWindow = callWindow.on;
+  useEffect(() => {
+    if (!undecided || !inWindow) setDecidingHere(false);
+  }, [undecided, inWindow]);
+  // The app's Call Mayka button, pressed while the call is on: its window
+  // comes forward, or its screen comes back over the app.
+  const windowOn = callWindow.on;
+  const windowOpen = callWindow.open;
+  useEffect(() => {
+    if (!holder) return;
+    const shown = () => (windowOn ? windowOpen() : setCallInChat(false));
+    window.addEventListener(STANDING_SHOWN, shown);
+    return () => window.removeEventListener(STANDING_SHOWN, shown);
+  }, [holder, windowOn, windowOpen]);
+  const callDecision = callWindow.on && decidingHere && decision && (
+    <CallDecision decision={decision} onClose={() => setDecidingHere(false)} />
+  );
   const callScreen = calling && !callInChat && !callWindow.on && (
     <CallScreen
       call={call}
       running={runningNow.length}
       waiting={waitingForUser}
-      decision={
-        waitingCard ? (
-          renderAction(waitingCard)
-        ) : lastOfHers?.questions?.some((question) => !question.answer) ? (
-          <QuestionCards
-            target={chatId ? { scope, chat: chatId } : null}
-            messageId={lastOfHers.id}
-            questions={lastOfHers.questions}
-            onChanged={setConversation}
-          />
-        ) : null
-      }
+      decision={decision}
       onChat={() => setCallInChat(true)}
       chatLabel={holder ? "Use the app" : undefined}
       onWindow={callWindow.can ? callWindow.open : undefined}
@@ -1560,6 +1589,7 @@ export function ChatView({
         {dictation.problem && <p className="note composer__problem">{dictation.problem}</p>}
         {!holder && callBar}
         {!holder && callScreen}
+        {!holder && callDecision}
         <ComposerBox
           textareaRef={composerRef}
           // What is being said shows after the draft until it lands in it.
@@ -1683,6 +1713,7 @@ export function ChatView({
     return (
       <>
         {callScreen}
+        {callDecision}
         {(bar || problem) &&
           createPortal(
             <div className="call-float">

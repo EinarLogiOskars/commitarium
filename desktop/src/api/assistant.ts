@@ -416,6 +416,14 @@ export const dismissAssistantAction = (
     method: "POST",
   });
 
+/** Tells Mayka's own chat what landed while the user is on the standing
+ * call, and wakes her to say it. */
+export const tellLanded = (text: string): Promise<unknown> =>
+  request(`${conversationPath({ scope: TOP_LEVEL, chat: MAYKA_CHAT })}/announced`, {
+    method: "POST",
+    body: { text },
+  });
+
 export const startAutopilot = (scope: string, level: number): Promise<Conversation> =>
   request(`${conversationPath(scope)}/autopilot`, { method: "POST", body: { level } });
 

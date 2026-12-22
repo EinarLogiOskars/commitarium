@@ -55,6 +55,9 @@ export interface Call {
   announce: (line: string) => void;
   /** Mutes the call, where it can be (a computer), or opens it again. */
   mute?: (muted: boolean) => void;
+  /** Has her stand by now, on a call that can: she stops, and hears
+   * nothing more until she is called by name. */
+  standBy?: () => void;
 }
 
 /** How many words talked over her stop her; fewer is likely a noise. */
@@ -72,10 +75,18 @@ const LOOK_MS = 5000;
  * many words it needs first. */
 const LOOK_EVERY_MS = 2500;
 const LOOK_FROM_WORDS = 4;
+/** On a computer the server's looks are the only words there are to show:
+ * a remark is looked at once this much of it is said, and as often as this
+ * where the server's graphics card makes each look quick. */
+const LOOK_AFTER_MS = 700;
+const LOOK_EVERY_QUICK_MS = 900;
+const LOOK_TICK_MS = 300;
 
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
-const AWAKE_MS = 60_000;
+const AWAKE_MS = 30_000;
+/** How long after a remark is sent its turn may still be about to start. */
+const SENT_MS = 10_000;
 /** How many sentences held back while muted are still said after it; a
  * longer answer is left to the chat. */
 const SAID_AFTER_MUTE = 6;
@@ -184,6 +195,8 @@ export function useCall(
   const early = useRef<Promise<string | null> | null>(null);
   // A remark is being said: on a computer, the only sign of it.
   const open = useRef(false);
+  // The server makes a remark out quickly, on its graphics card.
+  const quick = useRef(false);
   const makeOut = useCallback(async (sound: Uint8Array) => {
     if (!serverHearing.current || !sound.length) return null;
     const heard = await serverText(sound, HEARING_MS);
@@ -226,6 +239,8 @@ export function useCall(
   const heldBack = useRef<string[]>([]);
   const say = useCallback((sentences: string[]) => {
     if (!sentences.length) return;
+    // What the user said stays shown until she answers it.
+    if (!open.current) setHearing("");
     if (mutedNow.current) {
       heldBack.current.push(...sentences);
       return;
@@ -406,6 +421,7 @@ export function useCall(
               if (asked === null) return;
               stirred.current = Date.now();
               reached.current = Date.now();
+              unsaidNext.current = false;
               setAsleep(false);
               if (!asked) {
                 say(["Yes?"]);
@@ -423,6 +439,9 @@ export function useCall(
               hush();
             }
             stirred.current = Date.now();
+            // What reached her, in the server's wording, while she works on
+            // it: on a computer often the first the user sees of it.
+            if (!open.current) setHearing(text);
             await sendRef.current(text).catch(() => {
               say(["That did not reach me. Say it again?"]);
             });
@@ -463,9 +482,12 @@ export function useCall(
     void stop
       // A computer has no recognition of its own: without the server's the
       // call would hear nothing, so it does not start.
-      .then(async (): Promise<boolean> =>
-        wanted && voiceWordless() ? Boolean(await serverCanHear()) : true,
-      )
+      .then(async (): Promise<boolean> => {
+        if (!wanted || !voiceWordless()) return true;
+        const ears = await serverCanHear();
+        quick.current = Boolean(ears?.card);
+        return Boolean(ears);
+      })
       .then((ears) => {
         if (!wanted) return;
         if (!ears) {
@@ -490,14 +512,35 @@ export function useCall(
   useEffect(() => {
     if (!on) return;
     let looking = false;
+    let looked = 0;
+    let lookedIn = -1;
+    let slow = 0;
     const timer = setInterval(() => {
+      const at = Date.now();
+      // Quick looks only where the server's card makes them cheap, and not
+      // while she speaks: a finished remark waits behind a look still being
+      // made out, and a short clip of her own voice heard back is the one
+      // most easily taken for the user's.
+      const wordless = voiceWordless();
+      const fast = wordless && quick.current && !speakingNow.current;
+      if (!fast) {
+        if (at - slow < LOOK_EVERY_MS) return;
+        slow = at;
+      }
       if (looking || !serverHearing.current) return;
       // Standing by, a remark is made out once, when it is whole.
       if (awakeAtOpen.current === false) return;
-      const wordless = voiceWordless();
       const words = count(phoneWords.current);
       if (wordless ? !open.current : words < LOOK_FROM_WORDS || words === better.current.words)
         return;
+      if (fast) {
+        if (at - openedAt.current < LOOK_AFTER_MS) return;
+        // A new remark is not held back by the looks at the one before.
+        if (lookedIn !== remark.current) looked = 0;
+        lookedIn = remark.current;
+        if (at - looked < LOOK_EVERY_QUICK_MS) return;
+        looked = at;
+      }
       const of = remark.current;
       const call = calls.current;
       looking = true;
@@ -525,7 +568,7 @@ export function useCall(
         .finally(() => {
           looking = false;
         });
-    }, LOOK_EVERY_MS);
+    }, LOOK_TICK_MS);
     return () => clearInterval(timer);
   }, [on, hush]);
 
@@ -536,6 +579,10 @@ export function useCall(
     const last = replies[replies.length - 1]?.id ?? null;
     if (conversation.status === "running") {
       turn.current = conversation.turn_started_at ?? null;
+      if (unsaidNext.current) {
+        unsaidNext.current = false;
+        talkedOver.current = turn.current;
+      }
       if (talkedOver.current && talkedOver.current === turn.current) return;
       // What she says while she works, each line once.
       const lines = conversation.activity?.said ?? [];
@@ -580,6 +627,8 @@ export function useCall(
       }
     }
     reader.current.reset();
+    // Her turn is over, with or without a word said: so is what it answered.
+    if (turn.current !== null && !open.current) setHearing("");
     turn.current = null;
   }, [on, conversation, say, over]);
 
@@ -649,6 +698,33 @@ export function useCall(
     };
   }, [on, say]);
 
+  // Sent to stand by just after a remark went to her: its answer, on a turn
+  // that had yet to start, is left unsaid.
+  const unsaidNext = useRef(false);
+  // Standing by at the user's word, not after a silence: as if nothing had
+  // been said for a long while. What she was saying stops, and a remark
+  // being said is not hers.
+  const standBy = useCallback(() => {
+    if (!onRef.current || mutedNow.current) return;
+    // A remark just sent, whose turn has yet to start, goes unsaid too.
+    unsaidNext.current = !turn.current && Date.now() - reached.current < SENT_MS;
+    stirred.current = 0;
+    spokeAt.current = 0;
+    reached.current = 0;
+    // The remark being said is not hers, nor are those still being made out.
+    if (open.current) {
+      cutOff.current = remark.current;
+      awakeAtOpen.current = false;
+    }
+    for (const waiting of heardAwake.current) waiting.cut = true;
+    // The answer she is on stays in the chat, unsaid.
+    if (turn.current) talkedOver.current = turn.current;
+    speakingNow.current = false;
+    setSpeaking(false);
+    hush();
+    setAsleep(true);
+  }, [hush]);
+
   const mute = useCallback(
     (next: boolean) => {
       // Not before the microphone is there to mute.
@@ -700,10 +776,11 @@ export function useCall(
         ? "muted"
         : speaking
           ? "speaking"
-          : conversation?.status === "running"
-            ? "thinking"
-            : asleep
-              ? "standby"
+          : // Sent to stand by while she works, she is standing by.
+            asleep
+            ? "standby"
+            : conversation?.status === "running"
+              ? "thinking"
               : "listening";
   return {
     available,
@@ -714,5 +791,6 @@ export function useCall(
     end,
     announce,
     mute: voiceWordless() ? mute : undefined,
+    standBy: standsBy ? standBy : undefined,
   };
 }
