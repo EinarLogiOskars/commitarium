@@ -1036,6 +1036,24 @@ const appInstructions = `
 
 This project is an app the user uses, not develops. Answer in results, not process: for what you take, say what you are changing ("Making the buttons blue…") and that the app reloads when it is done; for what you ask for, say what you suggest and that it starts when they approve it ("I can make the buttons blue; approve it below and the app reloads when it's done"). Mention work orders only when the user asks. Ask the user only about the product, never about steps or models.`
 
+// oneAtATime are the cards there is only one of at a time: a newer one
+// replaces the last (ONE_AT_A_TIME in the app's planMode.ts).
+var oneAtATime = map[featureartifact.AssistantActionType]bool{
+	featureartifact.AssistantCreateApp:      true,
+	featureartifact.AssistantPlanProject:    true,
+	featureartifact.AssistantWriteVision:    true,
+	featureartifact.AssistantSetUpStack:     true,
+	featureartifact.AssistantDesignStack:    true,
+	featureartifact.AssistantApplyStack:     true,
+	featureartifact.AssistantSetUpPreview:   true,
+	featureartifact.AssistantStartPlanning:  true,
+	featureartifact.AssistantBuildPlan:      true,
+	featureartifact.AssistantDeployApp:      true,
+	featureartifact.AssistantSetAppsPage:    true,
+	featureartifact.AssistantSetHomelab:     true,
+	featureartifact.AssistantStartAutopilot: true,
+}
+
 // dropped is admit's answer for an action the rules leave out without a
 // word to her: nothing she could correct.
 const dropped = "not something this turn can do"
@@ -1121,6 +1139,17 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// The user asked for exactly this: the host applies it once the
 		// chat is written (write).
 		service.markApplying(&action, false)
+	}
+	if oneAtATime[proposed.Type] {
+		// The newer card is the one that stands: the one before it has no
+		// buttons in the chat (planMode.ts), so it must not go on waiting.
+		for index := range stored.Actions {
+			older := &stored.Actions[index]
+			if older.Type == proposed.Type && older.ProjectID == proposed.ProjectID &&
+				older.Status == ActionProposed && !older.Queued {
+				older.Status, older.Result, older.UpdatedAt = ActionDismissed, "A newer proposal replaced it.", now
+			}
+		}
 	}
 	stored.Actions = append(stored.Actions, action)
 	if proposed.TopicStart != "" && (stored.Scope != TopLevel || stored.Chat == OwnChat ||
