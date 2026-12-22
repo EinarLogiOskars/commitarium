@@ -52,10 +52,26 @@ export function useCallWindow(call: Call, running: number, waiting: number) {
     setOn(false);
     void invoke("call_window_close").catch(() => {});
   }, []);
+  const callingNow = useRef(calling);
+  callingNow.current = calling;
   const open = useCallback(() => {
     setOn(true);
-    void invoke("call_window_open").catch(() => setOn(false));
+    void invoke("call_window_open").then(
+      // The call ended while the window was being made.
+      () => callingNow.current || invoke("call_window_close"),
+      () => setOn(false),
+    );
   }, []);
+  // The chat holding the call left the screen, and the call with it: the
+  // window does not stay behind.
+  const onNow = useRef(on);
+  onNow.current = on;
+  useEffect(
+    () => () => {
+      if (onNow.current) void invoke("call_window_close").catch(() => {});
+    },
+    [],
+  );
 
   // The call ended: its window goes with it.
   useEffect(() => {

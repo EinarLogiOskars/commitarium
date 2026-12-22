@@ -11,9 +11,10 @@ use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 #[cfg(desktop)]
 const LABEL: &str = "call";
 
-/// Opens the call's window, or brings it forward.
+/// Opens the call's window, or brings it forward. Async, because building a
+/// window in a synchronous command deadlocks on Windows (apps.rs).
 #[tauri::command]
-pub fn call_window_open(app: AppHandle) -> Result<(), String> {
+pub async fn call_window_open(app: AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
     {
         if let Some(window) = app.get_webview_window(LABEL) {
