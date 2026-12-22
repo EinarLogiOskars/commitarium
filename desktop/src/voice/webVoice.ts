@@ -117,12 +117,14 @@ export function hearer(rate: number): (samples: Float32Array) => void {
       opened = clock;
       voicedInAll = voiced;
       lulled = false;
-      say("hearing");
       return;
     }
     remark.push(sound);
     remarkLength += sound.length;
     if (voice) {
+      // Told only once it counts: a noise that opened it is never heard of,
+      // so every remark told of is also closed.
+      if (voicedInAll < COUNTS && voicedInAll + length >= COUNTS) say("hearing");
       voicedInAll += length;
       if (lulled) {
         lulled = false;
@@ -177,7 +179,11 @@ function quietDown() {
 
 /** Starts listening; the first time, the computer asks for the microphone. */
 export async function webVoiceStart(): Promise<void> {
-  if (active) return;
+  if (active) {
+    // Already listening, for a message being said: the call takes it over.
+    say("started");
+    return;
+  }
   const mine = ++starts;
   reading = false;
   silence();
@@ -190,6 +196,7 @@ export async function webVoiceStart(): Promise<void> {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (error) {
+    if (mine !== starts) return;
     const name = error instanceof DOMException ? error.name : "";
     if (name === "NotAllowedError" || name === "SecurityError") say("denied", "microphone");
     else say("failed", "No microphone could be used.");
@@ -245,6 +252,12 @@ let silences = 0;
 let mouth: AudioContext | null = null;
 let playing: AudioBufferSourceNode | null = null;
 let meter: ReturnType<typeof setInterval> | null = null;
+/** Held while it is said: let go of, its end might never be told. */
+const uttering = new Set<SpeechSynthesisUtterance>();
+/** A sentence whose end is never told is taken as said after this long
+ * past its length, so a call cannot stay on "speaking" for good. */
+const OVERDUE_MS = 3000;
+let overdue: ReturnType<typeof setTimeout> | null = null;
 
 function silence() {
   silences += 1;
@@ -261,6 +274,9 @@ function silence() {
   }
   if (meter) clearInterval(meter);
   meter = null;
+  if (overdue) clearTimeout(overdue);
+  overdue = null;
+  uttering.clear();
   if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
 }
 
@@ -269,8 +285,11 @@ function sentenceSaid(of: number) {
   saying = false;
   said += 1;
   playing = null;
+  uttering.clear();
   if (meter) clearInterval(meter);
   meter = null;
+  if (overdue) clearTimeout(overdue);
+  overdue = null;
   sayNext();
 }
 
@@ -293,6 +312,8 @@ function sayNext() {
     utterance.lang = "en-US";
     utterance.onend = () => sentenceSaid(of);
     utterance.onerror = () => sentenceSaid(of);
+    uttering.add(utterance);
+    overdue = setTimeout(() => sentenceSaid(of), 5000 + line.words.length * 120);
     speechSynthesis.speak(utterance);
     return;
   }
@@ -324,6 +345,7 @@ function sayNext() {
         const decibels = 20 * Math.log10(Math.sqrt(power / wave.length) || 1e-6);
         say("level", Math.max(0, Math.min(1, (decibels + 45) / 35)).toFixed(2));
       }, 50);
+      overdue = setTimeout(() => sentenceSaid(of), sound.duration * 1000 + OVERDUE_MS);
       source.start();
     },
     () => sentenceSaid(of),

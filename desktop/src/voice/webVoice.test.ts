@@ -52,7 +52,7 @@ describe("the computer's hearing", () => {
     feed(hear, 1, false);
     feed(hear, 0.15, true);
     feed(hear, 2, false);
-    expect(kinds).toEqual(["hearing"]);
+    expect(kinds).toEqual([]);
     expect(webVoiceAudio(true).length).toBe(0);
     off();
   });

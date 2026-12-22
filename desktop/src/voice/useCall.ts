@@ -248,7 +248,9 @@ export function useCall(
           // Still talking: the call stays, and what the server began on at
           // a lull is no longer the whole remark.
           early.current = null;
-          closing.current = false;
+          // Still talking, so the call stays. A computer's "hearing" has no
+          // words to tell her goodbye by: near her voice it may be just that.
+          if (!(voiceWordless() && nearHer)) closing.current = false;
           open.current = true;
           phoneWords.current = event.text;
           setHearing(shown());
@@ -292,9 +294,19 @@ export function useCall(
           const call = calls.current;
           inTurn.current = inTurn.current.then(async () => {
             // The server's wording, or the phone's when it has none.
-            const text = (await made) || event.text;
+            const wording = await made;
+            const text = wording || event.text;
             if (call !== calls.current) return;
             if (!phoneWords.current) setHearing("");
+            if (wording === null && voiceWordless()) {
+              // A computer has no words of its own to fall back on.
+              if (!serverHearing.current) {
+                setProblem(NO_EARS);
+                void voiceStop();
+                over();
+              } else if (!speakingNow.current) say(["I did not catch that. Say it again?"]);
+              return;
+            }
             if (!text || (hers && echoes(text, said.current, hers === "speaking"))) return;
             if (speakingNow.current) {
               // A single word over her voice counts once it is a whole remark.
