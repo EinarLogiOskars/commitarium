@@ -15,6 +15,7 @@ export function CallScreen({
   waiting,
   decision,
   onChat,
+  chatLabel = "Show the chat",
   onWindow,
   onEnd,
 }: {
@@ -27,6 +28,8 @@ export function CallScreen({
   decision: ReactNode | null;
   /** Shows the chat, with the call going on in a bar. */
   onChat: () => void;
+  /** What that button says; the app's standing call shows the app. */
+  chatLabel?: string;
   /** Moves the call to a window of its own, where there can be one. */
   onWindow?: () => void;
   /** The call is hung up from here: the next one opens on this screen. */
@@ -56,7 +59,7 @@ export function CallScreen({
           </button>
         )}
         <button className="ghost" onClick={onChat}>
-          Show the chat
+          {chatLabel}
         </button>
       </div>
       {decision ? (
@@ -79,15 +82,22 @@ export function CallScreen({
           </button>
         )}
       </div>
-      <button
-        className="call-screen__end"
-        onClick={() => {
-          onEnd();
-          call.end();
-        }}
-      >
-        End call
-      </button>
+      <div className="call-screen__buttons">
+        {call.mute && (
+          <button className="ghost" onClick={() => call.mute?.(call.state !== "muted")}>
+            {call.state === "muted" ? "Unmute" : "Mute"}
+          </button>
+        )}
+        <button
+          className="call-screen__end"
+          onClick={() => {
+            onEnd();
+            call.end();
+          }}
+        >
+          End call
+        </button>
+      </div>
       {decision && deciding && (
         <div className="call-screen__sheet" role="dialog" aria-label="Waiting for you">
           <div className="call-screen__decision">{decision}</div>

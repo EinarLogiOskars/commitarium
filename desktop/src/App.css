@@ -1504,6 +1504,35 @@ progress {
   width: 112px;
   height: 112px;
 }
+/* The standing call's bar, over the app while the user works in it. */
+.call-float {
+  position: fixed;
+  /* Top centre: clear of Mayka's drawer and its composer on the right. */
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 240;
+  width: min(420px, calc(100vw - 32px));
+}
+.call-float .call-bar {
+  margin-bottom: 0;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
+}
+.call-float__problem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
+}
+.call-graphic--standby {
+  opacity: 0.4;
+  transition: opacity 0.6s;
+}
 /* The call's own screen, over the chat (CallScreen). */
 .call-screen {
   position: fixed;
@@ -1538,7 +1567,9 @@ progress {
 }
 .call-screen__buttons {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 .call-screen--window .call-screen__end {
@@ -1566,8 +1597,10 @@ progress {
 .call-screen__says .call-bar__waiting {
   align-self: center;
 }
-.call-screen__end {
+.call-screen__buttons {
   margin-top: 10px;
+}
+.call-screen__end {
   padding: 10px 26px;
   border-radius: 999px;
 }
