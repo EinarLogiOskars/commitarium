@@ -1373,7 +1373,14 @@ export function ChatView({
   const header =
     page && phone ? (
       <>
-        {titleSlot && createPortal(conversation?.title || title, titleSlot)}
+        {titleSlot &&
+          createPortal(
+            <>
+              {projectName && <span className="phonebar__project">{projectName}</span>}
+              <span className="phonebar__chat">{conversation?.title || title}</span>
+            </>,
+            titleSlot,
+          )}
         <header className="chat-view__head chat-view__head--phone">
           {actions}
           {/* The line under the composer holds Notes; open, the composer is gone. */}

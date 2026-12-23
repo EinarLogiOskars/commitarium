@@ -431,7 +431,34 @@ function App() {
 
   // In Developer mode, Projects and a project's chats are the chat shell
   // (ADR-038); a project's pages open in its centre.
-  const chatShell = devMode && (area === "projects" || projectId !== null);
+  // On a computer it is the shell of every page there, so one rail stays
+  // put: Apps and Marketplace open in its middle.
+  const chatShell = devMode && (!phone || area === "projects" || projectId !== null);
+  const areaShown = chatShell && !phone && area !== "projects";
+  // Mayka's drawer, where no chat of the shell's own is on screen.
+  const drawerHere = !chatShell || areaShown;
+  const areaPage =
+    area === "marketplace" ? (
+      <MarketplaceView reachable={reachable} />
+    ) : area === "apps" ? (
+      <AppsView
+        reachable={reachable}
+        attention={attention.items}
+        running={attention.running}
+        onShowWork={
+          devMode
+            ? (id) => {
+                setArea("projects");
+                setProjectId(id);
+              }
+            : undefined
+        }
+      />
+    ) : (
+      <Projects reachable={reachable} onSelect={setProjectId} />
+    );
+  // Over Apps and Marketplace it is her own chat, whatever chat lies under.
+  const drawerProject = areaShown ? null : projectId;
   // On a phone the areas are bottom tabs, Mayka is a tab of her own, and the
   // inbox is a full-screen sheet (MOBILE_APP_PLAN.md, M4).
   const tab: PhoneTab = showInbox
@@ -720,50 +747,11 @@ function App() {
 
   return (
     <div
-      className={`shell ${phone ? "shell--phone" : ""} ${keyboardUp ? "shell--keyboard" : ""} ${layout.docked && !chatShell ? "shell--docked" : ""}`}
+      className={`shell ${phone ? "shell--phone" : ""} ${keyboardUp ? "shell--keyboard" : ""} ${layout.docked && drawerHere ? "shell--docked" : ""}`}
       style={{ "--assistant-width": `${layout.assistantWidth}px` } as React.CSSProperties}
     >
       {phoneBar}
       {phoneDrawer}
-      {!phone && !projectId && !chatShell && (
-        <header className="topbar">
-          <span className="topbar__brand">
-            <BrandMark />
-            Commitarium
-          </span>
-          <PlaceSwitch />
-          <span className="view-switch" role="tablist">
-            {(devMode
-              ? (["apps", "marketplace", "projects"] as const)
-              : (["apps", "marketplace"] as const)
-            ).map((value) => (
-              <button
-                key={value}
-                role="tab"
-                aria-selected={area === value}
-                className={`view-switch__item ${area === value ? "view-switch__item--on" : ""}`}
-                onClick={() => setArea(value)}
-              >
-                {AREA_LABELS[value]}
-              </button>
-            ))}
-          </span>
-          {projectId && (
-            <button
-              className="topbar__project topbar__switch"
-              onClick={exitProject}
-              title="Switch project"
-            >
-              <span className="topbar__sep">/</span>
-              {projectName ?? "…"}
-              <span className="topbar__caret">▾</span>
-            </button>
-          )}
-          <span className="topbar__spacer" />
-          {systemNav}
-        </header>
-      )}
-
       <CoordinatorBanner />
       {compatBanner}
       {!compat.problem && <ServerBanner onOpen={() => setShowSettings(true)} />}
@@ -814,12 +802,14 @@ function App() {
           standing={{ viewing: projectId }}
         />
       )}
-      {!chatShell && (
+      {drawerHere && (
         <AssistantDrawer
-          scope={projectId ?? "commitarium"}
-          chat={chatTarget && chatTarget.scope === projectId ? chatTarget.chat : undefined}
-          scopeLabel={projectId ? (projectName ?? "") : "Mayka"}
-          onOpenOrder={projectId ? (featureId) => openFromInbox(projectId, featureId) : undefined}
+          scope={drawerProject ?? "commitarium"}
+          chat={chatTarget && chatTarget.scope === drawerProject ? chatTarget.chat : undefined}
+          scopeLabel={drawerProject ? (projectName ?? "") : "Mayka"}
+          onOpenOrder={
+            drawerProject ? (featureId) => openFromInbox(drawerProject, featureId) : undefined
+          }
           open={layout.assistantOpen}
           onOpenChange={layout.setAssistantOpen}
           docked={layout.docked}
@@ -844,15 +834,20 @@ function App() {
             areaNav={(["apps", "marketplace"] as const).map((value) => (
               <button
                 key={value}
-                className="ghost"
+                className={`ghost ${areaShown && area === value ? "chat-side__area--on" : ""}`}
+                aria-current={areaShown && area === value ? "page" : undefined}
                 onClick={() => {
-                  setProjectId(null);
+                  // On a phone the area is a screen of its own, outside
+                  // this shell; on a computer the chat stays under it.
+                  if (phone) setProjectId(null);
                   setArea(value);
                 }}
               >
                 {AREA_LABELS[value]}
               </button>
             ))}
+            areaPage={areaShown ? <div className="main__inner">{areaPage}</div> : null}
+            onLeaveArea={() => setArea("projects")}
             systemNav={systemNav}
             drawerSlot={phone ? drawerSlot : null}
             drawerOpen={phone && drawer}
@@ -881,29 +876,34 @@ function App() {
             onToggleRail={layout.toggleRail}
           />
         ) : (
-          <main className="main">
-            <div className="main__inner">
-              {area === "marketplace" ? (
-                <MarketplaceView reachable={reachable} />
-              ) : area === "apps" ? (
-                <AppsView
-                  reachable={reachable}
-                  attention={attention.items}
-                  running={attention.running}
-                  onShowWork={
-                    devMode
-                      ? (id) => {
-                          setArea("projects");
-                          setProjectId(id);
-                        }
-                      : undefined
-                  }
-                />
-              ) : (
-                <Projects reachable={reachable} onSelect={setProjectId} />
-              )}
-            </div>
-          </main>
+          <>
+            {!phone && (
+              <nav className="chat-side" aria-label="Commitarium">
+                <div className="chat-side__brand">
+                  <BrandMark size={16} />
+                  <span>Commitarium</span>
+                </div>
+                <div className="chat-side__place">
+                  <PlaceSwitch />
+                </div>
+                {(["apps", "marketplace"] as const).map((value) => (
+                  <button
+                    key={value}
+                    className={`chat-side__item ${area === value ? "chat-side__item--on" : ""}`}
+                    aria-current={area === value ? "page" : undefined}
+                    onClick={() => setArea(value)}
+                  >
+                    <span className="chat-side__name">{AREA_LABELS[value]}</span>
+                  </button>
+                ))}
+                <span className="chat-side__gap" />
+                <div className="chat-side__foot">{systemNav}</div>
+              </nav>
+            )}
+            <main className="main">
+              <div className="main__inner">{areaPage}</div>
+            </main>
+          </>
         )}
       </div>
       {phone && <PhoneTabs tab={tab} projects={devMode} onChoose={chooseTab} />}

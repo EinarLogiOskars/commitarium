@@ -6809,6 +6809,21 @@ select:focus {
   padding: 3px 8px;
   font-size: var(--text-sm);
 }
+.chat-side__areas .chat-side__area--on {
+  background: var(--panel);
+  color: var(--text);
+}
+/* The short rail outside Developer mode: its foot sits at the bottom. */
+.chat-side__gap {
+  flex: 1;
+}
+/* Apps and Marketplace in the shell's middle, clear of Mayka's button. */
+.dev-shell__page--area {
+  padding: 24px 68px 24px 28px;
+}
+.shell--docked .dev-shell__page--area {
+  padding-right: 28px;
+}
 .chat-side__item {
   display: flex;
   align-items: center;
@@ -8428,11 +8443,24 @@ button.shell-agent:hover {
 .phonebar__title {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+  font-weight: 600;
+  text-align: center;
+}
+.phonebar__title > * {
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: 600;
-  text-align: center;
+}
+/* The chat's project, small over its title. */
+.phonebar__project {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
 }
 /* The chat's header keeps only its actions (Make it a project). */
 .chat-view__head--phone:empty {
