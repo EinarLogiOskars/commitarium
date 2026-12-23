@@ -1547,9 +1547,89 @@ progress {
   background: var(--panel);
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
 }
-.call-graphic--standby {
-  opacity: 0.4;
-  transition: opacity 0.6s;
+/* The picture, and over its lower part what it says of the project it is
+   inside of (CallPicture). */
+.call-picture {
+  position: relative;
+}
+.call-card {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(100%, 320px);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  text-align: left;
+  font-size: var(--text-base);
+  animation: call-card-in 0.35s ease;
+}
+@keyframes call-card-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-card {
+    animation: none;
+  }
+}
+.call-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.call-card__head strong {
+  font-size: var(--text-md);
+}
+.call-card__line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 3px 0;
+}
+.call-card__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-card__dot {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  opacity: 0.6;
+}
+.call-card__dot--running {
+  opacity: 1;
+  box-shadow: 0 0 6px var(--blue);
+}
+.call-card__dot--waiting {
+  opacity: 1;
+  background: var(--warn);
+}
+.call-card__waits {
+  color: var(--warn);
+}
+.call-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 0;
+  margin: 6px 0 0;
+  font-size: var(--text-sm);
+}
+.call-card__foot:empty {
+  display: none;
 }
 /* The call's own screen, over the chat (CallScreen). */
 .call-screen {
@@ -1601,8 +1681,10 @@ progress {
 }
 .call-screen__graphic {
   display: block;
-  width: min(78vw, 340px);
-  height: min(78vw, 340px);
+  /* As large as the window lets it be, under the buttons: the map around
+     her is read at a glance from across a desk. */
+  width: min(86vw, calc(100vh - 250px), 620px);
+  height: min(86vw, calc(100vh - 250px), 620px);
 }
 .call-screen__says {
   display: flex;

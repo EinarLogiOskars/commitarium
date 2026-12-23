@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { CallGraphic } from "./CallGraphic";
+import { CallPicture } from "./CallPicture";
+import { EMPTY_MAP, type CallMap } from "./callMap";
 import { AWAKE, SAYS } from "./CallBar";
-import { LEVELS, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
+import { LEVELS, MAP, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
 import { heardHerVoice, heardMyVoice } from "./level";
 
 const tell = (what: string) => void emitTo("main", PRESSED, what).catch(() => {});
@@ -16,9 +17,10 @@ export function CallWindow() {
   const [shown, setShown] = useState<CallShown>({
     state: "starting",
     hearing: "",
-    running: 0,
     waiting: 0,
+    focus: null,
   });
+  const [map, setMap] = useState<CallMap>(EMPTY_MAP);
   useEffect(() => {
     const state = listen<CallShown>(SHOWN, (event) => setShown(event.payload));
     const levels = listen<CallLevels>(LEVELS, ({ payload }) => {
@@ -26,32 +28,26 @@ export function CallWindow() {
       if (payload.mine !== null) heardMyVoice(payload.mine);
     });
     // Listening before asking, so the answer is not missed.
-    void Promise.all([state, levels]).then(() => tell("ready"));
+    const maps = listen<CallMap>(MAP, (event) => setMap(event.payload));
+    void Promise.all([state, levels, maps]).then(() => tell("ready"));
     return () => {
+      void maps.then((stop) => stop());
       void state.then((stop) => stop());
       void levels.then((stop) => stop());
     };
   }, []);
   return (
     <div className="call-screen call-screen--window" role="dialog" aria-label="Call with Mayka">
-      {/* One element whether or not something waits: the picture keeps
-          turning as a decision is settled. */}
-      <button
-        className="call-screen__picture"
-        onClick={() => shown.waiting > 0 && tell("app")}
-        tabIndex={shown.waiting > 0 ? 0 : -1}
-        aria-label={shown.waiting > 0 ? "Show what waits for you" : undefined}
-        aria-hidden={shown.waiting > 0 ? undefined : true}
-        style={{ cursor: shown.waiting > 0 ? "pointer" : "default" }}
-      >
-        <CallGraphic
-          className="call-screen__graphic"
+      <div className="call-screen__picture">
+        <CallPicture
           state={shown.state}
           heard={shown.hearing}
-          running={shown.running}
-          waiting={shown.waiting}
+          map={map}
+          focus={shown.focus}
+          only={shown.only}
+          onOpen={shown.only === undefined ? (project) => tell(`open:${project}`) : undefined}
         />
-      </button>
+      </div>
       <div className="call-screen__says" role="status" aria-live="polite">
         <strong>{SAYS[shown.state]}</strong>
         <span className="muted">{shown.hearing || "\u00a0"}</span>

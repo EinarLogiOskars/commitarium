@@ -1,17 +1,21 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CallGraphic } from "./CallGraphic";
+import { CallPicture } from "./CallPicture";
+import type { CallFocus, CallMap } from "./callMap";
 import { AWAKE, SAYS } from "./CallBar";
 import type { Call } from "./useCall";
 
 /**
  * The call, over the chat: its picture, who has the word, and hanging up.
- * What waits for the user lights a cell amber; a tap on the picture brings
- * that decision up over the call, and it leaves once it is settled.
+ * What waits for the user in this chat has a button under the picture,
+ * which brings that decision up over the call; it leaves once it is settled.
  */
 export function CallScreen({
   call,
-  running,
+  map,
+  focus,
+  only,
+  onOpenProject,
   waiting,
   decision,
   onChat,
@@ -20,8 +24,13 @@ export function CallScreen({
   onEnd,
 }: {
   call: Call;
-  /** How many things she has running. */
-  running: number;
+  /** What the picture draws around her, and the project she is on. */
+  map: CallMap;
+  focus: CallFocus | null;
+  /** The one project the call is about, where it is about one. */
+  only?: string;
+  /** Opens a project in the app, from the picture. */
+  onOpenProject?: (project: string) => void;
   /** How many of her cards and questions wait for the user. */
   waiting: number;
   /** The first of them, as the chat draws it. */
@@ -40,15 +49,6 @@ export function CallScreen({
   useEffect(() => {
     if (!decision) setDeciding(false);
   }, [decision]);
-  const picture = (
-    <CallGraphic
-      className="call-screen__graphic"
-      state={call.state}
-      heard={call.hearing}
-      running={running}
-      waiting={waiting}
-    />
-  );
   // Over the whole window, whatever the chat sits inside.
   return createPortal(
     <div className="call-screen" role="dialog" aria-label="Call with Mayka">
@@ -62,17 +62,16 @@ export function CallScreen({
           {chatLabel}
         </button>
       </div>
-      {decision ? (
-        <button
-          className="call-screen__picture"
-          onClick={() => setDeciding(true)}
-          aria-label="Show what waits for you"
-        >
-          {picture}
-        </button>
-      ) : (
-        <div className="call-screen__picture">{picture}</div>
-      )}
+      <div className="call-screen__picture">
+        <CallPicture
+          state={call.state}
+          heard={call.hearing}
+          map={map}
+          focus={focus}
+          only={only}
+          onOpen={onOpenProject}
+        />
+      </div>
       <div className="call-screen__says" role="status" aria-live="polite">
         <strong>{SAYS[call.state]}</strong>
         <span className="muted">{call.hearing || "\u00a0"}</span>
