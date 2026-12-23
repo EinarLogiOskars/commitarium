@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { CallGraphic } from "./CallGraphic";
+import { CallPicture } from "./CallPicture";
+import { EMPTY_MAP } from "./callMap";
 import { AWAKE, SAYS } from "./CallBar";
 import { LEVELS, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
 import { heardHerVoice, heardMyVoice } from "./level";
@@ -16,8 +17,9 @@ export function CallWindow() {
   const [shown, setShown] = useState<CallShown>({
     state: "starting",
     hearing: "",
-    running: 0,
     waiting: 0,
+    map: EMPTY_MAP,
+    focus: null,
   });
   useEffect(() => {
     const state = listen<CallShown>(SHOWN, (event) => setShown(event.payload));
@@ -34,24 +36,15 @@ export function CallWindow() {
   }, []);
   return (
     <div className="call-screen call-screen--window" role="dialog" aria-label="Call with Mayka">
-      {/* One element whether or not something waits: the picture keeps
-          turning as a decision is settled. */}
-      <button
-        className="call-screen__picture"
-        onClick={() => shown.waiting > 0 && tell("app")}
-        tabIndex={shown.waiting > 0 ? 0 : -1}
-        aria-label={shown.waiting > 0 ? "Show what waits for you" : undefined}
-        aria-hidden={shown.waiting > 0 ? undefined : true}
-        style={{ cursor: shown.waiting > 0 ? "pointer" : "default" }}
-      >
-        <CallGraphic
-          className="call-screen__graphic"
+      <div className="call-screen__picture">
+        <CallPicture
           state={shown.state}
           heard={shown.hearing}
-          running={shown.running}
-          waiting={shown.waiting}
+          map={shown.map}
+          focus={shown.focus}
+          onOpen={(project) => tell(`open:${project}`)}
         />
-      </button>
+      </div>
       <div className="call-screen__says" role="status" aria-live="polite">
         <strong>{SAYS[shown.state]}</strong>
         <span className="muted">{shown.hearing || "\u00a0"}</span>

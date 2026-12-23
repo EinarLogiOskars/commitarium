@@ -1,4 +1,5 @@
 import { CallGraphic } from "./CallGraphic";
+import type { CallMap } from "./callMap";
 import type { Call } from "./useCall";
 
 /** The states she can be sent to stand by from. */
@@ -18,21 +19,19 @@ export const SAYS: Record<Call["state"], string> = {
  * its picture goes back to the call's own screen (CallScreen). */
 export function CallBar({
   call,
-  running,
+  map,
   waiting,
   onOpen,
 }: {
   call: Call;
-  /** How many things she has running. */
-  running: number;
+  /** What her picture draws around her. */
+  map: CallMap;
   /** How many of her cards and questions wait for the user. */
   waiting: number;
   /** Goes back to the call's screen. */
   onOpen: () => void;
 }) {
-  const graphic = (
-    <CallGraphic state={call.state} heard={call.hearing} running={running} waiting={waiting} />
-  );
+  const graphic = <CallGraphic state={call.state} heard={call.hearing} map={map} />;
   return (
     <div className={`call-bar call-bar--${call.state}`} role="status" aria-live="polite">
       <button className="call-bar__graphic" onClick={onOpen} aria-label="Back to the call">

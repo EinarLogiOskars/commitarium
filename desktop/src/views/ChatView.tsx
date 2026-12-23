@@ -34,6 +34,8 @@ import { MessageTools } from "../voice/MessageTools";
 import { CallBar } from "../voice/CallBar";
 import { CallDecision, CallScreen } from "../voice/CallScreen";
 import { useCallWindow } from "../voice/ownWindow";
+import { useCallMap } from "../voice/useCallMap";
+import { callFocus } from "../voice/callMap";
 import {
   ANNOUNCED,
   STANDING_ASKED,
@@ -1011,9 +1013,42 @@ export function ChatView({
   // and the rest of the app free under it.
   // What waits, asked for from that window, shows over the app.
   const [decidingHere, setDecidingHere] = useState(false);
-  const callWindow = useCallWindow(call, runningNow.length, waitingForUser, () =>
-    // Asked for a moment after it was settled, there is nothing to show.
-    setDecidingHere(waitingForUser > 0),
+  // What the call's picture draws: the whole system around her, or the one
+  // project the call is about; and the project she names or works in.
+  const callMap = useCallMap(calling, inProject ? scope : undefined);
+  const activity = conversation?.status === "running" ? conversation.activity : undefined;
+  const working = activity?.detail ?? "";
+  const saying = [
+    activity?.reply,
+    ...(activity?.said ?? []),
+    call.state === "speaking" && !activity ? lastOfHers?.text : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const focusNow = useMemo(
+    () => (inProject ? null : callFocus(callMap.projects, working, saying)),
+    [inProject, callMap, working, saying],
+  );
+  const callFocusProject = focusNow?.project;
+  const callFocusMode = focusNow?.mode;
+  const pictureFocus = useMemo(
+    () =>
+      callFocusProject && callFocusMode ? { project: callFocusProject, mode: callFocusMode } : null,
+    [callFocusProject, callFocusMode],
+  );
+  const openFromCall = useCallback((project: string) => {
+    setCallInChat(true);
+    window.dispatchEvent(new CustomEvent(OPEN_PROJECT, { detail: project }));
+  }, []);
+  const callWindow = useCallWindow(
+    call,
+    callMap,
+    pictureFocus,
+    waitingForUser,
+    () =>
+      // Asked for a moment after it was settled, there is nothing to show.
+      setDecidingHere(waitingForUser > 0),
+    openFromCall,
   );
   const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
   const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
@@ -1430,7 +1465,7 @@ export function ChatView({
   const callBar = calling && (callInChat || callWindow.on) && (
     <CallBar
       call={call}
-      running={runningNow.length}
+      map={callMap}
       waiting={waitingForUser}
       onOpen={() => {
         callWindow.close();
@@ -1470,7 +1505,10 @@ export function ChatView({
   const callScreen = calling && !callInChat && !callWindow.on && (
     <CallScreen
       call={call}
-      running={runningNow.length}
+      map={callMap}
+      focus={pictureFocus}
+      only={inProject ? scope : undefined}
+      onOpenProject={inProject ? undefined : openFromCall}
       waiting={waitingForUser}
       decision={decision}
       onChat={() => setCallInChat(true)}

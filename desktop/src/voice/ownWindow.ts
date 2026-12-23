@@ -4,6 +4,7 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onPhone } from "../connection";
 import { herVoice, myVoice } from "./level";
+import type { CallFocus, CallMap } from "./callMap";
 import type { Call, CallState } from "./useCall";
 
 // A call in a small window of its own, on a computer, so the app stays free
@@ -15,8 +16,10 @@ import type { Call, CallState } from "./useCall";
 export interface CallShown {
   state: CallState;
   hearing: string;
-  running: number;
   waiting: number;
+  /** What the picture draws around her, and the project she is on. */
+  map: CallMap;
+  focus: CallFocus | null;
 }
 
 /** How loud both voices are, told twenty times a second while they sound. */
@@ -29,7 +32,8 @@ export interface CallLevels {
 export const SHOWN = "call-shown";
 export const LEVELS = "call-levels";
 /** From the call's window (and its closing) to the main one: "ready",
- * "end", "app", "back", "mute", "standby" or "closed". */
+ * "end", "app", "back", "mute", "standby", "closed", or "open:" and the
+ * project to open in the app. */
 export const PRESSED = "call-window";
 
 /** How fresh a loudness must be to be worth telling. */
@@ -41,16 +45,27 @@ const FRESH_MS = 300;
  */
 export function useCallWindow(
   call: Call,
-  running: number,
+  map: CallMap,
+  focus: CallFocus | null,
   waiting: number,
   /** What waits for the user was asked for from the call's window. */
   onWaiting?: () => void,
+  /** A project was asked for from the call's window. */
+  onOpen?: (project: string) => void,
 ) {
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
   const calling = call.state !== "off";
-  const shown = useRef<CallShown>({ state: call.state, hearing: call.hearing, running, waiting });
-  shown.current = { state: call.state, hearing: call.hearing, running, waiting };
+  const shown = useRef<CallShown>({
+    state: call.state,
+    hearing: call.hearing,
+    waiting,
+    map,
+    focus,
+  });
+  shown.current = { state: call.state, hearing: call.hearing, waiting, map, focus };
+  const openAsked = useRef(onOpen);
+  openAsked.current = onOpen;
   const end = useRef(call.end);
   end.current = call.end;
   const muteNow = useRef(() => {});
@@ -93,7 +108,7 @@ export function useCallWindow(
   // What the window shows, as it changes.
   useEffect(() => {
     if (on) void emitTo("call", SHOWN, shown.current).catch(() => {});
-  }, [on, call.state, call.hearing, running, waiting]);
+  }, [on, call.state, call.hearing, waiting, map, focus?.project, focus?.mode]);
 
   useEffect(() => {
     if (!on) return;
@@ -111,11 +126,12 @@ export function useCallWindow(
       else if (event.payload === "back") close();
       else if (event.payload === "mute") muteNow.current();
       else if (event.payload === "standby") standByNow.current();
-      else if (event.payload === "app") {
+      else if (event.payload === "app" || event.payload.startsWith("open:")) {
         const main = getCurrentWindow();
         void main.unminimize().catch(() => {});
         void main.setFocus().catch(() => {});
-        waitingAsked.current?.();
+        if (event.payload === "app") waitingAsked.current?.();
+        else openAsked.current?.(event.payload.slice("open:".length));
       }
     });
     return () => {
