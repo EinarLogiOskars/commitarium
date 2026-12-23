@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { listChats, TOP_LEVEL } from "../api/assistant";
 import { listAttention } from "../api/attention";
 import { listFeatures } from "../api/features";
@@ -14,8 +14,11 @@ const POLL_MS = 15000;
  * The map for the call's picture, read while a call is on and kept fresh.
  * With `only`, the map of that one project: what a call from its chat shows.
  */
-export function useCallMap(enabled: boolean, only?: string): CallMap {
+export function useCallMap(enabled: boolean, only?: string): { map: CallMap; reload: () => void } {
   const [map, setMap] = useState<CallMap>(EMPTY_MAP);
+  // Read again at once, after the user settled something from the picture.
+  const [asked, setAsked] = useState(0);
+  const reload = useCallback(() => setAsked((n) => n + 1), []);
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
@@ -60,6 +63,6 @@ export function useCallMap(enabled: boolean, only?: string): CallMap {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [enabled, only]);
-  return enabled ? map : EMPTY_MAP;
+  }, [enabled, only, asked]);
+  return { map: enabled ? map : EMPTY_MAP, reload };
 }

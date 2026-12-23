@@ -4,7 +4,7 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onPhone } from "../connection";
 import { herVoice, myVoice } from "./level";
-import type { CallFocus, CallMap } from "./callMap";
+import type { CallDeed, CallFocus, CallMap } from "./callMap";
 import type { Call, CallState } from "./useCall";
 
 // A call in a small window of its own, on a computer, so the app stays free
@@ -56,6 +56,8 @@ export function useCallWindow(
   onWaiting?: () => void,
   /** A project was asked for from the call's window. */
   onOpen?: (project: string) => void,
+  /** Something was settled from the call's window: done here. */
+  onDeed?: (deed: CallDeed) => void,
 ) {
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
@@ -75,6 +77,8 @@ export function useCallWindow(
   standByNow.current = () => call.standBy?.();
   const waitingAsked = useRef(onWaiting);
   waitingAsked.current = onWaiting;
+  const deedAsked = useRef(onDeed);
+  deedAsked.current = onDeed;
 
   const close = useCallback(() => {
     setOn(false);
@@ -132,7 +136,13 @@ export function useCallWindow(
       else if (event.payload === "back") close();
       else if (event.payload === "mute") muteNow.current();
       else if (event.payload === "standby") standByNow.current();
-      else if (event.payload === "app" || event.payload.startsWith("open:")) {
+      else if (event.payload.startsWith("deed:")) {
+        try {
+          deedAsked.current?.(JSON.parse(event.payload.slice("deed:".length)) as CallDeed);
+        } catch {
+          // Not a deed this version knows.
+        }
+      } else if (event.payload === "app" || event.payload.startsWith("open:")) {
         const main = getCurrentWindow();
         void main.unminimize().catch(() => {});
         void main.setFocus().catch(() => {});

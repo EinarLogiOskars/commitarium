@@ -15,8 +15,78 @@ export interface MapOrder {
   light: OrderLight;
   /** Where it stands, in the app's words ("Building"). */
   step: string;
-  /** What it waits for the user for, as the Inbox says it. */
-  waits?: string;
+  /** What it waits for the user for, with what settles it. */
+  wait?: MapWait;
+}
+
+/** What a work order waits for the user for, as the Inbox says it, and what
+ * the calls that settle it need. */
+export interface MapWait {
+  kind: string;
+  title: string;
+  detail: string;
+  run?: string;
+  environment?: string;
+  validation?: string;
+}
+
+/** A card of Mayka's that waits for the user's yes. */
+export interface MapAsk {
+  id: string;
+  title: string;
+  detail?: string;
+  /** The project it acts on; none for one that belongs to no project. */
+  project?: string;
+  /** Not one a plain yes settles (a model to confirm, a newer proposal
+   * replaced it): the app's own card does. */
+  inApp?: boolean;
+}
+
+/** A question of Mayka's with its choices, not answered yet. */
+export interface MapQuestion {
+  message: string;
+  id: string;
+  text: string;
+  options: string[];
+  suggested: number;
+}
+
+/** A way to settle what a work order waits for, by one press. */
+export type WaitHow = "merge" | "approve" | "decline" | "continue" | "again" | "recheck";
+
+/** What the user does from the call's picture. */
+export type CallDeed =
+  | { do: "wait"; wait: MapWait; how: WaitHow }
+  | { do: "card"; id: string; yes: boolean }
+  | { do: "answer"; message: string; question: string; option: number };
+
+/**
+ * The presses that settle a wait, the one to offer first. A wait with none
+ * (a question to answer, agents that cannot agree, work autopilot gave up
+ * on) is talked through with Mayka, by voice.
+ */
+export function waitWays(wait: MapWait): { how: WaitHow; label: string }[] {
+  switch (wait.kind) {
+    case "merge_approval":
+      return wait.run ? [{ how: "merge", label: "Merge" }] : [];
+    case "environment_approval":
+      return wait.environment
+        ? [
+            { how: "approve", label: "Approve" },
+            { how: "decline", label: "Decline" },
+          ]
+        : [];
+    case "environment_failed":
+      return wait.environment ? [{ how: "approve", label: "Try again" }] : [];
+    case "paused":
+      return wait.run ? [{ how: "continue", label: "Continue" }] : [];
+    case "blocker":
+      return wait.run ? [{ how: "again", label: "Try again" }] : [];
+    case "validation_failed":
+      return wait.validation ? [{ how: "recheck", label: "Run the checks again" }] : [];
+    default:
+      return [];
+  }
 }
 
 export interface MapProject {
@@ -41,6 +111,10 @@ export interface CallMap {
   projects: MapProject[];
   groups: { id: string; name: string }[];
   chats: MapChat[];
+  /** Her cards and questions that wait, where the picture settles them
+   * itself (the call's own window). */
+  asks?: MapAsk[];
+  questions?: MapQuestion[];
 }
 
 export const EMPTY_MAP: CallMap = { projects: [], groups: [], chats: [] };
@@ -58,12 +132,32 @@ export function buildMap(
   groups: { id: string; name: string }[],
   features: ReadonlyMap<string, Feature[]>,
   running: Pick<RunningWorkOrder, "feature_id">[],
-  waiting: Pick<AttentionItem, "feature_id" | "title">[],
+  waiting: Pick<
+    AttentionItem,
+    | "feature_id"
+    | "kind"
+    | "title"
+    | "detail"
+    | "run_id"
+    | "environment_request_id"
+    | "validation_job_id"
+  >[],
   chats: { id: string; status: "idle" | "running"; archived?: boolean; used_at: string }[],
   step: (feature: Feature) => string,
 ): CallMap {
   const runs = new Set(running.map((order) => order.feature_id));
-  const waits = new Map(waiting.map((item) => [item.feature_id, item.title]));
+  const waits = new Map<string, MapWait>();
+  for (const item of waiting) {
+    if (waits.has(item.feature_id)) continue;
+    waits.set(item.feature_id, {
+      kind: item.kind,
+      title: item.title,
+      detail: item.detail,
+      run: item.run_id,
+      environment: item.environment_request_id,
+      validation: item.validation_job_id,
+    });
+  }
   return {
     groups: groups.map(({ id, name }) => ({ id, name })),
     projects: projects.map((project) => {
@@ -83,7 +177,7 @@ export function buildMap(
               title: feature.title,
               light,
               step: step(feature),
-              waits: waits.get(feature.id) || undefined,
+              wait: waits.get(feature.id),
             },
             at: feature.updated_at,
           };
