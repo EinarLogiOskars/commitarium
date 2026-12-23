@@ -226,12 +226,7 @@ export function CallGraphic({
       return (set.match(/[\d.]+/g) ?? ["0", "112", "243"]).slice(0, 3).join(",");
     };
     let colours = { blue: "", amber: "", bright: "", soft: "", font: "", at: -Infinity };
-    // Faint marks glow on a dark page and wash out on a light one, so on a
-    // light page every mark is drawn stronger; the soft glows stay as they are.
-    let gain = 1;
-    const glowInk = (rgb: string, strength: number) => `rgba(${rgb},${clamp(strength, 0, 1)})`;
-    const ink = (rgb: string, strength: number) =>
-      glowInk(rgb, 1 - Math.pow(1 - clamp(strength, 0, 1), gain));
+    const ink = (rgb: string, strength: number) => `rgba(${rgb},${clamp(strength, 0, 1)})`;
 
     let ease = 0;
     let mine = 0;
@@ -281,9 +276,6 @@ export function CallGraphic({
           font: getComputedStyle(el).fontFamily,
           at: ms,
         };
-      // Dark text means a light page.
-      const [red, green, blue_] = colours.bright.split(",").map(Number);
-      gain = 0.299 * red + 0.587 * green + 0.114 * blue_ < 128 ? 2 : 1;
       const { blue, amber, bright, soft } = colours;
       // Too small to read a map in: the bar's picture shows her and what is lit.
       const tiny = size < 150;
@@ -307,8 +299,8 @@ export function CallGraphic({
       const halo = (px: number, py: number, r: number, rgb: string, strength: number) => {
         if (strength <= 0.01 || r <= 0) return;
         const fade = x.createRadialGradient(px, py, 0, px, py, r);
-        fade.addColorStop(0, glowInk(rgb, strength));
-        fade.addColorStop(1, glowInk(rgb, 0));
+        fade.addColorStop(0, ink(rgb, strength));
+        fade.addColorStop(1, ink(rgb, 0));
         x.fillStyle = fade;
         x.beginPath();
         x.arc(px, py, r, 0, TURN);
