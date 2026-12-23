@@ -45,6 +45,7 @@ export function CallWindow() {
           map={map}
           focus={shown.focus}
           only={shown.only}
+          onAsked={() => tell("app")}
           onOpen={shown.only === undefined ? (project) => tell(`open:${project}`) : undefined}
         />
       </div>

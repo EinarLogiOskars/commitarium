@@ -1557,7 +1557,10 @@ progress {
   left: 50%;
   bottom: 0;
   transform: translateX(-50%);
-  width: min(100%, 320px);
+  width: min(100%, 420px);
+  /* Her card to approve can be tall: it scrolls inside, under the project. */
+  max-height: 62%;
+  overflow-y: auto;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-m);
@@ -1585,6 +1588,12 @@ progress {
 }
 .call-card__head strong {
   font-size: var(--text-md);
+}
+.call-card__decision {
+  margin: 4px 0 8px;
+}
+.call-card > .call-bar__waiting {
+  margin: 2px 0 8px;
 }
 .call-card__line {
   display: flex;

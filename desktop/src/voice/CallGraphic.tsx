@@ -129,8 +129,10 @@ function scene(map: CallMap): Scene {
       ...orderOffset(order.id),
     })),
     older: project.older,
-    lit: project.orders.some((order) => order.light === "running" || order.light === "waiting"),
-    waits: project.orders.some((order) => order.light === "waiting"),
+    lit:
+      Boolean(project.asked) ||
+      project.orders.some((order) => order.light === "running" || order.light === "waiting"),
+    waits: Boolean(project.asked) || project.orders.some((order) => order.light === "waiting"),
   }));
   const links = map.groups
     .map((group) =>

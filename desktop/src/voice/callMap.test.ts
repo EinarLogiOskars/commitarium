@@ -28,7 +28,7 @@ describe("buildMap", () => {
         ],
       ]),
       [{ feature_id: "runs" }],
-      [{ feature_id: "waits" }],
+      [{ feature_id: "waits", title: "Merge approval" }],
       [
         { id: "old", status: "idle", archived: true, used_at: "2026-01-01" },
         { id: "loose", status: "running", used_at: "2026-01-02" },
@@ -42,6 +42,7 @@ describe("buildMap", () => {
       ["open", "open"],
       ["done", "done"],
     ]);
+    expect(map.projects[0].orders[0].waits).toBe("Merge approval");
     expect(map.chats).toEqual([{ id: "loose", running: true }]);
   });
 

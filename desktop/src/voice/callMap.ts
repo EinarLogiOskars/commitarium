@@ -15,6 +15,8 @@ export interface MapOrder {
   light: OrderLight;
   /** Where it stands, in the app's words ("Building"). */
   step: string;
+  /** What it waits for the user for, as the Inbox says it. */
+  waits?: string;
 }
 
 export interface MapProject {
@@ -26,6 +28,8 @@ export interface MapProject {
   orders: MapOrder[];
   /** How many more it has, older than those: a haze, not points. */
   older: number;
+  /** A card of Mayka's for this project waits for the user's yes. */
+  asked?: boolean;
 }
 
 export interface MapChat {
@@ -54,12 +58,12 @@ export function buildMap(
   groups: { id: string; name: string }[],
   features: ReadonlyMap<string, Feature[]>,
   running: Pick<RunningWorkOrder, "feature_id">[],
-  waiting: Pick<AttentionItem, "feature_id">[],
+  waiting: Pick<AttentionItem, "feature_id" | "title">[],
   chats: { id: string; status: "idle" | "running"; archived?: boolean; used_at: string }[],
   step: (feature: Feature) => string,
 ): CallMap {
   const runs = new Set(running.map((order) => order.feature_id));
-  const waits = new Set(waiting.map((item) => item.feature_id));
+  const waits = new Map(waiting.map((item) => [item.feature_id, item.title]));
   return {
     groups: groups.map(({ id, name }) => ({ id, name })),
     projects: projects.map((project) => {
@@ -74,7 +78,13 @@ export function buildMap(
                 ? "done"
                 : "open";
           return {
-            order: { id: feature.id, title: feature.title, light, step: step(feature) },
+            order: {
+              id: feature.id,
+              title: feature.title,
+              light,
+              step: step(feature),
+              waits: waits.get(feature.id) || undefined,
+            },
             at: feature.updated_at,
           };
         })

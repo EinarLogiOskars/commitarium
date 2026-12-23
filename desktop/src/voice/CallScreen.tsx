@@ -16,6 +16,7 @@ export function CallScreen({
   focus,
   only,
   onOpenProject,
+  decisionFor,
   waiting,
   decision,
   onChat,
@@ -31,6 +32,8 @@ export function CallScreen({
   only?: string;
   /** Opens a project in the app, from the picture. */
   onOpenProject?: (project: string) => void;
+  /** Her card that waits in a project, to approve inside the picture. */
+  decisionFor?: (project: string) => ReactNode;
   /** How many of her cards and questions wait for the user. */
   waiting: number;
   /** The first of them, as the chat draws it. */
@@ -70,6 +73,7 @@ export function CallScreen({
           focus={focus}
           only={only}
           onOpen={onOpenProject}
+          decisionFor={decisionFor}
         />
       </div>
       <div className="call-screen__says" role="status" aria-live="polite">
