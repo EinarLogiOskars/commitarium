@@ -1015,7 +1015,25 @@ export function ChatView({
   const [decidingHere, setDecidingHere] = useState(false);
   // What the call's picture draws: the whole system around her, or the one
   // project the call is about; and the project she names or works in.
-  const callMap = useCallMap(calling, inProject ? scope : undefined);
+  const systemMap = useCallMap(calling, inProject ? scope : undefined);
+  // Her cards that wait for a yes, by the project each acts on: that
+  // project is amber in the picture, and its card can be settled there.
+  const proposed = (conversation?.actions ?? []).filter(
+    // Not one she takes herself: the chat gives that no card either.
+    (action) => action.status === "proposed" && !action.queued && !appliesItself(action),
+  );
+  const askedIn = (action: AssistantAction) => action.project_id || (inProject ? scope : "");
+  const asked = [...new Set(proposed.map(askedIn).filter(Boolean))].sort().join(" ");
+  const callMap = useMemo(() => {
+    if (!asked) return systemMap;
+    const ids = new Set(asked.split(" "));
+    return {
+      ...systemMap,
+      projects: systemMap.projects.map((project) =>
+        ids.has(project.id) ? { ...project, asked: true } : project,
+      ),
+    };
+  }, [systemMap, asked]);
   const activity = conversation?.status === "running" ? conversation.activity : undefined;
   const working = activity?.detail ?? "";
   // In the order she said it: her remarks while working, then her answer.
@@ -1512,6 +1530,12 @@ export function ChatView({
       focus={pictureFocus}
       only={inProject ? scope : undefined}
       onOpenProject={inProject ? undefined : openFromCall}
+      decisionFor={(project) => {
+        // The live one, where a newer proposal of hers replaced an older.
+        const here = proposed.filter((action) => askedIn(action) === project);
+        const card = here.find((action) => !held.get(action.id)) ?? here[0];
+        return card ? renderAction(card) : null;
+      }}
       waiting={waitingForUser}
       decision={decision}
       onChat={() => setCallInChat(true)}
