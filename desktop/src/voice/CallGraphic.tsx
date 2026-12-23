@@ -370,9 +370,12 @@ export function CallGraphic({
         };
         if (!tiny)
           for (const ray of RAYS) {
+            // Measured against the hexagon, not her core, which itself grows
+            // with her voice: the longest ray at her loudest ends a little
+            // past the hexagon, and most stay inside it.
             const reach =
-              r *
-              (1.1 + ray.reach * (0.25 + 1.3 * ease) * (0.7 + 0.3 * Math.sin(t * 2.2 + ray.beat)));
+              r * 1.1 +
+              hr * ray.reach * (0.1 + 0.24 * ease) * (0.7 + 0.3 * Math.sin(t * 2.2 + ray.beat));
             const way = turned(ray.lon, ray.lat, 1, spin * 0.5);
             const ex = cx + way.x * reach;
             const ey = cy - way.y * reach;
