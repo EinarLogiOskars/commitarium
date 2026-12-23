@@ -35,7 +35,13 @@ import { CallBar } from "../voice/CallBar";
 import { CallDecision, CallScreen } from "../voice/CallScreen";
 import { useCallWindow } from "../voice/ownWindow";
 import { useCallMap } from "../voice/useCallMap";
-import { callFocus, type CallDeed, type MapAsk, type MapQuestion } from "../voice/callMap";
+import {
+  callFocus,
+  CARD_IN_APP,
+  type CallDeed,
+  type MapAsk,
+  type MapQuestion,
+} from "../voice/callMap";
 import { settleWait } from "../voice/callDeeds";
 import {
   ANNOUNCED,
@@ -59,7 +65,7 @@ import {
 } from "react";
 import {
   approveAssistantAction,
-  answerAssistantQuestion,
+  answerAssistantQuestions,
   isDeletedWorkspace,
   type DeletedWorkspace,
   WORKSPACE_DELETED,
@@ -1037,7 +1043,12 @@ export function ChatView({
       title: action.title,
       detail: action.description || undefined,
       project: askedIn(action) || undefined,
-      inApp: Boolean(held.get(action.id)) || (action.premium ?? []).length > 0 || undefined,
+      inApp:
+        Boolean(held.get(action.id)) ||
+        (action.premium ?? []).length > 0 ||
+        CARD_IN_APP.has(action.type) ||
+        !action.title ||
+        undefined,
     })),
   );
   const openQuestions = lastOfHers?.questions?.filter((question) => !question.answer) ?? [];
@@ -1092,15 +1103,14 @@ export function ChatView({
       reloadCallMap();
     } else if (deed.do === "card") {
       const settled = deed.yes
-        ? await approveAssistantAction(target, deed.id, { start: false, confirm_premium: false })
+        ? // As the chat's own button: a new work order starts.
+          await approveAssistantAction(target, deed.id, { start: true, confirm_premium: false })
         : await dismissAssistantAction(target, deed.id);
       if (!isDeletedWorkspace(settled)) setConversation(settled);
       window.dispatchEvent(new Event(WORK_CHANGED));
       reloadCallMap();
     } else if (chat) {
-      setConversation(
-        await answerAssistantQuestion(chat, deed.message, deed.question, { option: deed.option }),
-      );
+      setConversation(await answerAssistantQuestions(chat, deed.message, deed.answers));
     }
   };
   const openFromCall = useCallback((project: string) => {
@@ -1117,7 +1127,7 @@ export function ChatView({
       // Asked for a moment after it was settled, there is nothing to show.
       setDecidingHere(waitingForUser > 0),
     openFromCall,
-    (deed) => void doDeed.current(deed).catch(() => {}),
+    (deed) => doDeed.current(deed),
   );
   const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
 
@@ -1580,20 +1590,25 @@ export function ChatView({
       onOpenProject={inProject ? undefined : openFromCall}
       onDeed={(deed) => doDeed.current(deed)}
       decisionFor={(project) => {
-        // Her questions belong to no project: answered beside her.
-        if (project === null && openQuestions.length > 0 && lastOfHers)
-          return (
-            <QuestionCards
-              target={chatId ? { scope, chat: chatId } : null}
-              messageId={lastOfHers.id}
-              questions={lastOfHers.questions ?? []}
-              onChanged={setConversation}
-            />
-          );
         // The live one, where a newer proposal of hers replaced an older.
         const here = proposed.filter((action) => askedIn(action) === (project ?? ""));
         const card = here.find((action) => !held.get(action.id)) ?? here[0];
-        return card ? renderAction(card) : null;
+        // Her questions belong to no project: answered beside her.
+        const asks = project === null && openQuestions.length > 0 && lastOfHers;
+        if (!card && !asks) return null;
+        return (
+          <>
+            {card && renderAction(card)}
+            {asks && (
+              <QuestionCards
+                target={chatId ? { scope, chat: chatId } : null}
+                messageId={lastOfHers.id}
+                questions={lastOfHers.questions ?? []}
+                onChanged={setConversation}
+              />
+            )}
+          </>
+        );
       }}
       waiting={waitingForUser}
       decision={decision}

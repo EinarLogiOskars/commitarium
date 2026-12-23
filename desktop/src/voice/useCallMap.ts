@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { listChats, TOP_LEVEL } from "../api/assistant";
 import { listAttention } from "../api/attention";
+import { getEnvironmentRequest } from "../api/environments";
 import { listFeatures } from "../api/features";
 import { listGroups } from "../api/groups";
 import { listProjects } from "../api/projects";
@@ -41,6 +42,21 @@ export function useCallMap(enabled: boolean, only?: string): { map: CallMap; rel
               .catch(() => [project.id, [] as Feature[]] as const),
           ),
         );
+        const waiting = await Promise.all(
+          (attention?.items ?? [])
+            .filter((item) => item.actionable)
+            .map(async (item) => {
+              // What is approved is said: the packages, and for whom.
+              if (item.kind !== "environment_approval" || !item.environment_request_id) return item;
+              const asked = await getEnvironmentRequest(item.environment_request_id).catch(
+                () => null,
+              );
+              const packages = asked?.system_packages?.join(", ");
+              return packages
+                ? { ...item, detail: `Installs ${packages} for every agent. ${item.detail}` }
+                : item;
+            }),
+        );
         if (stopped) return;
         setMap(
           buildMap(
@@ -48,7 +64,7 @@ export function useCallMap(enabled: boolean, only?: string): { map: CallMap; rel
             groups,
             new Map(lists),
             attention?.running ?? [],
-            (attention?.items ?? []).filter((item) => item.actionable),
+            waiting,
             chats,
             (feature) => ORDER_STATE_LABEL[feature.state],
           ),

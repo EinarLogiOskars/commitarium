@@ -34,6 +34,8 @@ export const LEVELS = "call-levels";
 /** What the picture draws around her (CallMap): told when it changes, not
  * with every word heard. */
 export const MAP = "call-map";
+/** A press from the call's window did not go through: why, in words. */
+export const FAILED = "call-deed-failed";
 /** From the call's window (and its closing) to the main one: "ready",
  * "end", "app", "back", "mute", "standby", "closed", or "open:" and the
  * project to open in the app. */
@@ -57,7 +59,7 @@ export function useCallWindow(
   /** A project was asked for from the call's window. */
   onOpen?: (project: string) => void,
   /** Something was settled from the call's window: done here. */
-  onDeed?: (deed: CallDeed) => void,
+  onDeed?: (deed: CallDeed) => Promise<void>,
 ) {
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
@@ -138,7 +140,12 @@ export function useCallWindow(
       else if (event.payload === "standby") standByNow.current();
       else if (event.payload.startsWith("deed:")) {
         try {
-          deedAsked.current?.(JSON.parse(event.payload.slice("deed:".length)) as CallDeed);
+          const deed = JSON.parse(event.payload.slice("deed:".length)) as CallDeed;
+          void deedAsked.current?.(deed).then(
+            () => emitTo("call", FAILED, "").catch(() => {}),
+            (e: unknown) =>
+              emitTo("call", FAILED, e instanceof Error ? e.message : String(e)).catch(() => {}),
+          );
         } catch {
           // Not a deed this version knows.
         }

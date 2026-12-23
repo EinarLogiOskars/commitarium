@@ -58,7 +58,22 @@ export type WaitHow = "merge" | "approve" | "decline" | "continue" | "again" | "
 export type CallDeed =
   | { do: "wait"; wait: MapWait; how: WaitHow }
   | { do: "card"; id: string; yes: boolean }
-  | { do: "answer"; message: string; question: string; option: number };
+  /** Every open question of one message, answered together: she hears
+   * them in one turn. */
+  | { do: "answers"; message: string; answers: { question: string; option: number }[] };
+
+/** Her cards a plain yes from the call's window does not settle: the app
+ * asks or warns first, or goes somewhere after. */
+export const CARD_IN_APP: ReadonlySet<string> = new Set([
+  "create_app",
+  "plan_project",
+  "create_workspace",
+  "delete_workspace",
+  "set_homelab",
+  "accept_brief",
+  "apply_stack",
+  "start_planning",
+]);
 
 /**
  * The presses that settle a wait, the one to offer first. A wait with none

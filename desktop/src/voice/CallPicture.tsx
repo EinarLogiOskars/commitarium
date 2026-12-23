@@ -141,6 +141,19 @@ function OwnCards({
   onApp?: () => void;
 }) {
   const { busy, error, press } = usePress(onDeed);
+  // Her questions are answered together, so she hears them in one turn:
+  // sent with the pick that answers the last of them.
+  const [picked, setPicked] = useState<Record<string, number>>({});
+  const pick = (question: string, option: number) => {
+    const now = { ...picked, [question]: option };
+    setPicked(now);
+    if (questions.some((each) => now[each.id] === undefined)) return;
+    press("answers", {
+      do: "answers",
+      message: questions[0].message,
+      answers: questions.map((each) => ({ question: each.id, option: now[each.id] })),
+    });
+  };
   return (
     <>
       {asks.map((ask) => (
@@ -178,16 +191,12 @@ function OwnCards({
             {question.options.map((option, index) => (
               <button
                 key={option}
-                className={index === question.suggested ? "primary" : "ghost"}
-                disabled={busy !== null}
-                onClick={() =>
-                  press(question.id, {
-                    do: "answer",
-                    message: question.message,
-                    question: question.id,
-                    option: index,
-                  })
+                className={
+                  (picked[question.id] ?? question.suggested) === index ? "primary" : "ghost"
                 }
+                aria-pressed={picked[question.id] === index}
+                disabled={busy !== null}
+                onClick={() => pick(question.id, index)}
               >
                 {option}
               </button>

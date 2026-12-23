@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { CallPicture } from "./CallPicture";
 import { EMPTY_MAP, type CallMap } from "./callMap";
 import { AWAKE, SAYS } from "./CallBar";
-import { LEVELS, MAP, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
+import { FAILED, LEVELS, MAP, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
 import { heardHerVoice, heardMyVoice } from "./level";
 
 const tell = (what: string) => void emitTo("main", PRESSED, what).catch(() => {});
@@ -21,6 +21,8 @@ export function CallWindow() {
     focus: null,
   });
   const [map, setMap] = useState<CallMap>(EMPTY_MAP);
+  // The press in flight, answered by the main window: done, or why not.
+  const answer = useRef<{ done: () => void; failed: (why: Error) => void } | null>(null);
   useEffect(() => {
     const state = listen<CallShown>(SHOWN, (event) => setShown(event.payload));
     const levels = listen<CallLevels>(LEVELS, ({ payload }) => {
@@ -29,8 +31,14 @@ export function CallWindow() {
     });
     // Listening before asking, so the answer is not missed.
     const maps = listen<CallMap>(MAP, (event) => setMap(event.payload));
-    void Promise.all([state, levels, maps]).then(() => tell("ready"));
+    const failed = listen<string>(FAILED, (event) => {
+      if (event.payload) answer.current?.failed(new Error(event.payload));
+      else answer.current?.done();
+      answer.current = null;
+    });
+    void Promise.all([state, levels, maps, failed]).then(() => tell("ready"));
     return () => {
+      void failed.then((stop) => stop());
       void maps.then((stop) => stop());
       void state.then((stop) => stop());
       void levels.then((stop) => stop());
@@ -46,7 +54,12 @@ export function CallWindow() {
           focus={shown.focus}
           only={shown.only}
           onApp={() => tell("app")}
-          onDeed={(deed) => tell(`deed:${JSON.stringify(deed)}`)}
+          onDeed={(deed) =>
+            new Promise<void>((done, failed) => {
+              answer.current = { done, failed };
+              tell(`deed:${JSON.stringify(deed)}`);
+            })
+          }
           onOpen={shown.only === undefined ? (project) => tell(`open:${project}`) : undefined}
         />
       </div>
