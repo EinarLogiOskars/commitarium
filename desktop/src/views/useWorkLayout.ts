@@ -25,10 +25,12 @@ function readCollapsed() {
 // even that is not enough does it lie over the page. Expanding the rail while
 // the assistant holds it collapsed keeps the rail and sends the assistant
 // over the page, until the assistant closes.
-export function useWorkLayout(hasRail: boolean) {
+// A rail that folds away whole (`away`: the chat shell's and the short one)
+// keeps its own choice; an app's rail collapses to a strip, remembered here.
+export function useWorkLayout(hasRail: boolean, away?: { hidden: boolean; toggle: () => void }) {
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const [userCollapsed, setUserCollapsed] = useState(readCollapsed);
+  const [stripCollapsed, setStripCollapsed] = useState(readCollapsed);
   const [railKept, setRailKept] = useState(false);
 
   useEffect(() => {
@@ -38,8 +40,9 @@ export function useWorkLayout(hasRail: boolean) {
   }, []);
 
   const width = assistantWidth(windowWidth);
+  const userCollapsed = away ? away.hidden : stripCollapsed;
   const rail = hasRail ? RAIL : 0;
-  const collapsedRail = hasRail ? RAIL_COLLAPSED : 0;
+  const collapsedRail = hasRail && !away ? RAIL_COLLAPSED : 0;
   let railCollapsed = userCollapsed;
   let docked = false;
   if (assistantOpen) {
@@ -55,14 +58,15 @@ export function useWorkLayout(hasRail: boolean) {
     if (railCollapsed) {
       // The assistant may be what holds it collapsed.
       if (assistantOpen) setRailKept(true);
-      save(false);
+      if (userCollapsed) save(false);
     } else {
       setRailKept(false);
       save(true);
     }
   };
   const save = (collapsed: boolean) => {
-    setUserCollapsed(collapsed);
+    if (away) return away.toggle();
+    setStripCollapsed(collapsed);
     try {
       localStorage.setItem(RAIL_KEY, collapsed ? "1" : "0");
     } catch {

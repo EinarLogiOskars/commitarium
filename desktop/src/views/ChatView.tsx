@@ -202,6 +202,7 @@ export function ChatView({
   onCapturingChange,
   screenshot = false,
   chips,
+  deaf = false,
   actions,
   onScreen = true,
   work,
@@ -260,6 +261,9 @@ export function ChatView({
   onScreen?: boolean;
   /** A page's header: what goes before the mode, and the buttons at its end. */
   chips?: ReactNode;
+  /** Another chat is the one on screen: requests to open the assistant
+   * with a draft or a question are for that one. */
+  deaf?: boolean;
   actions?: ReactNode;
   /** The work running and waiting on the user, for live work order cards. */
   work?: WorkSignals;
@@ -598,8 +602,9 @@ export function ChatView({
   }, [scope, focusOn]);
 
   useEffect(() => {
-    // The call's holder shows no chat: the chat on screen answers.
-    if (holder) return;
+    // The call's holder shows no chat: the chat on screen answers. So does
+    // Mayka's drawer, over a chat that lies under Apps or Marketplace.
+    if (holder || deaf) return;
     const openWith = (event: Event) => {
       const detail = (
         event as CustomEvent<{
@@ -624,7 +629,7 @@ export function ChatView({
     };
     window.addEventListener(OPEN_ASSISTANT, openWith);
     return () => window.removeEventListener(OPEN_ASSISTANT, openWith);
-  }, [onOpenChange, scope, focusOn, holder]);
+  }, [onOpenChange, scope, focusOn, holder, deaf]);
 
   useEffect(() => {
     const composer = composerRef.current;
@@ -1373,7 +1378,14 @@ export function ChatView({
   const header =
     page && phone ? (
       <>
-        {titleSlot && createPortal(conversation?.title || title, titleSlot)}
+        {titleSlot &&
+          createPortal(
+            <>
+              {projectName && <span className="phonebar__project">{projectName}</span>}
+              <span className="phonebar__chat">{conversation?.title || title}</span>
+            </>,
+            titleSlot,
+          )}
         <header className="chat-view__head chat-view__head--phone">
           {actions}
           {/* The line under the composer holds Notes; open, the composer is gone. */}
@@ -1386,9 +1398,12 @@ export function ChatView({
       </>
     ) : page ? (
       <header className="chat-view__head">
-        <h1 className="chat-view__title" title={conversation?.title || title}>
-          {conversation?.title || title}
-        </h1>
+        <div className="chat-view__names">
+          {projectName && <span className="chat-view__project">{projectName}</span>}
+          <h1 className="chat-view__title" title={conversation?.title || title}>
+            {conversation?.title || title}
+          </h1>
+        </div>
         {chips}
         {meta}
         <span className="chat-view__spacer" />

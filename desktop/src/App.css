@@ -542,6 +542,14 @@ progress {
   display: flex;
   flex-direction: column;
 }
+/* Holds the page beside the short rail, and the rail's handle on its edge. */
+.main-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
 .main__inner {
   max-width: 1200px;
   width: 100%;
@@ -6802,12 +6810,20 @@ select:focus {
 }
 .chat-side__areas {
   display: flex;
-  gap: 4px;
-  padding: 0 4px 8px;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
 }
-.chat-side__areas .ghost {
-  padding: 3px 8px;
-  font-size: var(--text-sm);
+/* Where the rail lists nothing, its foot still sits at the bottom. */
+.chat-side__gap {
+  flex: 1;
+}
+/* Apps and Marketplace in the shell's middle, clear of Mayka's button. */
+.dev-shell__page.dev-shell__page--area {
+  padding: 24px 68px 24px 28px;
+}
+.shell--docked .dev-shell__page.dev-shell__page--area {
+  padding-right: 28px;
 }
 .chat-side__item {
   display: flex;
@@ -7392,9 +7408,24 @@ button.shell-agent:hover {
   padding: 12px 24px;
   border-bottom: 1px solid var(--border);
 }
+/* The project's name, small, over the chat's title. */
+.chat-view__names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 40%;
+}
+.chat-view__project {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .chat-view__title {
   margin: 0;
-  max-width: 40%;
   font-size: var(--text-md);
   font-weight: 600;
   overflow: hidden;
@@ -8428,11 +8459,24 @@ button.shell-agent:hover {
 .phonebar__title {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+  font-weight: 600;
+  text-align: center;
+}
+.phonebar__title > * {
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: 600;
-  text-align: center;
+}
+/* The chat's project, small over its title. */
+.phonebar__project {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
 }
 /* The chat's header keeps only its actions (Make it a project). */
 .chat-view__head--phone:empty {

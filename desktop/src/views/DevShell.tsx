@@ -1,4 +1,3 @@
-import { CallButton } from "../voice/CallButton";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { connectedServer } from "../connection";
 import { createPortal } from "react-dom";
@@ -53,6 +52,8 @@ import {
 import { RECENT_PROJECTS, later, sidebarProjects } from "./sidebarProjects";
 import { LooseAgentsCard, ProjectCards } from "./ProjectCards";
 import { OutputsCard } from "./Outputs";
+import { RailFoot } from "./RailFoot";
+import { RailHandle } from "./RailHandle";
 import { useRail } from "./useRail";
 import { OUTPUT_PANEL } from "../api/outputs";
 import { Projects } from "./Projects";
@@ -74,7 +75,6 @@ const selectedKey = () => `commitarium.chats.selected:${connectedServer() ?? "lo
 const EXPANDED_KEY = "commitarium.chats.expanded";
 const ALL_PROJECTS_KEY = "commitarium.chats.allProjects";
 const ORDERS_HIDDEN_KEY = "commitarium.chats.ordersHidden";
-const SYSTEM_OPEN_KEY = "commitarium.chats.systemOpen";
 /** Workspaces whose projects are unfolded under their chats. */
 const MEMBERS_OPEN_KEY = "commitarium.chats.membersOpen";
 const POLL_MS = 10_000;
@@ -101,11 +101,9 @@ function readSelection(): Selection {
 }
 
 const PINNED_KEY = "commitarium.projects.pinned";
-const SIDEBAR_HIDDEN_KEY = "commitarium.shell.sidebarHidden";
 const CARDS_HIDDEN_KEY = "commitarium.shell.cardsHidden";
-// The window widths below which the rails fold: the sidebar first, as the
-// cards hold the project's context while the user works in a chat.
-const SIDEBAR_FOLDS_BELOW = 1200;
+// The cards fold below this width; the sidebar folds first, as the cards
+// hold the project's context while the user works in a chat.
 const CARDS_FOLD_BELOW = 900;
 const MIN_SEARCH = 2;
 const SEARCH_DELAY_MS = 250;
@@ -149,6 +147,9 @@ export function DevShell({
   onChatShown,
   onForeground,
   areaNav,
+  areaPage = null,
+  sidebar,
+  onLeaveArea,
   systemNav,
   drawerSlot = null,
   drawerOpen = false,
@@ -176,6 +177,12 @@ export function DevShell({
   onForeground: (featureId: string | null) => void;
   /** The way to the Apps and Marketplace areas. */
   areaNav: ReactNode;
+  /** Apps or Marketplace, shown in the middle over the chat (a computer). */
+  /** The left rail's fold, shared with the rest of the app. */
+  sidebar: { hidden: boolean; toggle: () => void };
+  areaPage?: ReactNode;
+  /** A chat, project or page of the shell's own was chosen over that area. */
+  onLeaveArea?: () => void;
   /** The app's own controls: Inbox, Settings, the coordinator's status. */
   systemNav: ReactNode;
   /** On a phone, the app's sidebar, where the chats and projects go. */
@@ -210,17 +217,14 @@ export function DevShell({
     readExpanded(ORDERS_HIDDEN_KEY),
   );
   const [ordersAll, setOrdersAll] = useState<Set<string>>(() => new Set());
-  // The app's own controls fold away under the sidebar's lists.
-  const [systemOpen, setSystemOpen] = useState(() => {
-    try {
-      return localStorage.getItem(SYSTEM_OPEN_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
   const waitingForUser = attention.items.filter((i) => i.actionable).length;
   const read = useRef<Record<string, string>>({});
   const [showProjects, setShowProjects] = useState(false);
+  const inArea = areaPage !== null;
+  const inAreaNow = useRef(inArea);
+  inAreaNow.current = inArea;
+  const leaveArea = useRef(onLeaveArea);
+  leaveArea.current = onLeaveArea;
   const [allProjects, setAllProjects] = useState(() => {
     try {
       return localStorage.getItem(ALL_PROJECTS_KEY) === "true";
@@ -230,7 +234,6 @@ export function DevShell({
   });
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const sidebar = useRail(SIDEBAR_HIDDEN_KEY, SIDEBAR_FOLDS_BELOW);
   const cardRail = useRail(CARDS_HIDDEN_KEY, CARDS_FOLD_BELOW);
   // While a file is open beside the chat the cards fold, unless the user
   // brings them back; the choice lasts until the file closes.
@@ -349,12 +352,19 @@ export function DevShell({
     setError(null);
     remember(selectedKey(), next);
   }, []);
+  // One project is open in the sidebar at a time: opening one closes the
+  // others. Workspaces open and close on their own.
   const expand = useCallback((id: string, open = true) => {
     setExpanded((current) => {
-      if (current.has(id) === open) return current;
-      const next = new Set(current);
+      // Told by the id, as a project just made is not in the list yet.
+      const next = new Set(
+        open && !isGroupScope(id)
+          ? [...current].filter((other) => other === id || isGroupScope(other))
+          : current,
+      );
       if (open) next.add(id);
       else next.delete(id);
+      if (next.size === current.size && [...next].every((one) => current.has(one))) return current;
       remember(EXPANDED_KEY, [...next]);
       return next;
     });
@@ -417,6 +427,8 @@ export function DevShell({
     const backToChat = (event: Event) => {
       const asked = (event as CustomEvent<{ draft?: string; focus?: unknown; show?: boolean }>)
         .detail;
+      // Over Apps or Marketplace the request is for Mayka's drawer there.
+      if (inAreaNow.current) return;
       if (asked?.draft || asked?.focus || asked?.show) setPage(null);
     };
     window.addEventListener(OPEN_PROJECT, planProject);
@@ -512,6 +524,9 @@ export function DevShell({
     };
   }, [loadProjects, loadChats]);
 
+  // A selection the shell changed by itself, which leaves Apps or
+  // Marketplace on screen.
+  const unasked = useRef(false);
   // A project that is gone leaves its chats for the loose ones; one just
   // created waits for the list to catch up.
   useEffect(() => {
@@ -521,6 +536,7 @@ export function DevShell({
       if (groups.some((g) => g.id === selection.scope)) {
         if (created.current === selection.scope) created.current = null;
       } else if (created.current !== selection.scope) {
+        unasked.current = true;
         select({ scope: TOP });
       }
       return;
@@ -528,6 +544,7 @@ export function DevShell({
     if (projects.some((p) => p.id === selection.scope)) {
       if (created.current === selection.scope) created.current = null;
     } else if (created.current !== selection.scope) {
+      unasked.current = true;
       select({ scope: TOP });
     }
   }, [projects, groups, selection.scope, select]);
@@ -562,7 +579,7 @@ export function DevShell({
   );
   const currentChat = selection.chat ?? shownChat ?? undefined;
   const chatShown =
-    !page && !showProjects && currentChat ? `${selection.scope}/${currentChat}` : null;
+    !page && !showProjects && !inArea && currentChat ? `${selection.scope}/${currentChat}` : null;
   useEffect(() => {
     onChatShown(chatShown);
     return () => onChatShown(null);
@@ -578,6 +595,19 @@ export function DevShell({
     [scope],
   );
   const pageOpen = !!shownPage && !showProjects;
+  // Whatever of the shell's own is chosen takes the place of Apps or
+  // Marketplace: a chat, a project, a work order, the project list.
+  const chosen = useRef({ selection, page, showProjects });
+  useEffect(() => {
+    const was = chosen.current;
+    chosen.current = { selection, page, showProjects };
+    const byItself = unasked.current;
+    unasked.current = false;
+    if (byItself) return;
+    if (was.selection !== selection || was.page !== page || was.showProjects !== showProjects) {
+      leaveArea.current?.();
+    }
+  }, [selection, page, showProjects]);
   const project = inGroup ? undefined : projects?.find((p) => p.id === selection.scope);
   const membersOf = (id: string) => (projects ?? []).filter((p) => p.group_id === id);
   const projectName = (id: string) => projects?.find((p) => p.id === id)?.name;
@@ -625,9 +655,12 @@ export function DevShell({
   useEffect(() => {
     const pending = chatOn.current;
     if (!pending || selection.scope !== TOP || selection.chat !== pending.chat) return;
+    // Once the new chat is the one on screen: over Apps or Marketplace
+    // Mayka's drawer would answer as well.
+    if (inArea) return;
     chatOn.current = null;
     openAssistantOn(pending.focus, pending.send, TOP);
-  }, [selection]);
+  }, [selection, inArea]);
 
   // The chat moves into a new project as its first chat (D2's route).
   const makeProject = async (chat = currentChat) => {
@@ -895,6 +928,7 @@ export function DevShell({
         }`}
         onClick={() => {
           select({ scope: chat.scope, chat: chat.id });
+          leaveArea.current?.();
           if (phone) onCloseDrawer?.();
         }}
         {...rowMenu(() => chatMenu(chat))}
@@ -1125,14 +1159,15 @@ export function DevShell({
             selection.scope === p.id && !open ? "chat-side__item--on" : ""
           }`}
           onClick={() => {
-            const opening = !expanded.has(p.id);
-            expand(p.id, opening);
-            // Opening a project opens its top chat, unless one of
-            // its chats is already on screen.
-            if (opening && selection.scope !== p.id) {
+            // One project is open at a time: this one opens, with its top
+            // chat, and the one open before it closes.
+            expand(p.id);
+            if (selection.scope !== p.id) {
               const top = chats[p.id]?.[0];
               select(top ? { scope: p.id, chat: top.id } : { scope: p.id });
             }
+            leaveArea.current?.();
+            if (phone) onCloseDrawer?.();
           }}
           aria-expanded={open}
           {...rowMenu(() => projectMenu(p))}
@@ -1204,6 +1239,7 @@ export function DevShell({
               const top = groupChats[0];
               select(top ? { scope: g.id, chat: top.id } : { scope: g.id });
             }
+            if (opening) leaveArea.current?.();
           }}
           aria-expanded={open}
           {...rowMenu(() => groupMenu(g))}
@@ -1330,6 +1366,7 @@ export function DevShell({
             onClick={() => {
               setPage(null);
               setShowProjects(true);
+              leaveArea.current?.();
             }}
             title="All projects, with New project and Import"
           >
@@ -1393,25 +1430,7 @@ export function DevShell({
           </div>
           <div className="chat-side__areas">{areaNav}</div>
           {sideLists}
-          <div className="chat-side__foot">
-            {/* Folded away with the rest when those are shown. */}
-            {!systemOpen && <CallButton className="chat-side__item chat-side__item--quiet" />}
-            <button
-              className="chat-side__item chat-side__item--quiet chat-side__foot-toggle"
-              onClick={() => {
-                setSystemOpen(!systemOpen);
-                remember(SYSTEM_OPEN_KEY, !systemOpen);
-              }}
-              aria-expanded={systemOpen}
-            >
-              <span className="chat-side__name">Inbox and settings</span>
-              {!systemOpen && waitingForUser > 0 && (
-                <span className="topbar__badge">{waitingForUser}</span>
-              )}
-              <Chevron open={systemOpen} />
-            </button>
-            {systemOpen && systemNav}
-          </div>
+          <RailFoot systemNav={systemNav} waiting={waitingForUser} />
         </nav>
       )}
 
@@ -1424,13 +1443,16 @@ export function DevShell({
             onToggle={sidebar.toggle}
           />
         )}
-        <RailHandle
-          side="right"
-          name="project cards"
-          hidden={cards.hidden}
-          onToggle={cards.toggle}
-        />
-        {showProjects && (
+        {!inArea && (
+          <RailHandle
+            side="right"
+            name="project cards"
+            hidden={cards.hidden}
+            onToggle={cards.toggle}
+          />
+        )}
+        {inArea && <div className="dev-shell__page dev-shell__page--area">{areaPage}</div>}
+        {showProjects && !inArea && (
           <div className="dev-shell__page">
             <button className="ghost" onClick={() => setShowProjects(false)}>
               ← Back to chat
@@ -1449,7 +1471,7 @@ export function DevShell({
             />
           </div>
         )}
-        {inGroup && group && shownPage?.mode === "settings" && !showProjects && (
+        {inGroup && group && shownPage?.mode === "settings" && !showProjects && !inArea && (
           <div className="dev-shell__page">
             <button className="ghost dev-shell__back" onClick={() => setPage(null)}>
               ← Back to chat
@@ -1475,7 +1497,7 @@ export function DevShell({
           <ProjectCentre
             key={selection.scope}
             projectId={selection.scope}
-            page={showProjects ? null : shownPage}
+            page={showProjects || inArea ? null : shownPage}
             setPage={setScopePage}
             attention={attention.items}
             onForeground={onForeground}
@@ -1485,9 +1507,10 @@ export function DevShell({
         {/* The chat stays mounted under the project list and the project's
             pages, so a project created there can open its chat on a started
             message, and coming back finds the chat as it was. */}
-        <div className="dev-shell__chat" hidden={showProjects || pageOpen}>
+        <div className="dev-shell__chat" hidden={showProjects || pageOpen || inArea}>
           <ChatView
-            onScreen={!(showProjects || pageOpen)}
+            onScreen={!(showProjects || pageOpen || inArea)}
+            deaf={inArea}
             scope={selection.scope}
             chat={selection.chat}
             title={chatTitle || "New chat"}
@@ -1526,9 +1549,8 @@ export function DevShell({
                   <WorkspaceIcon />
                   {group?.name ?? "…"}
                 </span>
-              ) : (
-                <span className="pill chat-view__chip">{project?.name ?? "…"}</span>
-              )
+              ) : null
+              // A project's name stands over the chat's title instead.
             }
             actions={
               <>
@@ -1550,7 +1572,7 @@ export function DevShell({
 
       <aside
         ref={cardsSwipe}
-        className={`dev-shell__cards ${cards.hidden ? "dev-shell__cards--folded" : ""}`}
+        className={`dev-shell__cards ${cards.hidden || inArea ? "dev-shell__cards--folded" : ""}`}
         aria-label={loose ? "No project yet" : inGroup ? "Workspace" : "Project"}
       >
         {loose ? (
@@ -1802,43 +1824,6 @@ function PlusIcon() {
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
       <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
-  );
-}
-
-/** Folds a rail away: a small handle on its edge, there open or closed. */
-function RailHandle({
-  side,
-  name,
-  hidden,
-  onToggle,
-}: {
-  side: "left" | "right";
-  name: string;
-  hidden: boolean;
-  onToggle: () => void;
-}) {
-  const label = `${hidden ? "Show" : "Hide"} the ${name}`;
-  // The chevron points the way the rail will move.
-  const towardsLeft = side === "left" ? !hidden : hidden;
-  return (
-    <button
-      className={`rail-handle rail-handle--${side}`}
-      onClick={onToggle}
-      aria-expanded={!hidden}
-      aria-label={label}
-      title={label}
-    >
-      <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden>
-        <path
-          d={towardsLeft ? "M6 2 2 6l4 4" : "M2 2l4 4-4 4"}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </button>
   );
 }
 
