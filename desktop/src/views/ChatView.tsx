@@ -1398,9 +1398,12 @@ export function ChatView({
       </>
     ) : page ? (
       <header className="chat-view__head">
-        <h1 className="chat-view__title" title={conversation?.title || title}>
-          {conversation?.title || title}
-        </h1>
+        <div className="chat-view__names">
+          {projectName && <span className="chat-view__project">{projectName}</span>}
+          <h1 className="chat-view__title" title={conversation?.title || title}>
+            {conversation?.title || title}
+          </h1>
+        </div>
         {chips}
         {meta}
         <span className="chat-view__spacer" />

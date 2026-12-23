@@ -53,6 +53,7 @@ import {
 import { RECENT_PROJECTS, later, sidebarProjects } from "./sidebarProjects";
 import { LooseAgentsCard, ProjectCards } from "./ProjectCards";
 import { OutputsCard } from "./Outputs";
+import { RailHandle } from "./RailHandle";
 import { useRail } from "./useRail";
 import { OUTPUT_PANEL } from "../api/outputs";
 import { Projects } from "./Projects";
@@ -101,11 +102,9 @@ function readSelection(): Selection {
 }
 
 const PINNED_KEY = "commitarium.projects.pinned";
-const SIDEBAR_HIDDEN_KEY = "commitarium.shell.sidebarHidden";
 const CARDS_HIDDEN_KEY = "commitarium.shell.cardsHidden";
-// The window widths below which the rails fold: the sidebar first, as the
-// cards hold the project's context while the user works in a chat.
-const SIDEBAR_FOLDS_BELOW = 1200;
+// The cards fold below this width; the sidebar folds first, as the cards
+// hold the project's context while the user works in a chat.
 const CARDS_FOLD_BELOW = 900;
 const MIN_SEARCH = 2;
 const SEARCH_DELAY_MS = 250;
@@ -150,6 +149,7 @@ export function DevShell({
   onForeground,
   areaNav,
   areaPage = null,
+  sidebar,
   onLeaveArea,
   systemNav,
   drawerSlot = null,
@@ -179,6 +179,8 @@ export function DevShell({
   /** The way to the Apps and Marketplace areas. */
   areaNav: ReactNode;
   /** Apps or Marketplace, shown in the middle over the chat (a computer). */
+  /** The left rail's fold, shared with the rest of the app. */
+  sidebar: { hidden: boolean; toggle: () => void };
   areaPage?: ReactNode;
   /** A chat, project or page of the shell's own was chosen over that area. */
   onLeaveArea?: () => void;
@@ -241,7 +243,6 @@ export function DevShell({
   });
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const sidebar = useRail(SIDEBAR_HIDDEN_KEY, SIDEBAR_FOLDS_BELOW);
   const cardRail = useRail(CARDS_HIDDEN_KEY, CARDS_FOLD_BELOW);
   // While a file is open beside the chat the cards fold, unless the user
   // brings them back; the choice lasts until the file closes.
@@ -1569,9 +1570,8 @@ export function DevShell({
                   <WorkspaceIcon />
                   {group?.name ?? "…"}
                 </span>
-              ) : (
-                <span className="pill chat-view__chip">{project?.name ?? "…"}</span>
-              )
+              ) : null
+              // A project's name stands over the chat's title instead.
             }
             actions={
               <>
@@ -1845,43 +1845,6 @@ function PlusIcon() {
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
       <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
-  );
-}
-
-/** Folds a rail away: a small handle on its edge, there open or closed. */
-function RailHandle({
-  side,
-  name,
-  hidden,
-  onToggle,
-}: {
-  side: "left" | "right";
-  name: string;
-  hidden: boolean;
-  onToggle: () => void;
-}) {
-  const label = `${hidden ? "Show" : "Hide"} the ${name}`;
-  // The chevron points the way the rail will move.
-  const towardsLeft = side === "left" ? !hidden : hidden;
-  return (
-    <button
-      className={`rail-handle rail-handle--${side}`}
-      onClick={onToggle}
-      aria-expanded={!hidden}
-      aria-label={label}
-      title={label}
-    >
-      <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden>
-        <path
-          d={towardsLeft ? "M6 2 2 6l4 4" : "M2 2l4 4-4 4"}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </button>
   );
 }
 

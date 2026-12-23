@@ -24,6 +24,8 @@ import { ExitConfirm } from "./views/ExitConfirm";
 import { Inbox } from "./views/Inbox";
 import { AssistantDrawer, OPEN_PROJECT } from "./views/AssistantDrawer";
 import { useWorkLayout } from "./views/useWorkLayout";
+import { RailHandle } from "./views/RailHandle";
+import { SIDEBAR_FOLDS_BELOW, SIDEBAR_HIDDEN_KEY, useRail } from "./views/useRail";
 import { AutopilotBanner, LaunchBanner } from "./views/AutopilotBanner";
 import { AppsView } from "./views/AppsView";
 import { MarketplaceView } from "./views/MarketplaceView";
@@ -125,8 +127,6 @@ function App() {
   const [foreground, setForeground] = useState<string | null>(null);
   // How the rail and the open assistant share the window.
   const phone = usePhone();
-  // A computer always has a rail beside the page now.
-  const layout = useWorkLayout(projectId !== null || !phone);
   const keyboardUp = useKeyboardUp(phone);
   // Outside a project: the Apps area (the default way in, APPS_PLAN.md) or
   // the project list; the last one chosen is remembered.
@@ -134,6 +134,14 @@ function App() {
   // Developer mode shows the projects, the audit viewer, and the system's
   // status; without it Commitarium is the apps (the default for people).
   const [devMode, setDevModeState] = useState(() => readFlag(DEV_MODE_KEY));
+  // The left rail folds away the same in every mode; only an app's own rail,
+  // outside Developer mode, collapses to a strip instead.
+  const sidebar = useRail(SIDEBAR_HIDDEN_KEY, SIDEBAR_FOLDS_BELOW);
+  // A computer always has a rail beside the page now.
+  const layout = useWorkLayout(
+    projectId !== null || !phone,
+    devMode || projectId === null ? sidebar : undefined,
+  );
   const setDevMode = (on: boolean) => {
     setDevModeState(on);
     if (!on) setProjectId(null);
@@ -440,6 +448,8 @@ function App() {
   const areaShown = chatShell && !phone && area !== "projects";
   // Mayka's drawer, where no chat of the shell's own is on screen.
   const drawerHere = !chatShell || areaShown;
+  // Her open drawer may fold the rail to dock beside the page.
+  const rail = drawerHere ? { hidden: layout.railCollapsed, toggle: layout.toggleRail } : sidebar;
   const areaPage =
     area === "marketplace" ? (
       <MarketplaceView reachable={reachable} />
@@ -849,6 +859,7 @@ function App() {
                 {AREA_LABELS[value]}
               </button>
             ))}
+            sidebar={rail}
             areaPage={areaShown ? <div className="main__inner">{areaPage}</div> : null}
             onLeaveArea={areaShown ? () => setArea("projects") : undefined}
             systemNav={systemNav}
@@ -881,7 +892,10 @@ function App() {
         ) : (
           <>
             {!phone && (
-              <nav className="chat-side" aria-label="Commitarium">
+              <nav
+                className={`chat-side ${rail.hidden ? "chat-side--folded" : ""}`}
+                aria-label="Commitarium"
+              >
                 <div className="chat-side__brand">
                   <BrandMark size={16} />
                   <span>Commitarium</span>
@@ -903,9 +917,19 @@ function App() {
                 <div className="chat-side__foot">{systemNav}</div>
               </nav>
             )}
-            <main className="main">
-              <div className="main__inner">{areaPage}</div>
-            </main>
+            <div className="main-frame">
+              {!phone && (
+                <RailHandle
+                  side="left"
+                  name="sidebar"
+                  hidden={rail.hidden}
+                  onToggle={rail.toggle}
+                />
+              )}
+              <main className="main">
+                <div className="main__inner">{areaPage}</div>
+              </main>
+            </div>
           </>
         )}
       </div>

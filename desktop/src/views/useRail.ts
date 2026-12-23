@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 
+/** The left rail's fold, one choice for every mode of the app. */
+export const SIDEBAR_HIDDEN_KEY = "commitarium.shell.sidebarHidden";
+export const SIDEBAR_FOLDS_BELOW = 1200;
+
 function readHidden(key: string): boolean {
   try {
     return localStorage.getItem(key) === "true";

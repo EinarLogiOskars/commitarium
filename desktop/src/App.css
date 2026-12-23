@@ -542,6 +542,14 @@ progress {
   display: flex;
   flex-direction: column;
 }
+/* Holds the page beside the short rail, and the rail's handle on its edge. */
+.main-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
 .main__inner {
   max-width: 1200px;
   width: 100%;
@@ -7407,9 +7415,24 @@ button.shell-agent:hover {
   padding: 12px 24px;
   border-bottom: 1px solid var(--border);
 }
+/* The project's name, small, over the chat's title. */
+.chat-view__names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 40%;
+}
+.chat-view__project {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .chat-view__title {
   margin: 0;
-  max-width: 40%;
   font-size: var(--text-md);
   font-weight: 600;
   overflow: hidden;
