@@ -1019,7 +1019,8 @@ export function ChatView({
   // Her cards that wait for a yes, by the project each acts on: that
   // project is amber in the picture, and its card can be settled there.
   const proposed = (conversation?.actions ?? []).filter(
-    (action) => action.status === "proposed" && !action.queued,
+    // Not one she takes herself: the chat gives that no card either.
+    (action) => action.status === "proposed" && !action.queued && !appliesItself(action),
   );
   const askedIn = (action: AssistantAction) => action.project_id || (inProject ? scope : "");
   const asked = [...new Set(proposed.map(askedIn).filter(Boolean))].sort().join(" ");
@@ -1530,7 +1531,9 @@ export function ChatView({
       only={inProject ? scope : undefined}
       onOpenProject={inProject ? undefined : openFromCall}
       decisionFor={(project) => {
-        const card = proposed.find((action) => askedIn(action) === project);
+        // The live one, where a newer proposal of hers replaced an older.
+        const here = proposed.filter((action) => askedIn(action) === project);
+        const card = here.find((action) => !held.get(action.id)) ?? here[0];
         return card ? renderAction(card) : null;
       }}
       waiting={waitingForUser}
