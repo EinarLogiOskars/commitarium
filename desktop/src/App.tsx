@@ -812,7 +812,7 @@ function App() {
           scope={TOP_LEVEL}
           chat={MAYKA_CHAT}
           title="Mayka"
-          standing={{ viewing: projectId }}
+          standing={{ viewing: drawerProject }}
         />
       )}
       {drawerHere && (

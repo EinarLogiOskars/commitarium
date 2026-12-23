@@ -363,14 +363,12 @@ export function DevShell({
   }, []);
   // One project is open in the sidebar at a time: opening one closes the
   // others. Workspaces open and close on their own.
-  const projectLines = useRef<Set<string>>(new Set());
-  projectLines.current = new Set((projects ?? []).map((p) => p.id));
   const expand = useCallback((id: string, open = true) => {
     setExpanded((current) => {
-      const isProject = projectLines.current.has(id);
+      // Told by the id, as a project just made is not in the list yet.
       const next = new Set(
-        open && isProject
-          ? [...current].filter((other) => other === id || !projectLines.current.has(other))
+        open && !isGroupScope(id)
+          ? [...current].filter((other) => other === id || isGroupScope(other))
           : current,
       );
       if (open) next.add(id);
@@ -535,6 +533,9 @@ export function DevShell({
     };
   }, [loadProjects, loadChats]);
 
+  // A selection the shell changed by itself, which leaves Apps or
+  // Marketplace on screen.
+  const unasked = useRef(false);
   // A project that is gone leaves its chats for the loose ones; one just
   // created waits for the list to catch up.
   useEffect(() => {
@@ -544,6 +545,7 @@ export function DevShell({
       if (groups.some((g) => g.id === selection.scope)) {
         if (created.current === selection.scope) created.current = null;
       } else if (created.current !== selection.scope) {
+        unasked.current = true;
         select({ scope: TOP });
       }
       return;
@@ -551,6 +553,7 @@ export function DevShell({
     if (projects.some((p) => p.id === selection.scope)) {
       if (created.current === selection.scope) created.current = null;
     } else if (created.current !== selection.scope) {
+      unasked.current = true;
       select({ scope: TOP });
     }
   }, [projects, groups, selection.scope, select]);
@@ -607,6 +610,9 @@ export function DevShell({
   useEffect(() => {
     const was = chosen.current;
     chosen.current = { selection, page, showProjects };
+    const byItself = unasked.current;
+    unasked.current = false;
+    if (byItself) return;
     if (was.selection !== selection || was.page !== page || was.showProjects !== showProjects) {
       leaveArea.current?.();
     }
