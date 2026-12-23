@@ -24,6 +24,7 @@ import { ExitConfirm } from "./views/ExitConfirm";
 import { Inbox } from "./views/Inbox";
 import { AssistantDrawer, OPEN_PROJECT } from "./views/AssistantDrawer";
 import { useWorkLayout } from "./views/useWorkLayout";
+import { RailFoot } from "./views/RailFoot";
 import { RailHandle } from "./views/RailHandle";
 import { SIDEBAR_FOLDS_BELOW, SIDEBAR_HIDDEN_KEY, useRail } from "./views/useRail";
 import { AutopilotBanner, LaunchBanner } from "./views/AutopilotBanner";
@@ -470,6 +471,25 @@ function App() {
     ) : (
       <Projects reachable={reachable} onSelect={setProjectId} />
     );
+  // Apps and Marketplace, the first rows of the rail in every mode.
+  const areaRows = (["apps", "marketplace"] as const).map((value) => {
+    const on = (!chatShell || areaShown) && area === value;
+    return (
+      <button
+        key={value}
+        className={`chat-side__item ${on ? "chat-side__item--on" : ""}`}
+        aria-current={on ? "page" : undefined}
+        onClick={() => {
+          // On a phone the area is a screen of its own, outside the chat
+          // shell; on a computer the chat stays under it.
+          if (phone && chatShell) setProjectId(null);
+          setArea(value);
+        }}
+      >
+        <span className="chat-side__name">{AREA_LABELS[value]}</span>
+      </button>
+    );
+  });
   // Over Apps and Marketplace it is her own chat, whatever chat lies under.
   const drawerProject = areaShown ? null : projectId;
   // On a phone the areas are bottom tabs, Mayka is a tab of her own, and the
@@ -844,21 +864,7 @@ function App() {
             onChatOpened={clearChatTarget}
             onChatShown={setChatShown}
             onForeground={setForeground}
-            areaNav={(["apps", "marketplace"] as const).map((value) => (
-              <button
-                key={value}
-                className={`ghost ${areaShown && area === value ? "chat-side__area--on" : ""}`}
-                aria-current={areaShown && area === value ? "page" : undefined}
-                onClick={() => {
-                  // On a phone the area is a screen of its own, outside
-                  // this shell; on a computer the chat stays under it.
-                  if (phone) setProjectId(null);
-                  setArea(value);
-                }}
-              >
-                {AREA_LABELS[value]}
-              </button>
-            ))}
+            areaNav={areaRows}
             sidebar={rail}
             areaPage={areaShown ? <div className="main__inner">{areaPage}</div> : null}
             onLeaveArea={areaShown ? () => setArea("projects") : undefined}
@@ -903,18 +909,9 @@ function App() {
                 <div className="chat-side__place">
                   <PlaceSwitch />
                 </div>
-                {(["apps", "marketplace"] as const).map((value) => (
-                  <button
-                    key={value}
-                    className={`chat-side__item ${area === value ? "chat-side__item--on" : ""}`}
-                    aria-current={area === value ? "page" : undefined}
-                    onClick={() => setArea(value)}
-                  >
-                    <span className="chat-side__name">{AREA_LABELS[value]}</span>
-                  </button>
-                ))}
+                <div className="chat-side__areas">{areaRows}</div>
                 <span className="chat-side__gap" />
-                <div className="chat-side__foot">{systemNav}</div>
+                <RailFoot systemNav={systemNav} waiting={attention.actionable.length} />
               </nav>
             )}
             <div className="main-frame">

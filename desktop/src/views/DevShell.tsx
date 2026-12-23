@@ -1,4 +1,3 @@
-import { CallButton } from "../voice/CallButton";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { connectedServer } from "../connection";
 import { createPortal } from "react-dom";
@@ -53,6 +52,7 @@ import {
 import { RECENT_PROJECTS, later, sidebarProjects } from "./sidebarProjects";
 import { LooseAgentsCard, ProjectCards } from "./ProjectCards";
 import { OutputsCard } from "./Outputs";
+import { RailFoot } from "./RailFoot";
 import { RailHandle } from "./RailHandle";
 import { useRail } from "./useRail";
 import { OUTPUT_PANEL } from "../api/outputs";
@@ -75,7 +75,6 @@ const selectedKey = () => `commitarium.chats.selected:${connectedServer() ?? "lo
 const EXPANDED_KEY = "commitarium.chats.expanded";
 const ALL_PROJECTS_KEY = "commitarium.chats.allProjects";
 const ORDERS_HIDDEN_KEY = "commitarium.chats.ordersHidden";
-const SYSTEM_OPEN_KEY = "commitarium.chats.systemOpen";
 /** Workspaces whose projects are unfolded under their chats. */
 const MEMBERS_OPEN_KEY = "commitarium.chats.membersOpen";
 const POLL_MS = 10_000;
@@ -218,14 +217,6 @@ export function DevShell({
     readExpanded(ORDERS_HIDDEN_KEY),
   );
   const [ordersAll, setOrdersAll] = useState<Set<string>>(() => new Set());
-  // The app's own controls fold away under the sidebar's lists.
-  const [systemOpen, setSystemOpen] = useState(() => {
-    try {
-      return localStorage.getItem(SYSTEM_OPEN_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
   const waitingForUser = attention.items.filter((i) => i.actionable).length;
   const read = useRef<Record<string, string>>({});
   const [showProjects, setShowProjects] = useState(false);
@@ -1439,25 +1430,7 @@ export function DevShell({
           </div>
           <div className="chat-side__areas">{areaNav}</div>
           {sideLists}
-          <div className="chat-side__foot">
-            {/* Folded away with the rest when those are shown. */}
-            {!systemOpen && <CallButton className="chat-side__item chat-side__item--quiet" />}
-            <button
-              className="chat-side__item chat-side__item--quiet chat-side__foot-toggle"
-              onClick={() => {
-                setSystemOpen(!systemOpen);
-                remember(SYSTEM_OPEN_KEY, !systemOpen);
-              }}
-              aria-expanded={systemOpen}
-            >
-              <span className="chat-side__name">Inbox and settings</span>
-              {!systemOpen && waitingForUser > 0 && (
-                <span className="topbar__badge">{waitingForUser}</span>
-              )}
-              <Chevron open={systemOpen} />
-            </button>
-            {systemOpen && systemNav}
-          </div>
+          <RailFoot systemNav={systemNav} waiting={waitingForUser} />
         </nav>
       )}
 

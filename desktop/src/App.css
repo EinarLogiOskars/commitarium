@@ -6810,18 +6810,11 @@ select:focus {
 }
 .chat-side__areas {
   display: flex;
-  gap: 4px;
-  padding: 0 4px 8px;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
 }
-.chat-side__areas .ghost {
-  padding: 3px 8px;
-  font-size: var(--text-sm);
-}
-.chat-side__areas .chat-side__area--on {
-  background: var(--panel);
-  color: var(--text);
-}
-/* The short rail outside Developer mode: its foot sits at the bottom. */
+/* Where the rail lists nothing, its foot still sits at the bottom. */
 .chat-side__gap {
   flex: 1;
 }
