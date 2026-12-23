@@ -6818,10 +6818,10 @@ select:focus {
   flex: 1;
 }
 /* Apps and Marketplace in the shell's middle, clear of Mayka's button. */
-.dev-shell__page--area {
+.dev-shell__page.dev-shell__page--area {
   padding: 24px 68px 24px 28px;
 }
-.shell--docked .dev-shell__page--area {
+.shell--docked .dev-shell__page.dev-shell__page--area {
   padding-right: 28px;
 }
 .chat-side__item {

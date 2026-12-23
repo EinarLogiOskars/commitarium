@@ -228,6 +228,8 @@ export function DevShell({
   const read = useRef<Record<string, string>>({});
   const [showProjects, setShowProjects] = useState(false);
   const inArea = areaPage !== null;
+  const inAreaNow = useRef(inArea);
+  inAreaNow.current = inArea;
   const leaveArea = useRef(onLeaveArea);
   leaveArea.current = onLeaveArea;
   const [allProjects, setAllProjects] = useState(() => {
@@ -435,6 +437,8 @@ export function DevShell({
     const backToChat = (event: Event) => {
       const asked = (event as CustomEvent<{ draft?: string; focus?: unknown; show?: boolean }>)
         .detail;
+      // Over Apps or Marketplace the request is for Mayka's drawer there.
+      if (inAreaNow.current) return;
       if (asked?.draft || asked?.focus || asked?.show) setPage(null);
     };
     window.addEventListener(OPEN_PROJECT, planProject);
@@ -653,9 +657,12 @@ export function DevShell({
   useEffect(() => {
     const pending = chatOn.current;
     if (!pending || selection.scope !== TOP || selection.chat !== pending.chat) return;
+    // Once the new chat is the one on screen: over Apps or Marketplace
+    // Mayka's drawer would answer as well.
+    if (inArea) return;
     chatOn.current = null;
     openAssistantOn(pending.focus, pending.send, TOP);
-  }, [selection]);
+  }, [selection, inArea]);
 
   // The chat moves into a new project as its first chat (D2's route).
   const makeProject = async (chat = currentChat) => {
@@ -1234,6 +1241,7 @@ export function DevShell({
               const top = groupChats[0];
               select(top ? { scope: g.id, chat: top.id } : { scope: g.id });
             }
+            if (opening) leaveArea.current?.();
           }}
           aria-expanded={open}
           {...rowMenu(() => groupMenu(g))}
@@ -1522,6 +1530,7 @@ export function DevShell({
         <div className="dev-shell__chat" hidden={showProjects || pageOpen || inArea}>
           <ChatView
             onScreen={!(showProjects || pageOpen || inArea)}
+            deaf={inArea}
             scope={selection.scope}
             chat={selection.chat}
             title={chatTitle || "New chat"}

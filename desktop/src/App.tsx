@@ -124,8 +124,9 @@ function App() {
   // visible. Stable setter, so it doesn't re-fire the workspace's report.
   const [foreground, setForeground] = useState<string | null>(null);
   // How the rail and the open assistant share the window.
-  const layout = useWorkLayout(projectId !== null);
   const phone = usePhone();
+  // A computer always has a rail beside the page now.
+  const layout = useWorkLayout(projectId !== null || !phone);
   const keyboardUp = useKeyboardUp(phone);
   // Outside a project: the Apps area (the default way in, APPS_PLAN.md) or
   // the project list; the last one chosen is remembered.
@@ -136,6 +137,8 @@ function App() {
   const setDevMode = (on: boolean) => {
     setDevModeState(on);
     if (!on) setProjectId(null);
+    // Turned on inside a project, it keeps showing that project.
+    else if (projectId) setAreaState("projects");
     try {
       localStorage.setItem(DEV_MODE_KEY, on ? "1" : "0");
     } catch {
@@ -847,7 +850,7 @@ function App() {
               </button>
             ))}
             areaPage={areaShown ? <div className="main__inner">{areaPage}</div> : null}
-            onLeaveArea={() => setArea("projects")}
+            onLeaveArea={areaShown ? () => setArea("projects") : undefined}
             systemNav={systemNav}
             drawerSlot={phone ? drawerSlot : null}
             drawerOpen={phone && drawer}
