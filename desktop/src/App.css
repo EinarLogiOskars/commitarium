@@ -61,10 +61,11 @@
 }
 
 /* A call is always dark, whatever the app's theme: its picture is made of
-   glowing points, which only glow on black. The small call bar in the app
-   is not part of this and follows the app. */
+   glowing points, which only glow on black. That is its screen and its bar
+   in the app alike. */
 :root[data-theme="dark"],
-.call-screen {
+.call-screen,
+.call-bar {
   --bg: #000000;
   --panel: #0a0a0a;
   --raised: #111111;
@@ -1502,6 +1503,8 @@ progress {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel);
+  /* Its own dark colours (see the top of this file). */
+  color: var(--text);
 }
 .call-bar__graphic {
   flex: none;
