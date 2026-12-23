@@ -35,7 +35,14 @@ import { CallBar } from "../voice/CallBar";
 import { CallDecision, CallScreen } from "../voice/CallScreen";
 import { useCallWindow } from "../voice/ownWindow";
 import { useCallMap } from "../voice/useCallMap";
-import { callFocus } from "../voice/callMap";
+import {
+  callFocus,
+  CARD_IN_APP,
+  type CallDeed,
+  type MapAsk,
+  type MapQuestion,
+} from "../voice/callMap";
+import { settleWait } from "../voice/callDeeds";
 import {
   ANNOUNCED,
   STANDING_ASKED,
@@ -58,6 +65,7 @@ import {
 } from "react";
 import {
   approveAssistantAction,
+  answerAssistantQuestions,
   isDeletedWorkspace,
   type DeletedWorkspace,
   WORKSPACE_DELETED,
@@ -1015,7 +1023,10 @@ export function ChatView({
   const [decidingHere, setDecidingHere] = useState(false);
   // What the call's picture draws: the whole system around her, or the one
   // project the call is about; and the project she names or works in.
-  const systemMap = useCallMap(calling, inProject ? scope : undefined);
+  const { map: systemMap, reload: reloadCallMap } = useCallMap(
+    calling,
+    inProject ? scope : undefined,
+  );
   // Her cards that wait for a yes, by the project each acts on: that
   // project is amber in the picture, and its card can be settled there.
   const proposed = (conversation?.actions ?? []).filter(
@@ -1024,16 +1035,43 @@ export function ChatView({
   );
   const askedIn = (action: AssistantAction) => action.project_id || (inProject ? scope : "");
   const asked = [...new Set(proposed.map(askedIn).filter(Boolean))].sort().join(" ");
+  const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
+  // In short, for the call's own window, which draws them itself.
+  const asksNow = JSON.stringify(
+    proposed.map((action): MapAsk => ({
+      id: action.id,
+      title: action.title,
+      detail: action.description || undefined,
+      project: askedIn(action) || undefined,
+      inApp:
+        Boolean(held.get(action.id)) ||
+        (action.premium ?? []).length > 0 ||
+        CARD_IN_APP.has(action.type) ||
+        !action.title ||
+        undefined,
+    })),
+  );
+  const openQuestions = lastOfHers?.questions?.filter((question) => !question.answer) ?? [];
+  const questionsNow = JSON.stringify(
+    openQuestions.map((question): MapQuestion => ({
+      message: lastOfHers?.id ?? "",
+      id: question.id,
+      text: question.text,
+      options: question.options,
+      suggested: question.suggested,
+    })),
+  );
   const callMap = useMemo(() => {
-    if (!asked) return systemMap;
-    const ids = new Set(asked.split(" "));
+    const ids = new Set(asked.split(" ").filter(Boolean));
     return {
       ...systemMap,
       projects: systemMap.projects.map((project) =>
         ids.has(project.id) ? { ...project, asked: true } : project,
       ),
+      asks: JSON.parse(asksNow) as MapAsk[],
+      questions: JSON.parse(questionsNow) as MapQuestion[],
     };
-  }, [systemMap, asked]);
+  }, [systemMap, asked, asksNow, questionsNow]);
   const activity = conversation?.status === "running" ? conversation.activity : undefined;
   const working = activity?.detail ?? "";
   // In the order she said it: her remarks while working, then her answer.
@@ -1055,6 +1093,26 @@ export function ChatView({
       callFocusProject && callFocusMode ? { project: callFocusProject, mode: callFocusMode } : null,
     [callFocusProject, callFocusMode],
   );
+  // What the user pressed in the call's picture, here or in its own window.
+  const doDeed = useRef<(deed: CallDeed) => Promise<void>>(async () => {});
+  doDeed.current = async (deed) => {
+    const chat = chatId ? { scope, chat: chatId } : null;
+    if (deed.do === "wait") {
+      await settleWait(deed.wait, deed.how);
+      window.dispatchEvent(new Event(WORK_CHANGED));
+      reloadCallMap();
+    } else if (deed.do === "card") {
+      const settled = deed.yes
+        ? // As the chat's own button: a new work order starts.
+          await approveAssistantAction(target, deed.id, { start: true, confirm_premium: false })
+        : await dismissAssistantAction(target, deed.id);
+      if (!isDeletedWorkspace(settled)) setConversation(settled);
+      window.dispatchEvent(new Event(WORK_CHANGED));
+      reloadCallMap();
+    } else if (chat) {
+      setConversation(await answerAssistantQuestions(chat, deed.message, deed.answers));
+    }
+  };
   const openFromCall = useCallback((project: string) => {
     setCallInChat(true);
     window.dispatchEvent(new CustomEvent(OPEN_PROJECT, { detail: project }));
@@ -1069,9 +1127,9 @@ export function ChatView({
       // Asked for a moment after it was settled, there is nothing to show.
       setDecidingHere(waitingForUser > 0),
     openFromCall,
+    (deed) => doDeed.current(deed),
   );
   const liveNow = conversation ? liveLabel(conversation, runningOrders.size) : "";
-  const held = heldCards(conversation?.messages ?? [], conversation?.actions ?? [], running);
 
   // What Mayka took is a line from the moment she proposes it, with no card
   // to approve in the gap before it is applied; what she asked for, or what a
@@ -1530,11 +1588,27 @@ export function ChatView({
       focus={pictureFocus}
       only={inProject ? scope : undefined}
       onOpenProject={inProject ? undefined : openFromCall}
+      onDeed={(deed) => doDeed.current(deed)}
       decisionFor={(project) => {
         // The live one, where a newer proposal of hers replaced an older.
-        const here = proposed.filter((action) => askedIn(action) === project);
+        const here = proposed.filter((action) => askedIn(action) === (project ?? ""));
         const card = here.find((action) => !held.get(action.id)) ?? here[0];
-        return card ? renderAction(card) : null;
+        // Her questions belong to no project: answered beside her.
+        const asks = project === null && openQuestions.length > 0 && lastOfHers;
+        if (!card && !asks) return null;
+        return (
+          <>
+            {card && renderAction(card)}
+            {asks && (
+              <QuestionCards
+                target={chatId ? { scope, chat: chatId } : null}
+                messageId={lastOfHers.id}
+                questions={lastOfHers.questions ?? []}
+                onChanged={setConversation}
+              />
+            )}
+          </>
+        );
       }}
       waiting={waitingForUser}
       decision={decision}

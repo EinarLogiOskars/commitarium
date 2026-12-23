@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { listChats, TOP_LEVEL } from "../api/assistant";
 import { listAttention } from "../api/attention";
+import { getEnvironmentRequest } from "../api/environments";
 import { listFeatures } from "../api/features";
 import { listGroups } from "../api/groups";
 import { listProjects } from "../api/projects";
@@ -14,8 +15,11 @@ const POLL_MS = 15000;
  * The map for the call's picture, read while a call is on and kept fresh.
  * With `only`, the map of that one project: what a call from its chat shows.
  */
-export function useCallMap(enabled: boolean, only?: string): CallMap {
+export function useCallMap(enabled: boolean, only?: string): { map: CallMap; reload: () => void } {
   const [map, setMap] = useState<CallMap>(EMPTY_MAP);
+  // Read again at once, after the user settled something from the picture.
+  const [asked, setAsked] = useState(0);
+  const reload = useCallback(() => setAsked((n) => n + 1), []);
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
@@ -38,6 +42,21 @@ export function useCallMap(enabled: boolean, only?: string): CallMap {
               .catch(() => [project.id, [] as Feature[]] as const),
           ),
         );
+        const waiting = await Promise.all(
+          (attention?.items ?? [])
+            .filter((item) => item.actionable)
+            .map(async (item) => {
+              // What is approved is said: the packages, and for whom.
+              if (item.kind !== "environment_approval" || !item.environment_request_id) return item;
+              const asked = await getEnvironmentRequest(item.environment_request_id).catch(
+                () => null,
+              );
+              const packages = asked?.system_packages?.join(", ");
+              return packages
+                ? { ...item, detail: `Installs ${packages} for every agent. ${item.detail}` }
+                : item;
+            }),
+        );
         if (stopped) return;
         setMap(
           buildMap(
@@ -45,7 +64,7 @@ export function useCallMap(enabled: boolean, only?: string): CallMap {
             groups,
             new Map(lists),
             attention?.running ?? [],
-            (attention?.items ?? []).filter((item) => item.actionable),
+            waiting,
             chats,
             (feature) => ORDER_STATE_LABEL[feature.state],
           ),
@@ -60,6 +79,6 @@ export function useCallMap(enabled: boolean, only?: string): CallMap {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [enabled, only]);
-  return enabled ? map : EMPTY_MAP;
+  }, [enabled, only, asked]);
+  return { map: enabled ? map : EMPTY_MAP, reload };
 }

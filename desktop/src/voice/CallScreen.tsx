@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CallPicture } from "./CallPicture";
-import type { CallFocus, CallMap } from "./callMap";
+import type { CallFocus, CallMap, CallDeed } from "./callMap";
 import { AWAKE, SAYS } from "./CallBar";
 import type { Call } from "./useCall";
 
@@ -17,6 +17,7 @@ export function CallScreen({
   only,
   onOpenProject,
   decisionFor,
+  onDeed,
   waiting,
   decision,
   onChat,
@@ -33,7 +34,9 @@ export function CallScreen({
   /** Opens a project in the app, from the picture. */
   onOpenProject?: (project: string) => void;
   /** Her card that waits in a project, to approve inside the picture. */
-  decisionFor?: (project: string) => ReactNode;
+  decisionFor?: (project: string | null) => ReactNode;
+  /** Settles what a work order waits for, from the picture. */
+  onDeed?: (deed: CallDeed) => Promise<void> | void;
   /** How many of her cards and questions wait for the user. */
   waiting: number;
   /** The first of them, as the chat draws it. */
@@ -74,6 +77,7 @@ export function CallScreen({
           only={only}
           onOpen={onOpenProject}
           decisionFor={decisionFor}
+          onDeed={onDeed}
         />
       </div>
       <div className="call-screen__says" role="status" aria-live="polite">

@@ -1589,6 +1589,35 @@ progress {
 .call-card__head strong {
   font-size: var(--text-md);
 }
+.call-ask {
+  margin: 2px 0 10px;
+}
+.call-ask__detail {
+  margin: 2px 0 0;
+  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.call-ask__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.call-ask__buttons button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.call-card__wait {
+  margin: 0 0 8px 14px;
+}
+.call-card__error {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--danger, var(--bad));
+}
 .call-card__decision {
   margin: 4px 0 8px;
 }

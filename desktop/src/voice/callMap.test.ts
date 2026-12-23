@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../api/types";
-import { buildMap, callFocus, placeMap, SHOWN_ORDERS, type CallMap } from "./callMap";
+import { buildMap, callFocus, placeMap, SHOWN_ORDERS, type CallMap, waitWays } from "./callMap";
 
 const feature = (
   id: string,
@@ -28,7 +28,15 @@ describe("buildMap", () => {
         ],
       ]),
       [{ feature_id: "runs" }],
-      [{ feature_id: "waits", title: "Merge approval" }],
+      [
+        {
+          feature_id: "waits",
+          kind: "merge_approval",
+          title: "Merge approval",
+          detail: "",
+          run_id: "run_1",
+        },
+      ],
       [
         { id: "old", status: "idle", archived: true, used_at: "2026-01-01" },
         { id: "loose", status: "running", used_at: "2026-01-02" },
@@ -42,7 +50,10 @@ describe("buildMap", () => {
       ["open", "open"],
       ["done", "done"],
     ]);
-    expect(map.projects[0].orders[0].waits).toBe("Merge approval");
+    const wait = map.projects[0].orders[0].wait;
+    expect(wait?.title).toBe("Merge approval");
+    expect(wait && waitWays(wait)).toEqual([{ how: "merge", label: "Merge" }]);
+    expect(waitWays({ kind: "clarification", title: "", detail: "", run: "run_1" })).toEqual([]);
     expect(map.chats).toEqual([{ id: "loose", running: true }]);
   });
 
