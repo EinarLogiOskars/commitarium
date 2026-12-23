@@ -1018,9 +1018,10 @@ export function ChatView({
   const callMap = useCallMap(calling, inProject ? scope : undefined);
   const activity = conversation?.status === "running" ? conversation.activity : undefined;
   const working = activity?.detail ?? "";
+  // In the order she said it: her remarks while working, then her answer.
   const saying = [
-    activity?.reply,
     ...(activity?.said ?? []),
+    activity?.reply,
     call.state === "speaking" && !activity ? lastOfHers?.text : "",
   ]
     .filter(Boolean)
@@ -1044,6 +1045,7 @@ export function ChatView({
     call,
     callMap,
     pictureFocus,
+    inProject ? scope : undefined,
     waitingForUser,
     () =>
       // Asked for a moment after it was settled, there is nothing to show.
@@ -1466,6 +1468,7 @@ export function ChatView({
     <CallBar
       call={call}
       map={callMap}
+      only={inProject ? scope : undefined}
       waiting={waitingForUser}
       onOpen={() => {
         callWindow.close();

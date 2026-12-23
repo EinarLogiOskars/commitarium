@@ -126,6 +126,15 @@ describe("callFocus", () => {
     });
   });
 
+  it("takes the longer of two names that start alike", () => {
+    const shops = [
+      { id: "prj_s", name: "Shop" },
+      { id: "prj_a", name: "Shop admin" },
+    ];
+    expect(callFocus(shops, "", "I am looking at Shop admin now")?.project).toBe("prj_a");
+    expect(callFocus(shops, "", "I am looking at the shop now")?.project).toBe("prj_s");
+  });
+
   it("does not take part of a word, or a very short name, for a project", () => {
     expect(callFocus(projects, "", "The tidewatchers will go on.")).toBeNull();
     expect(callFocus(projects, "", "")).toBeNull();

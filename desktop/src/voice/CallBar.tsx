@@ -20,18 +20,21 @@ export const SAYS: Record<Call["state"], string> = {
 export function CallBar({
   call,
   map,
+  only,
   waiting,
   onOpen,
 }: {
   call: Call;
   /** What her picture draws around her. */
   map: CallMap;
+  /** The one project the call is about, where it is about one. */
+  only?: string;
   /** How many of her cards and questions wait for the user. */
   waiting: number;
   /** Goes back to the call's screen. */
   onOpen: () => void;
 }) {
-  const graphic = <CallGraphic state={call.state} heard={call.hearing} map={map} />;
+  const graphic = <CallGraphic state={call.state} heard={call.hearing} map={map} only={only} />;
   return (
     <div className={`call-bar call-bar--${call.state}`} role="status" aria-live="polite">
       <button className="call-bar__graphic" onClick={onOpen} aria-label="Back to the call">

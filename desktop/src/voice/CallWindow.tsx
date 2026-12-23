@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { CallPicture } from "./CallPicture";
-import { EMPTY_MAP } from "./callMap";
+import { EMPTY_MAP, type CallMap } from "./callMap";
 import { AWAKE, SAYS } from "./CallBar";
-import { LEVELS, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
+import { LEVELS, MAP, PRESSED, SHOWN, type CallLevels, type CallShown } from "./ownWindow";
 import { heardHerVoice, heardMyVoice } from "./level";
 
 const tell = (what: string) => void emitTo("main", PRESSED, what).catch(() => {});
@@ -18,9 +18,9 @@ export function CallWindow() {
     state: "starting",
     hearing: "",
     waiting: 0,
-    map: EMPTY_MAP,
     focus: null,
   });
+  const [map, setMap] = useState<CallMap>(EMPTY_MAP);
   useEffect(() => {
     const state = listen<CallShown>(SHOWN, (event) => setShown(event.payload));
     const levels = listen<CallLevels>(LEVELS, ({ payload }) => {
@@ -28,8 +28,10 @@ export function CallWindow() {
       if (payload.mine !== null) heardMyVoice(payload.mine);
     });
     // Listening before asking, so the answer is not missed.
-    void Promise.all([state, levels]).then(() => tell("ready"));
+    const maps = listen<CallMap>(MAP, (event) => setMap(event.payload));
+    void Promise.all([state, levels, maps]).then(() => tell("ready"));
     return () => {
+      void maps.then((stop) => stop());
       void state.then((stop) => stop());
       void levels.then((stop) => stop());
     };
@@ -40,9 +42,10 @@ export function CallWindow() {
         <CallPicture
           state={shown.state}
           heard={shown.hearing}
-          map={shown.map}
+          map={map}
           focus={shown.focus}
-          onOpen={(project) => tell(`open:${project}`)}
+          only={shown.only}
+          onOpen={shown.only === undefined ? (project) => tell(`open:${project}`) : undefined}
         />
       </div>
       <div className="call-screen__says" role="status" aria-live="polite">

@@ -219,6 +219,7 @@ function namedLast(text: string, projects: { id: string; name: string }[]): stri
   const lower = text.toLowerCase();
   let found: string | null = null;
   let where = -1;
+  let long = 0;
   for (const project of projects) {
     const name = project.name.trim().toLowerCase();
     let at = lower.lastIndexOf(project.id.toLowerCase());
@@ -239,8 +240,10 @@ function namedLast(text: string, projects: { id: string; name: string }[]): stri
         if (from === 0) break;
       }
     }
-    if (at > where) {
+    // "Shop admin" over "Shop", where both start at the same place.
+    if (at > where || (at === where && at >= 0 && name.length > long)) {
       where = at;
+      long = name.length;
       found = project.id;
     }
   }

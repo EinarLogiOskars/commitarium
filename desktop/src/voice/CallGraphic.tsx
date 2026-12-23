@@ -246,6 +246,9 @@ export function CallGraphic({
     let clicked: string | null = null;
     let named: (CallFocus & { until: number }) | null = null;
     let told: string | null = null;
+    let letGo: number | undefined;
+    // Too small to read a map in, as last drawn: nothing in it is clicked.
+    let small = false;
     const glow = new Map<string, number>();
     const hits: { id: string; x: number; y: number; r: number; front: boolean }[] = [];
     let last = 0;
@@ -274,6 +277,7 @@ export function CallGraphic({
       const { blue, amber, bright, soft } = colours;
       // Too small to read a map in: the bar's picture shows her and what is lit.
       const tiny = size < 150;
+      small = tiny && only === undefined;
       // Lines as thick as the picture is large; never thinner than in the bar.
       const thick = Math.max(1, size / 340);
       const speaking = state === "speaking";
@@ -518,6 +522,11 @@ export function CallGraphic({
       // Which project the picture shows: the one clicked, or the one she
       // names, held a moment after she moves on.
       if (focus) named = { ...focus, until: ms + (focus.mode === "work" ? 4000 : 2500) };
+      // With motion reduced nothing draws by itself: drawn again as she lets go.
+      else if (still && named && ms < named.until) {
+        window.clearTimeout(letGo);
+        letGo = window.setTimeout(() => paint(performance.now()), named.until - ms + 20);
+      }
       const has = (id: string) => drawn.spots.some((spot) => spot.id === id);
       if (clicked && !has(clicked)) clicked = null;
       const shown: CallFocus | null = tiny
@@ -724,7 +733,9 @@ export function CallGraphic({
             x: at.x,
             y: at.y,
             r: held ? Math.max(r, ring * inside) : r,
-            front: at.z > -0.15,
+            // Turning brings the far side round; with motion reduced it
+            // does not, so a point there is clicked through the globe.
+            front: still || at.z > -0.15,
           });
           if (shown?.project === spot.id && shown.mode === "mention" && inside < 0.2) {
             x.fillStyle = ink(bright, 0.95);
@@ -755,6 +766,7 @@ export function CallGraphic({
       const py = event.clientY - box.top;
       let found: string | null = null;
       let nearest = Infinity;
+      if (small) return null;
       for (const point of hits) {
         if (!point.front) continue;
         const far = Math.hypot(point.x - px, point.y - py);
@@ -791,6 +803,7 @@ export function CallGraphic({
     frame = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(letGo);
       resized.disconnect();
       el.removeEventListener("click", click);
       el.removeEventListener("mousemove", move);

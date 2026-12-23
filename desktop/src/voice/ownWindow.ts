@@ -17,9 +17,9 @@ export interface CallShown {
   state: CallState;
   hearing: string;
   waiting: number;
-  /** What the picture draws around her, and the project she is on. */
-  map: CallMap;
+  /** The project she is on, and the one the call is about if it is one. */
   focus: CallFocus | null;
+  only?: string;
 }
 
 /** How loud both voices are, told twenty times a second while they sound. */
@@ -31,6 +31,9 @@ export interface CallLevels {
 /** From the main window to the call's. */
 export const SHOWN = "call-shown";
 export const LEVELS = "call-levels";
+/** What the picture draws around her (CallMap): told when it changes, not
+ * with every word heard. */
+export const MAP = "call-map";
 /** From the call's window (and its closing) to the main one: "ready",
  * "end", "app", "back", "mute", "standby", "closed", or "open:" and the
  * project to open in the app. */
@@ -47,6 +50,7 @@ export function useCallWindow(
   call: Call,
   map: CallMap,
   focus: CallFocus | null,
+  only: string | undefined,
   waiting: number,
   /** What waits for the user was asked for from the call's window. */
   onWaiting?: () => void,
@@ -56,14 +60,11 @@ export function useCallWindow(
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
   const calling = call.state !== "off";
-  const shown = useRef<CallShown>({
-    state: call.state,
-    hearing: call.hearing,
-    waiting,
-    map,
-    focus,
-  });
-  shown.current = { state: call.state, hearing: call.hearing, waiting, map, focus };
+  const told: CallShown = { state: call.state, hearing: call.hearing, waiting, focus, only };
+  const shown = useRef(told);
+  shown.current = told;
+  const mapNow = useRef(map);
+  mapNow.current = map;
   const openAsked = useRef(onOpen);
   openAsked.current = onOpen;
   const end = useRef(call.end);
@@ -108,7 +109,10 @@ export function useCallWindow(
   // What the window shows, as it changes.
   useEffect(() => {
     if (on) void emitTo("call", SHOWN, shown.current).catch(() => {});
-  }, [on, call.state, call.hearing, waiting, map, focus?.project, focus?.mode]);
+  }, [on, call.state, call.hearing, waiting, only, focus?.project, focus?.mode]);
+  useEffect(() => {
+    if (on) void emitTo("call", MAP, map).catch(() => {});
+  }, [on, map]);
 
   useEffect(() => {
     if (!on) return;
@@ -120,8 +124,10 @@ export function useCallWindow(
         void emitTo("call", LEVELS, { hers, mine } satisfies CallLevels).catch(() => {});
     }, 50);
     const heard = listen<string>(PRESSED, (event) => {
-      if (event.payload === "ready") void emitTo("call", SHOWN, shown.current).catch(() => {});
-      else if (event.payload === "end") end.current();
+      if (event.payload === "ready") {
+        void emitTo("call", SHOWN, shown.current).catch(() => {});
+        void emitTo("call", MAP, mapNow.current).catch(() => {});
+      } else if (event.payload === "end") end.current();
       else if (event.payload === "closed") setOn(false);
       else if (event.payload === "back") close();
       else if (event.payload === "mute") muteNow.current();
