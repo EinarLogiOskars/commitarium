@@ -513,6 +513,8 @@ func ResolveStructuredOutput(
 			Remember  []featureartifact.MemoryNote        `json:"remember"`
 			Forget    []string                            `json:"forget"`
 			HangUp    bool                                `json:"hang_up"`
+			Show      string                              `json:"show"`
+			ShowIn    bool                                `json:"show_inside"`
 			Approve   []string                            `json:"approve"`
 			Plan      *struct {
 				Goal          string                     `json:"goal"`
@@ -537,6 +539,7 @@ func ResolveStructuredOutput(
 			Actions: response.Actions, Notes: response.Notes, ChatTitle: response.ChatTitle, Questions: response.Questions,
 			Overview: response.Overview, Remember: response.Remember, Forget: response.Forget,
 			HangUp: response.HangUp, Approve: response.Approve,
+			Show: strings.TrimSpace(response.Show), ShowInside: response.ShowIn,
 		}.Normalize()
 		if err != nil {
 			return StructuredOutput{}, invalidStructuredOutput("assistant turn: %v", err)
@@ -820,7 +823,19 @@ func assistantTurnSchema(planning bool) map[string]any {
 		"description": "Only on a voice call: the IDs of your cards waiting for approval that the user has just " +
 			"said yes to aloud. Otherwise empty.",
 	}
-	required := []string{"message", "actions", "notes", "chat_title", "overview", "questions", "remember", "forget", "hang_up", "approve"}
+	properties["show"] = map[string]any{
+		"type": "string",
+		"description": "Only on a voice call: the ID of the one project the picture of the call should turn to and name " +
+			"while you say this, when this reply is about that project. Empty for anything general, or about several projects.",
+	}
+	properties["show_inside"] = map[string]any{
+		"type":        "boolean",
+		"description": "With show: true to also open that project in the picture, showing its work. Otherwise false.",
+	}
+	// In the order she writes them (OutputJSONSchemaText): her words first,
+	// so they are shown and spoken while she writes the rest.
+	required := []string{"message", "show", "show_inside", "hang_up", "approve", "questions", "chat_title", "overview",
+		"remember", "forget", "notes", "actions"}
 	if planning {
 		// The keys of both planning checklists (vision.PlanningChecklist and
 		// RoundChecklist), and review.

@@ -400,6 +400,7 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 			if heard, ok := lastSaidTo(stored.Messages); ok && heard.Role == "user" && heard.Spoken {
 				reply.HangUp = turn.HangUp
 				reply.Approve = saidYesTo(stored.Actions, turn.Approve)
+				reply.Show, reply.ShowInside = bounded(turn.Show, 128), turn.Show != "" && turn.ShowInside
 			}
 		}
 		stored.Messages = append(stored.Messages, reply)

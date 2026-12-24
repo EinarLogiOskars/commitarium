@@ -230,7 +230,12 @@ type Message struct {
 	HangUp bool `json:"hang_up,omitempty"`
 	// Approve are the cards the user said yes to aloud on a call, for the
 	// app to approve as a tap would (voice.go).
-	Approve    []string  `json:"approve,omitempty"`
+	Approve []string `json:"approve,omitempty"`
+	// Show is the project the picture of the call turns to while an
+	// assistant's reply is said, when she chose one, and ShowInside opens
+	// it there.
+	Show       string    `json:"show,omitempty"`
+	ShowInside bool      `json:"show_inside,omitempty"`
 	OccurredAt time.Time `json:"occurred_at"`
 }
 

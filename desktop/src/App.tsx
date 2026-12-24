@@ -22,7 +22,7 @@ import {
 import { AppSettings } from "./views/AppSettings";
 import { ExitConfirm } from "./views/ExitConfirm";
 import { Inbox } from "./views/Inbox";
-import { AssistantDrawer, OPEN_PROJECT } from "./views/AssistantDrawer";
+import { AssistantDrawer, OPEN_ORDER, OPEN_PROJECT } from "./views/AssistantDrawer";
 import { useWorkLayout } from "./views/useWorkLayout";
 import { RailFoot } from "./views/RailFoot";
 import { RailHandle } from "./views/RailHandle";
@@ -164,6 +164,7 @@ function App() {
       // The choice lasts until the window closes.
     }
   };
+  const orderFromCall = useRef<(project: string, order: string) => void>(() => {});
   // A project the assistant created to plan opens, among the projects.
   useEffect(() => {
     const open = (event: Event) => {
@@ -173,8 +174,19 @@ function App() {
       setProjectName(null);
       setProjectId(id);
     };
+    // A work order picked in the call's picture opens as one from the Inbox.
+    const openOrder = (event: Event) => {
+      const { project, order } = (event as CustomEvent<{ project: string; order: string }>).detail;
+      if (!project || !order) return;
+      setAreaState("projects");
+      orderFromCall.current(project, order);
+    };
     window.addEventListener(OPEN_PROJECT, open);
-    return () => window.removeEventListener(OPEN_PROJECT, open);
+    window.addEventListener(OPEN_ORDER, openOrder);
+    return () => {
+      window.removeEventListener(OPEN_PROJECT, open);
+      window.removeEventListener(OPEN_ORDER, openOrder);
+    };
   }, []);
   // The open project's autopilot goal while it is on, as the assistant reports it.
   const [goal, setGoal] = useState<AutopilotGoal | null>(null);
@@ -543,6 +555,7 @@ function App() {
     setOrderTarget({ projectId: targetProject, featureId, nonce: Date.now() });
     setShowInbox(false);
   };
+  orderFromCall.current = openFromInbox;
 
   // A tapped notification leads where its line in the inbox would.
   followPush.current = (tap) => {

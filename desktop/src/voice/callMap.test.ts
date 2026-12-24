@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../api/types";
-import { buildMap, callFocus, placeMap, SHOWN_ORDERS, type CallMap, waitWays } from "./callMap";
+import {
+  buildMap,
+  callFocus,
+  callNamed,
+  placeMap,
+  SHOWN_ORDERS,
+  type CallMap,
+  waitWays,
+} from "./callMap";
 
 const feature = (
   id: string,
@@ -121,34 +129,41 @@ describe("callFocus", () => {
   ];
 
   it("goes inside the project her step names, by id or by name", () => {
-    expect(callFocus(projects, "commitarium-act read prj_2 plan", "")).toEqual({
+    expect(callFocus(projects, "commitarium-act read prj_2 plan", "", false)).toEqual({
       project: "prj_2",
       mode: "work",
     });
-    expect(callFocus(projects, "projects/tidewatch/README.md", "Order desk is next")).toEqual({
+    expect(callFocus(projects, "projects/tidewatch/README.md", "prj_2", false)).toEqual({
       project: "prj_1",
       mode: "work",
     });
   });
 
-  it("turns to the project she named last", () => {
-    expect(callFocus(projects, "", "Tidewatch is done, and Order Desk is building.")).toEqual({
-      project: "prj_2",
-      mode: "mention",
-    });
+  it("turns to the project she chose, by id or name, and opens it when asked", () => {
+    expect(callFocus(projects, "", "prj_2", false)).toEqual({ project: "prj_2", mode: "mention" });
+    expect(callFocus(projects, "", "Tidewatch", true)).toEqual({ project: "prj_1", mode: "work" });
   });
 
-  it("takes the longer of two names that start alike", () => {
-    const shops = [
-      { id: "prj_s", name: "Shop" },
-      { id: "prj_a", name: "Shop admin" },
-    ];
-    expect(callFocus(shops, "", "I am looking at Shop admin now")?.project).toBe("prj_a");
-    expect(callFocus(shops, "", "I am looking at the shop now")?.project).toBe("prj_s");
+  it("turns to nothing she did not choose, or does not have", () => {
+    expect(callFocus(projects, "", "", true)).toBeNull();
+    expect(callFocus(projects, "", "prj_9", false)).toBeNull();
   });
+});
 
-  it("does not take part of a word, or a very short name, for a project", () => {
-    expect(callFocus(projects, "", "The tidewatchers will go on.")).toBeNull();
-    expect(callFocus(projects, "", "")).toBeNull();
+describe("callNamed", () => {
+  const projects = [
+    { id: "prj_s", name: "Shop" },
+    { id: "prj_a", name: "Shop admin" },
+    { id: "prj_3", name: "Go" },
+    { id: "prj_1", name: "Tidewatch" },
+  ];
+
+  it("finds every project her words name, whole names only", () => {
+    expect(callNamed(projects, "Tidewatch is done, and the shop is building.")).toEqual([
+      "prj_s",
+      "prj_1",
+    ]);
+    expect(callNamed(projects, "The tidewatchers will go on.")).toEqual([]);
+    expect(callNamed(projects, "")).toEqual([]);
   });
 });

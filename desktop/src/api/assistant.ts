@@ -41,8 +41,14 @@ export interface AssistantMessage {
   /** The assistant's questions with suggested answers (ADR-039), each
    * answered once. */
   questions?: AssistantQuestion[];
+  /** A user's message said aloud on a call. */
+  spoken?: boolean;
   /** She ends the call this reply is heard on, once said: the user asked. */
   hang_up?: boolean;
+  /** The project the call's picture turns to while this reply is said, when she chose one. */
+  show?: string;
+  /** With show: the picture opens that project. */
+  show_inside?: boolean;
   /** The cards the user said yes to aloud on a call; the app approves them
    * as a tap would. */
   approve?: string[];

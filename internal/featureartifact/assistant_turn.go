@@ -38,6 +38,10 @@ type AssistantTurn struct {
 	// Approve are the IDs of her cards the user said yes to aloud on a voice
 	// call (conversations/voice.go).
 	Approve []string `json:"approve,omitempty"`
+	// Show is the project the picture of a voice call turns to while this
+	// reply is said, and ShowInside opens it there (conversations/voice.go).
+	Show       string `json:"show,omitempty"`
+	ShowInside bool   `json:"show_inside,omitempty"`
 }
 
 // MemoryNote is a fact Mayka keeps: a short title, a line of detail, whose

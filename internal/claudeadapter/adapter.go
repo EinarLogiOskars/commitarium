@@ -250,11 +250,11 @@ func (adapter *Adapter) commandArguments(
 		}
 		arguments = append(arguments, "--strict-mcp-config", "--mcp-config="+string(config))
 	}
-	if schema := worker.OutputJSONSchema(contract); schema != nil {
-		encoded, err := json.Marshal(schema)
-		if err != nil {
-			return nil, fmt.Errorf("encode Claude output schema: %w", err)
-		}
+	encoded, err := worker.OutputJSONSchemaText(contract)
+	if err != nil {
+		return nil, fmt.Errorf("encode Claude output schema: %w", err)
+	}
+	if encoded != nil {
 		arguments = append(arguments, "--json-schema", string(encoded))
 	}
 	if worker.PreviewProseField(contract) != "" {

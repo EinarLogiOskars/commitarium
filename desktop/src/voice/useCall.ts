@@ -81,6 +81,10 @@ const LOOK_FROM_WORDS = 4;
 const LOOK_AFTER_MS = 700;
 const LOOK_EVERY_QUICK_MS = 900;
 const LOOK_TICK_MS = 300;
+// How long she may be silent in a turn before a word fills the wait, and the
+// words, taken in turn.
+const QUIET_MS = 6000;
+const ONE_MOMENT = ["One moment.", "Let me think.", "Give me a second."];
 
 /** How long she stays awake after the last thing said, by her or to her,
  * on a call that stands by. */
@@ -169,6 +173,10 @@ export function useCall(
   const snapshot = useRef("");
   // How many of the lines she says while working have been said.
   const narrated = useRef(0);
+  const quietSaid = useRef(0);
+  // The turn she has been quiet in, when it was first seen, and whether the
+  // wait has been filled with a word.
+  const quiet = useRef<{ turn: string | null; since: number; filled: boolean } | null>(null);
   // The failed turn the call has already spoken of.
   const failed = useRef<string | null>(null);
   // She was asked to hang up: the call ends once her goodbye is said.
@@ -596,8 +604,23 @@ export function useCall(
         reply === snapshot.current ? reader.current.settled() : reader.current.next(reply, false),
       );
       snapshot.current = reply;
+      // Thinking is silence on a call: a word once, so a long wait is not
+      // taken for a dropped line.
+      if (quiet.current?.turn !== turn.current) {
+        quiet.current = { turn: turn.current, since: Date.now(), filled: false };
+      }
+      if (lines.length > 0 || reply !== "") quiet.current.filled = true;
+      // Only where the user spoke and waits for her: not for a turn an event
+      // or a typed message began, and not into a muted call.
+      const asked = conversation.messages[conversation.messages.length - 1];
+      const waitedFor = asked?.role === "user" && asked.spoken === true && !mutedNow.current;
+      if (!quiet.current.filled && Date.now() - quiet.current.since >= QUIET_MS) {
+        quiet.current.filled = true;
+        if (waitedFor) say([ONE_MOMENT[quietSaid.current++ % ONE_MOMENT.length]]);
+      }
       return;
     }
+    quiet.current = null;
     snapshot.current = "";
     narrated.current = 0;
     const failure = conversation.failure?.message_id ?? null;

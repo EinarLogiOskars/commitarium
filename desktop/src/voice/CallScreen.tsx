@@ -15,6 +15,7 @@ export function CallScreen({
   map,
   focus,
   only,
+  lit,
   onOpenProject,
   decisionFor,
   onDeed,
@@ -31,8 +32,11 @@ export function CallScreen({
   focus: CallFocus | null;
   /** The one project the call is about, where it is about one. */
   only?: string;
-  /** Opens a project in the app, from the picture. */
-  onOpenProject?: (project: string) => void;
+  /** Projects she names together: each lights up in the picture. */
+  lit?: string[];
+  /** Opens a project in the app, or one of its work orders, from the
+   * picture. */
+  onOpenProject?: (project: string, order?: string) => void;
   /** Her card that waits in a project, to approve inside the picture. */
   decisionFor?: (project: string | null) => ReactNode;
   /** Settles what a work order waits for, from the picture. */
@@ -75,6 +79,7 @@ export function CallScreen({
           map={map}
           focus={focus}
           only={only}
+          lit={lit}
           onOpen={onOpenProject}
           decisionFor={decisionFor}
           onDeed={onDeed}

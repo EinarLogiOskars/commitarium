@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { addedIds, bornIds, easeOut, isDrag, shortTitle } from "./callMoves";
 import type { CallState } from "./useCall";
 import { herVoice, myVoice } from "./level";
 import {
@@ -21,6 +22,15 @@ import {
 // goes inside. Her core grows and shrinks with how loud her voice is and
 // draws in towards the user's, and the lines that wave behind a message
 // being said wave along the hexagon's sides.
+//
+// The globe turns by itself only while she speaks, and the user turns it by
+// dragging. A point the pointer rests on tells its name along a thin line;
+// inside a project its work orders do, and a click on one opens it. Projects
+// she names together light up where they are (`lit`), and a project new on
+// the map is born from her core.
+
+/** No project named with others. */
+const NO_IDS: string[] = [];
 
 const TURN = Math.PI * 2;
 
@@ -102,7 +112,14 @@ interface Spot {
   name: string;
   place: Place;
   group?: string;
-  orders: { id: string; across: number; up: number; light: OrderLight }[];
+  orders: {
+    id: string;
+    title: string;
+    step: string;
+    across: number;
+    up: number;
+    light: OrderLight;
+  }[];
   older: number;
   /** Something of it runs or waits; something waits. */
   lit: boolean;
@@ -125,6 +142,8 @@ function scene(map: CallMap): Scene {
     group: project.group,
     orders: project.orders.map((order) => ({
       id: order.id,
+      title: shortTitle(order.title),
+      step: order.step,
       light: order.light,
       ...orderOffset(order.id),
     })),
@@ -153,6 +172,20 @@ function scene(map: CallMap): Scene {
   };
 }
 
+/** Something of the picture a click can land on: a project, or one of the
+ * work orders of the project the picture is inside of. */
+interface Hit {
+  id: string;
+  order?: string;
+  x: number;
+  y: number;
+  r: number;
+  front: boolean;
+}
+
+/** How far up or down the user can tilt the globe, in radians. */
+const TILT = 1.2;
+
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
@@ -163,6 +196,7 @@ export function CallGraphic({
   map = EMPTY_MAP,
   focus = null,
   only,
+  lit = NO_IDS,
   onInside,
   onOpen,
 }: {
@@ -178,8 +212,12 @@ export function CallGraphic({
   only?: string;
   /** Told which project the picture is inside of, or none. */
   onInside?: (project: string | null) => void;
-  /** A click on the project the picture is already inside of. */
-  onOpen?: (project: string) => void;
+  /** Projects named together: each lights up where it is and shows its
+   * name a moment, without the globe turning. One newly in the list pulses. */
+  lit?: string[];
+  /** A click on the project the picture is already inside of, or on one of
+   * its work orders (then with that work order). */
+  onOpen?: (project: string, order?: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawn = useMemo(() => scene(map), [map]);
@@ -189,8 +227,23 @@ export function CallGraphic({
     now.current.word = performance.now();
   }, [heard]);
   const repaint = useRef(() => {});
+  // What just happened, for the next frame to start: projects named
+  // together, and projects new on the map.
+  const fresh = useRef({ lit: [] as string[], born: [] as string[] });
+  const mapBefore = useRef<CallMap | null>(null);
+  useEffect(() => {
+    fresh.current.born.push(...bornIds(mapBefore.current, map));
+    mapBefore.current = map;
+  }, [map]);
+  const litKey = lit.join("\n");
+  const litBefore = useRef<string[]>(NO_IDS);
+  useEffect(() => {
+    const next = litKey ? litKey.split("\n") : NO_IDS;
+    fresh.current.lit.push(...addedIds(litBefore.current, next));
+    litBefore.current = next;
+  }, [litKey]);
   // With motion reduced nothing redraws by itself: what changed is drawn once.
-  useEffect(() => repaint.current(), [state, focus, drawn, only]);
+  useEffect(() => repaint.current(), [state, focus, drawn, only, litKey]);
   const clickable = Boolean(onInside || onOpen);
 
   useEffect(() => {
@@ -238,6 +291,46 @@ export function CallGraphic({
     // which one it went into.
     let yaw = 0;
     let pitch = 0.25;
+    // The tilt it comes back to as it turns by itself: where the user left it.
+    let rest = 0.25;
+    // How much it turns by itself (she speaks), and the glide a drag leaves.
+    let turning = 0;
+    let glideYaw = 0;
+    let glidePitch = 0;
+    let globe = 1;
+    // The press that may become a drag, and a drag's click, which is none.
+    let press: {
+      id: number;
+      fromX: number;
+      fromY: number;
+      x: number;
+      y: number;
+      at: number;
+      moved: boolean;
+    } | null = null;
+    let swallow = false;
+    // Where the pointer is, and the point it rests on.
+    let over = false;
+    let overX = 0;
+    let overY = 0;
+    let hover: Hit | null = null;
+    // Names that show: how far each label has opened, and until when one
+    // shows without the pointer on it.
+    const labels = new Map<string, number>();
+    const showUntil = new Map<string, number>();
+    const pulses = new Map<string, number>();
+    // A project being born: asked for, and started once it is in view.
+    const births = new Map<string, { asked: number; start: number }>();
+    const tags: {
+      x: number;
+      y: number;
+      open: number;
+      name: string;
+      sub: string;
+      tone: string;
+      strength: number;
+    }[] = [];
+    let later: number | undefined;
     let inside = 0;
     let anchor: string | null = null;
     let fromX = NaN;
@@ -252,7 +345,33 @@ export function CallGraphic({
     // Too small to read a map in, as last drawn: nothing in it is clicked.
     let small = false;
     const glow = new Map<string, number>();
-    const hits: { id: string; x: number; y: number; r: number; front: boolean }[] = [];
+    const hits: Hit[] = [];
+    const find = (px: number, py: number): Hit | null => {
+      if (small) return null;
+      let found: Hit | null = null;
+      let nearest = Infinity;
+      // A work order first: its project's ring lies all around it.
+      for (const point of hits) {
+        if (!point.order) continue;
+        const far = Math.hypot(point.x - px, point.y - py);
+        if (far < Math.max(10, point.r + 6) && far < nearest) {
+          nearest = far;
+          found = point;
+        }
+      }
+      if (found) return found;
+      for (const point of hits) {
+        if (!point.front || point.order) continue;
+        const far = Math.hypot(point.x - px, point.y - py);
+        if (far < Math.max(16, point.r + 8) && far < nearest) {
+          nearest = far;
+          found = point;
+        }
+      }
+      return found;
+    };
+    const same = (a: Hit | null, b: Hit | null) => a?.id === b?.id && a?.order === b?.order;
+    const canTurn = () => !small && now.current.only === undefined && inside < 0.2;
     let last = 0;
     let frame = 0;
     const draw = (ms: number) => {
@@ -288,6 +407,25 @@ export function CallGraphic({
       x.clearRect(0, 0, size, size);
       x.lineCap = "round";
       hits.length = 0;
+      tags.length = 0;
+      // What just happened starts now. The bar's picture and the one of a
+      // single project show none of it.
+      const news = fresh.current;
+      if (tiny || only !== undefined) {
+        news.lit.length = 0;
+        news.born.length = 0;
+      }
+      for (const id of news.lit) {
+        if (!still) pulses.set(id, ms);
+        showUntil.set(id, ms + 1500);
+      }
+      news.lit.length = 0;
+      for (const id of news.born) {
+        // With motion reduced the point is just there, with its name.
+        if (still) showUntil.set(id, ms + 2500);
+        else births.set(id, { asked: ms, start: 0 });
+      }
+      news.born.length = 0;
 
       const dot = (px: number, py: number, r: number, rgb: string, strength: number) => {
         if (strength <= 0.01) return;
@@ -543,13 +681,62 @@ export function CallGraphic({
             : null;
       const target = shown ? drawn.spots.find((spot) => spot.id === shown.project) : undefined;
       const goingIn = Boolean(target && shown?.mode === "work");
-      if (target) {
+      // A project being born waits until its place is on the near side:
+      // the globe turns to bring it round.
+      let bring: Spot | undefined;
+      for (const [id, birth] of births) {
+        const spot = drawn.spots.find((candidate) => candidate.id === id);
+        if (!spot) births.delete(id);
+        else if (!birth.start) {
+          const { lon, lat } = spot.place;
+          const near =
+            Math.sin(lat) * Math.sin(pitch) + Math.cos(lat) * Math.cos(lon + yaw) * Math.cos(pitch);
+          if (near > 0.35 || target || ms - birth.asked > 1800) birth.start = ms;
+          else bring ??= spot;
+        } else if (ms - birth.start > 1000 && !showUntil.has(id)) {
+          showUntil.set(id, ms + 2500);
+        } else if (ms - birth.start > 1800) births.delete(id);
+      }
+      const gripped = Boolean(press?.moved);
+      // She speaks: it turns. The pointer on a point, or a hand on the
+      // globe, holds it.
+      turning += ((speaking && !hover && !gripped && !bring ? 1 : 0) - turning) * pace(3);
+      if (target && !gripped) {
         const way = -target.place.lon - yaw;
         yaw += Math.atan2(Math.sin(way), Math.cos(way)) * pace(3.2);
         pitch += (target.place.lat - 0.62 - pitch) * pace(3.2);
-      } else {
-        yaw += still ? 0 : dt * lerp(0.07, 0.025, dim);
-        pitch += (0.25 - pitch) * pace(1.2);
+        glideYaw = glidePitch = 0;
+      } else if (bring && !gripped) {
+        const way = -bring.place.lon - yaw;
+        yaw += Math.atan2(Math.sin(way), Math.cos(way)) * pace(3.2);
+        pitch += (clamp(bring.place.lat - 0.3, -0.9, 0.9) - pitch) * pace(3.2);
+        rest = pitch;
+        glideYaw = glidePitch = 0;
+      } else if (!gripped && !still) {
+        // What a drag left of its speed, running out.
+        if (glideYaw || glidePitch) {
+          yaw += glideYaw * dt;
+          pitch = clamp(pitch + glidePitch * dt, -TILT, TILT);
+          rest = clamp(pitch, -0.9, 0.9);
+          const left = Math.exp(-dt * 3.5);
+          glideYaw = Math.abs(glideYaw) < 0.02 ? 0 : glideYaw * left;
+          glidePitch = Math.abs(glidePitch) < 0.02 ? 0 : glidePitch * left;
+        }
+        yaw += dt * 0.08 * turning;
+        pitch += (rest - pitch) * pace(1.2) * turning;
+      }
+      // Each name's label opens while it is wanted and closes after.
+      const key = hover ? (hover.order ?? hover.id) : null;
+      if (key && !labels.has(key)) labels.set(key, 0);
+      for (const [id, until] of showUntil) {
+        if (ms >= until) showUntil.delete(id);
+        else if (!labels.has(id)) labels.set(id, 0);
+      }
+      for (const [id, open] of labels) {
+        const wanted = id === key || showUntil.has(id);
+        const next = still ? (wanted ? 1 : 0) : clamp(open + (wanted ? dt : -dt) / 0.2, 0, 1);
+        if (next <= 0 && !wanted) labels.delete(id);
+        else labels.set(id, next);
       }
       inside += ((goingIn ? 1 : 0) - inside) * pace(goingIn ? 2.6 : 2);
       // The picture grows around one project's point, and keeps to it until
@@ -565,6 +752,7 @@ export function CallGraphic({
       awake += ((busy || target ? 1 : 0) - awake) * pace(1.6);
 
       const R = size * (tiny ? 0.44 : 0.37);
+      globe = R;
       const turnTo = ({ lon, lat }: Place, out = 1) => {
         const l = lon + yaw;
         const px = Math.cos(lat) * Math.sin(l);
@@ -628,6 +816,11 @@ export function CallGraphic({
             const a = where.get(members[i]);
             const b = where.get(members[(i + 1) % members.length]);
             if (!a || !b || (a.z + b.z) / 2 > 0 !== front) continue;
+            if (
+              births.size &&
+              (births.has(members[i]) || births.has(members[(i + 1) % members.length]))
+            )
+              continue;
             line(
               a.x,
               a.y,
@@ -664,9 +857,26 @@ export function CallGraphic({
           const at = where.get(spot.id);
           if (!at || at.z > 0 !== front) continue;
           const held = spot.id === anchor;
-          const depth = (front ? 1 : 0.4) * mapLit * (held ? 1 : 1 - 0.5 * inside);
+          const birth = births.get(spot.id);
+          // A project being born is not there until its ring has closed.
+          const appear = !birth ? 1 : birth.start ? clamp((ms - birth.start - 800) / 250, 0, 1) : 0;
+          if (birth?.start) born(at, (ms - birth.start) / 1000, front ? 1 : 0.5);
+          const depth = (front ? 1 : 0.4) * mapLit * (held ? 1 : 1 - 0.5 * inside) * appear;
           const on = eased(spot.id, spot.lit);
           const tone = spot.waits ? amber : blue;
+          const since = pulses.get(spot.id);
+          if (since !== undefined) {
+            // Named with others: a hexagon opens from it and fades.
+            const gone = (ms - since) / 700;
+            if (gone >= 1) pulses.delete(spot.id);
+            else {
+              halo(at.x, at.y, 16 * thick, tone, 0.5 * (1 - gone) * (front ? 1 : 0.5));
+              x.strokeStyle = ink(tone, 0.9 * (1 - gone) * (front ? 1 : 0.5));
+              x.lineWidth = thick;
+              hexagon(x, at.x, at.y, lerp(5, 24, easeOut(gone)) * thick);
+              x.stroke();
+            }
+          }
           const pulse = still ? 1 : 0.75 + 0.25 * Math.sin(t * 3 + index);
           if (on > 0.02) {
             // A beam from her core, with a spark running out along it.
@@ -706,6 +916,27 @@ export function CallGraphic({
                 depth,
                 beat,
               );
+              // Inside the project its work orders are told apart.
+              if (!held || inside < 0.6) continue;
+              hits.push({
+                id: spot.id,
+                order: point.id,
+                x: there.x,
+                y: there.y,
+                r: 2 * thick * grain,
+                front: true,
+              });
+              const open = labels.get(point.id);
+              if (open)
+                tags.push({
+                  x: there.x,
+                  y: there.y,
+                  open,
+                  name: point.title,
+                  sub: point.step,
+                  tone: point.light === "waiting" ? amber : point.light === "running" ? blue : soft,
+                  strength: 1,
+                });
             }
           }
           let tip = at;
@@ -733,22 +964,123 @@ export function CallGraphic({
               on > 0.5 ? bright : blue,
               lerp(0.75, 1, on) * depth,
             );
-          hits.push({
-            id: spot.id,
-            x: at.x,
-            y: at.y,
-            r: held ? Math.max(r, ring * inside) : r,
-            // Turning brings the far side round; with motion reduced it
-            // does not, so a point there is clicked through the globe.
-            front: still || at.z > -0.15,
-          });
-          if (shown?.project === spot.id && shown.mode === "mention" && inside < 0.2) {
+          if (appear > 0.5)
+            hits.push({
+              id: spot.id,
+              x: at.x,
+              y: at.y,
+              r: held ? Math.max(r, ring * inside) : r,
+              // Dragging brings the far side round; with motion reduced a
+              // point there is still clicked through the globe.
+              front: still || at.z > -0.15,
+            });
+          // Its name, where the pointer rests on it or it was just named or
+          // born. Inside it, its card says the name.
+          const open = labels.get(spot.id);
+          if (open && !(held && inside > 0.5))
+            tags.push({
+              x: at.x,
+              y: at.y,
+              open,
+              name: spot.name,
+              sub: "",
+              tone,
+              strength: (front ? 1 : 0.55) * (1 - 0.5 * inside),
+            });
+          else if (shown?.project === spot.id && shown.mode === "mention" && inside < 0.2) {
             x.fillStyle = ink(bright, 0.95);
             x.font = `500 ${Math.max(11, Math.round(size * 0.04))}px ${colours.font}`;
             x.textAlign = "center";
             x.fillText(spot.name, clamp(tip.x, size * 0.2, size * 0.8), tip.y - 10 * thick);
           }
         }
+      };
+
+      // A project is born: a ray from her core to its place, points that
+      // gather in a ring and close on it, and a hexagon that opens and fades.
+      const born = (at: { x: number; y: number }, age: number, strength: number) => {
+        const out = easeOut(age / 0.45);
+        const ray = (1 - clamp((age - 0.5) / 0.45, 0, 1)) * strength;
+        const hx = lerp(me.x, at.x, out);
+        const hy = lerp(me.y, at.y, out);
+        line(me.x, me.y, hx, hy, blue, 0.75 * ray, thick * 1.4);
+        dot(hx, hy, 2.2 * thick, bright, ray);
+        const gather = clamp((age - 0.3) / 0.6, 0, 1);
+        if (gather > 0 && gather < 1) {
+          const far = lerp(30, 0, gather * gather) * thick;
+          for (let i = 0; i < 10; i++) {
+            const a = (i / 10) * TURN + age * 3;
+            dot(
+              at.x + Math.cos(a) * far,
+              at.y + Math.sin(a) * far,
+              1.3 * thick,
+              blue,
+              Math.min(1, gather * 4) * strength,
+            );
+          }
+        }
+        const opened = clamp((age - 0.8) / 0.8, 0, 1);
+        if (opened > 0 && opened < 1) {
+          halo(at.x, at.y, 22 * thick, blue, 0.6 * (1 - opened) * strength);
+          x.strokeStyle = ink(blue, 0.95 * (1 - opened) * strength);
+          x.lineWidth = thick;
+          hexagon(x, at.x, at.y, lerp(4, 34, easeOut(opened)) * thick);
+          x.stroke();
+        }
+      };
+      // A name along a thin line: a hexagon opens around the point, a line
+      // draws out and across, and the name is uncovered along it.
+      const tag = ({ x: px, y: py, open, name, sub, tone, strength }: (typeof tags)[number]) => {
+        const p = easeOut(open);
+        const around = 8 * thick;
+        const opened = clamp(p / 0.4, 0, 1);
+        x.strokeStyle = ink(tone, 0.9 * opened * strength);
+        x.lineWidth = thick;
+        hexagon(x, px, py, around * lerp(0.4, 1, opened));
+        x.stroke();
+        const big = Math.max(11, Math.round(size * 0.03));
+        const little = Math.max(10, Math.round(size * 0.023));
+        const fontBig = `500 ${big}px ${colours.font}`;
+        const fontLittle = `${little}px ${colours.font}`;
+        x.font = fontBig;
+        let wide = x.measureText(name).width;
+        if (sub) {
+          x.font = fontLittle;
+          wide = Math.max(wide, x.measureText(sub).width);
+        }
+        wide += 8 * thick;
+        const rise = 16 * thick;
+        // To the left where the point is on the right, or the name would
+        // not fit.
+        let side = px > size * 0.62 ? -1 : 1;
+        if (side > 0 && px + around + rise + wide > size - 4) side = -1;
+        if (side < 0 && px - around - rise - wide < 4) side = 1;
+        // From the hexagon's upper corner, up and out.
+        const sx = px + side * around * 0.87;
+        const sy = py - around * 0.5;
+        const up = clamp((p - 0.25) / 0.3, 0, 1);
+        if (up <= 0) return;
+        const ex = sx + side * rise;
+        const ey = sy - rise;
+        line(sx, sy, lerp(sx, ex, up), lerp(sy, ey, up), tone, 0.9 * strength);
+        const across = clamp((p - 0.5) / 0.5, 0, 1) * wide;
+        if (across <= 0) return;
+        line(ex, ey, ex + side * across, ey, tone, 0.9 * strength);
+        x.save();
+        x.beginPath();
+        x.rect(side > 0 ? ex : ex - across, ey - big * 1.7, across, big * 1.7 + little * 2);
+        x.clip();
+        x.textAlign = side > 0 ? "left" : "right";
+        x.textBaseline = "alphabetic";
+        x.font = fontBig;
+        x.fillStyle = ink(bright, 0.95 * strength);
+        x.fillText(name, ex + side * 4 * thick, ey - 5 * thick);
+        if (sub) {
+          x.font = fontLittle;
+          x.fillStyle = ink(tone === soft ? soft : tone, strength);
+          x.fillText(sub, ex + side * 4 * thick, ey + little + 3 * thick);
+        }
+        x.restore();
       };
 
       shell(false);
@@ -760,6 +1092,20 @@ export function CallGraphic({
       links(true);
       chats(true);
       spots(true);
+      for (const each of tags) tag(each);
+      // The picture moved under a pointer that did not.
+      if (over && !gripped) {
+        hover = find(overX, overY);
+        el.style.cursor = hover ? "pointer" : canTurn() ? "grab" : "";
+      }
+      // With motion reduced nothing draws by itself: drawn again as a name
+      // that showed for a moment leaves.
+      if (still && showUntil.size) {
+        let soonest = Infinity;
+        for (const until of showUntil.values()) soonest = Math.min(soonest, until);
+        window.clearTimeout(later);
+        later = window.setTimeout(() => paint(performance.now()), soonest - ms + 20);
+      }
     };
     repaint.current = () => {
       if (still) paint(performance.now());
@@ -767,23 +1113,21 @@ export function CallGraphic({
 
     const hit = (event: MouseEvent) => {
       const box = el.getBoundingClientRect();
-      const px = event.clientX - box.left;
-      const py = event.clientY - box.top;
-      let found: string | null = null;
-      let nearest = Infinity;
-      if (small) return null;
-      for (const point of hits) {
-        if (!point.front) continue;
-        const far = Math.hypot(point.x - px, point.y - py);
-        if (far < Math.max(16, point.r + 8) && far < nearest) {
-          nearest = far;
-          found = point.id;
-        }
-      }
-      return found;
+      return find(event.clientX - box.left, event.clientY - box.top);
     };
     const click = (event: MouseEvent) => {
-      const found = hit(event);
+      // The end of a drag is not a click.
+      if (swallow) {
+        swallow = false;
+        return;
+      }
+      const at = hit(event);
+      // A work order of the project the picture is inside of opens there.
+      if (at?.order) {
+        now.current.onOpen?.(at.id, at.order);
+        return;
+      }
+      const found = at?.id ?? null;
       const alone = now.current.only !== undefined;
       // A second click on the project the picture is inside of opens it;
       // where the call is about that one project, it closes its card.
@@ -792,12 +1136,92 @@ export function CallGraphic({
       else clicked = found;
       if (still) paint(performance.now());
     };
-    const move = (event: MouseEvent) => {
-      el.style.cursor = hit(event) ? "pointer" : "";
+    const down = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      swallow = false;
+      glideYaw = glidePitch = 0;
+      press = {
+        id: event.pointerId,
+        fromX: event.clientX,
+        fromY: event.clientY,
+        x: event.clientX,
+        y: event.clientY,
+        at: event.timeStamp,
+        moved: false,
+      };
+    };
+    const move = (event: PointerEvent) => {
+      const box = el.getBoundingClientRect();
+      over = true;
+      overX = event.clientX - box.left;
+      overY = event.clientY - box.top;
+      // Let go where the canvas could not see it: no hand is on the globe.
+      if (press && event.pointerType === "mouse" && event.buttons === 0) press = null;
+      if (press && press.id === event.pointerId) {
+        if (
+          !press.moved &&
+          canTurn() &&
+          isDrag(event.clientX - press.fromX, event.clientY - press.fromY)
+        ) {
+          press.moved = true;
+          // The drag goes on outside the picture.
+          try {
+            el.setPointerCapture(event.pointerId);
+          } catch {
+            // The pointer is gone already.
+          }
+        }
+        if (press.moved) {
+          const byYaw = (event.clientX - press.x) / globe;
+          const byPitch = (event.clientY - press.y) / globe;
+          const took = Math.max(0.008, (event.timeStamp - press.at) / 1000);
+          yaw += byYaw;
+          pitch = clamp(pitch + byPitch, -TILT, TILT);
+          rest = clamp(pitch, -0.9, 0.9);
+          glideYaw = clamp(lerp(glideYaw, byYaw / took, 0.5), -4, 4);
+          glidePitch = clamp(lerp(glidePitch, byPitch / took, 0.5), -4, 4);
+          press.x = event.clientX;
+          press.y = event.clientY;
+          press.at = event.timeStamp;
+          hover = null;
+          el.style.cursor = "grabbing";
+          if (still) paint(performance.now());
+          return;
+        }
+      }
+      const found = find(overX, overY);
+      const changed = !same(found, hover);
+      hover = found;
+      el.style.cursor = hover ? "pointer" : canTurn() ? "grab" : "";
+      if (still && changed) paint(performance.now());
+    };
+    const up = (event: PointerEvent) => {
+      if (!press || press.id !== event.pointerId) return;
+      if (press.moved) {
+        swallow = event.type === "pointerup";
+        // Held still before letting go: it stays where it was put.
+        if (still || event.timeStamp - press.at > 90) glideYaw = glidePitch = 0;
+        el.style.cursor = canTurn() ? "grab" : "";
+      }
+      press = null;
+      // A finger that lifts rests on nothing.
+      if (event.pointerType !== "mouse") leave();
+    };
+    const leave = () => {
+      over = false;
+      if (!hover) return;
+      hover = null;
+      if (still) paint(performance.now());
     };
     if (clickable) {
+      // A finger on the picture turns the globe; it does not scroll the page.
+      el.style.touchAction = "none";
       el.addEventListener("click", click);
-      el.addEventListener("mousemove", move);
+      el.addEventListener("pointerdown", down);
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+      el.addEventListener("pointerleave", leave);
     }
     // A new size is told after the frame is drawn and before it shows: drawn
     // again at once, the picture never shows wiped or stretched.
@@ -809,9 +1233,14 @@ export function CallGraphic({
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(letGo);
+      window.clearTimeout(later);
       resized.disconnect();
       el.removeEventListener("click", click);
-      el.removeEventListener("mousemove", move);
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.removeEventListener("pointerleave", leave);
     };
   }, [clickable]);
 

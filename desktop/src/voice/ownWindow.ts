@@ -19,6 +19,8 @@ export interface CallShown {
   waiting: number;
   /** The project she is on, and the one the call is about if it is one. */
   focus: CallFocus | null;
+  /** The projects her words name, lit where they are. */
+  lit?: string[];
   only?: string;
 }
 
@@ -38,7 +40,8 @@ export const MAP = "call-map";
 export const FAILED = "call-deed-failed";
 /** From the call's window (and its closing) to the main one: "ready",
  * "end", "app", "back", "mute", "standby", "closed", or "open:" and the
- * project to open in the app. */
+ * project to open in the app (then a space and one of its work orders, to
+ * open that). */
 export const PRESSED = "call-window";
 
 /** How fresh a loudness must be to be worth telling. */
@@ -52,19 +55,21 @@ export function useCallWindow(
   call: Call,
   map: CallMap,
   focus: CallFocus | null,
+  lit: string[],
   only: string | undefined,
   waiting: number,
   /** What waits for the user was asked for from the call's window. */
   onWaiting?: () => void,
-  /** A project was asked for from the call's window. */
-  onOpen?: (project: string) => void,
+  /** A project, or one of its work orders, was asked for from the call's
+   * window. */
+  onOpen?: (project: string, order?: string) => void,
   /** Something was settled from the call's window: done here. */
   onDeed?: (deed: CallDeed) => Promise<void>,
 ) {
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
   const calling = call.state !== "off";
-  const told: CallShown = { state: call.state, hearing: call.hearing, waiting, focus, only };
+  const told: CallShown = { state: call.state, hearing: call.hearing, waiting, focus, lit, only };
   const shown = useRef(told);
   shown.current = told;
   const mapNow = useRef(map);
@@ -115,7 +120,7 @@ export function useCallWindow(
   // What the window shows, as it changes.
   useEffect(() => {
     if (on) void emitTo("call", SHOWN, shown.current).catch(() => {});
-  }, [on, call.state, call.hearing, waiting, only, focus?.project, focus?.mode]);
+  }, [on, call.state, call.hearing, waiting, only, focus?.project, focus?.mode, lit]);
   useEffect(() => {
     if (on) void emitTo("call", MAP, map).catch(() => {});
   }, [on, map]);
@@ -154,7 +159,10 @@ export function useCallWindow(
         void main.unminimize().catch(() => {});
         void main.setFocus().catch(() => {});
         if (event.payload === "app") waitingAsked.current?.();
-        else openAsked.current?.(event.payload.slice("open:".length));
+        else {
+          const [project, order] = event.payload.slice("open:".length).split(" ");
+          openAsked.current?.(project, order || undefined);
+        }
       }
     });
     return () => {

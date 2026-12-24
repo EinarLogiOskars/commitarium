@@ -37,6 +37,7 @@ import { useCallWindow } from "../voice/ownWindow";
 import { useCallMap } from "../voice/useCallMap";
 import {
   callFocus,
+  callNamed,
   CARD_IN_APP,
   type CallDeed,
   type MapAsk,
@@ -164,6 +165,8 @@ import {
 const IDLE_POLL_MS = 20_000;
 const POLL_MS = 2000;
 const CALL_POLL_MS = 350;
+// How long the call's picture stays on the project she chose for a reply.
+const SHOW_MS = 12000;
 
 export { ASSISTANT_CHANGED, WORK_CHANGED };
 /** Asks the open project to show its Vision page. */
@@ -172,6 +175,8 @@ export const OPEN_VISION = "commitarium:open-vision";
 export const OPEN_ASSISTANT = "commitarium:open-assistant";
 /** Opens a project (detail: its ID), as one the assistant created to plan. */
 export const OPEN_PROJECT = "commitarium:open-project";
+/** Opens a work order in its project (detail: both IDs), as the Inbox does. */
+export const OPEN_ORDER = "commitarium:open-order";
 
 const STEPS_LABEL: Record<string, string> = {
   full: "Full (plan, review)",
@@ -1082,10 +1087,40 @@ export function ChatView({
   ]
     .filter(Boolean)
     .join(" ");
+  // Hers to choose (show): the picture turns when a reply of this call
+  // lands, and stays for a while. Her words are mostly said by then, so it
+  // does not wait on the call still speaking; a reply from before is not
+  // shown again.
+  const [chosen, setChosen] = useState<{ show: string; inside: boolean } | null>(null);
+  const seenReply = useRef<{ key: string; id: string | null } | null>(null);
+  const herLast = lastOfHers?.id ?? null;
+  const herShow = lastOfHers?.show ?? "";
+  const herShowInside = lastOfHers?.show_inside ?? false;
+  useEffect(() => {
+    if (!conversation) return;
+    const before = seenReply.current;
+    seenReply.current = { key: targetKey, id: herLast };
+    if (!before || before.key !== targetKey || before.id === herLast) return;
+    setChosen(calling && herShow ? { show: herShow, inside: herShowInside } : null);
+  }, [conversation, targetKey, herLast, herShow, herShowInside, calling]);
+  useEffect(() => {
+    if (!chosen) return;
+    if (!calling) {
+      setChosen(null);
+      return;
+    }
+    const timer = setTimeout(() => setChosen(null), SHOW_MS);
+    return () => clearTimeout(timer);
+  }, [chosen, calling]);
+  const show = chosen?.show ?? "";
+  const showInside = chosen?.inside ?? false;
   const focusNow = useMemo(
-    () => (inProject ? null : callFocus(callMap.projects, working, saying)),
-    [inProject, callMap, working, saying],
+    () => (inProject ? null : callFocus(callMap.projects, working, show, showInside)),
+    [inProject, callMap, working, show, showInside],
   );
+  // The projects her words name light up where they are.
+  const namedNow = inProject ? "" : callNamed(callMap.projects, saying).join(" ");
+  const pictureLit = useMemo(() => namedNow.split(" ").filter(Boolean), [namedNow]);
   const callFocusProject = focusNow?.project;
   const callFocusMode = focusNow?.mode;
   const pictureFocus = useMemo(
@@ -1113,14 +1148,19 @@ export function ChatView({
       setConversation(await answerAssistantQuestions(chat, deed.message, deed.answers));
     }
   };
-  const openFromCall = useCallback((project: string) => {
+  const openFromCall = useCallback((project: string, order?: string) => {
     setCallInChat(true);
-    window.dispatchEvent(new CustomEvent(OPEN_PROJECT, { detail: project }));
+    window.dispatchEvent(
+      order
+        ? new CustomEvent(OPEN_ORDER, { detail: { project, order } })
+        : new CustomEvent(OPEN_PROJECT, { detail: project }),
+    );
   }, []);
   const callWindow = useCallWindow(
     call,
     callMap,
     pictureFocus,
+    pictureLit,
     inProject ? scope : undefined,
     waitingForUser,
     () =>
@@ -1586,6 +1626,7 @@ export function ChatView({
       call={call}
       map={callMap}
       focus={pictureFocus}
+      lit={pictureLit}
       only={inProject ? scope : undefined}
       onOpenProject={inProject ? undefined : openFromCall}
       onDeed={(deed) => doDeed.current(deed)}
