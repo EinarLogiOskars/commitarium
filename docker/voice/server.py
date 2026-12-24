@@ -142,12 +142,15 @@ def no_card(part: str, error: Exception) -> None:
 
 
 def listener(name: str) -> WhisperModel:
+    global ears_form
     if on_card["ears"]:
         # Its compact form first: about a quarter of the card's memory, and
         # no slower. A card that cannot take that form gets the full one.
         for form in ("int8_float32", "float32"):
             try:
-                return WhisperModel(where(name), device="cuda", compute_type=form)
+                model = WhisperModel(where(name), device="cuda", compute_type=form)
+                ears_form = form
+                return model
             except ValueError:
                 continue
             except Exception as error:  # noqa: BLE001 - too old a driver, no room left
@@ -192,11 +195,49 @@ def card_memory() -> tuple[int, int] | None:
 # grew by from before the part was loaded to after it first worked. Zero
 # while it is not on the card.
 took = {"hearing": 0, "kokoro": 0}
+# The form the recognition model was last loaded in on the card.
+ears_form = ""
 
 
-def measured(part: str, on: bool, before: tuple[int, int] | None) -> None:
-    after = card_memory() if on and before else None
-    took[part] = max(0, after[0] - before[0]) if after else 0
+# What each part was last counted to take when nothing else was moving onto
+# the card, by its name (and for hearing, its model's).
+usual: dict[str, int] = {}
+
+
+def guessed(part: str, name: str) -> int:
+    """About what a part takes on a card, in MiB, where it cannot be counted.
+
+    From the homelab's card: Kokoro some 600 MiB for a sentence, and a
+    recognition model a little over half its file's size in its compact form
+    and twice it in its full one.
+    """
+    if part != "hearing":
+        return 600
+    try:
+        size = os.path.getsize(os.path.join(where(name), "model.bin")) >> 20
+    except OSError:
+        return 0
+    return size * 11 // 20 if ears_form == "int8_float32" else size * 2
+
+
+def measured(part: str, on: bool, before: tuple[int, int] | None, name: str = "") -> None:
+    """Counts what a part added to the card's use, off the thread that answers.
+
+    While the experimental voice is loading too, the growth is not this
+    part's alone: what it was last counted to take stands in.
+    """
+    if not (on and before):
+        took[part] = 0
+        return
+    alone = chatter_state != "downloading"
+    took[part] = usual.get(part + name) or guessed(part, name)
+
+    def count() -> None:
+        after = card_memory()
+        if after and alone and chatter_state != "downloading" and took[part]:
+            usual[part + name] = took[part] = max(0, after[0] - before[0])
+
+    threading.Thread(target=count, daemon=True).start()
 
 
 def folder_size(path: str) -> int:
@@ -475,8 +516,9 @@ def hearing() -> dict:
                 "memory": {
                     "used": memory[0],
                     "total": memory[1],
-                    "hearing": took["hearing"],
-                    "voice": took["kokoro"] + chatter_took,
+                    # Counted apart, so never more together than is in use.
+                    "hearing": min(took["hearing"], memory[0]),
+                    "voice": min(took["kokoro"] + chatter_took, max(0, memory[0] - took["hearing"])),
                 }
             }
             if memory
@@ -564,7 +606,7 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True, voice: str = "")
         try:
             words = heard()
             if loaded_now:
-                measured("hearing", on_card["ears"], before)
+                measured("hearing", on_card["ears"], before, name)
             return words
         except Exception as error:  # noqa: BLE001
             took["hearing"] = 0

@@ -1799,10 +1799,20 @@ function VoiceSection() {
 
   // The card's memory changes as she loads and lets go of her models, so
   // it is looked at for as long as this is open.
-  const watching = arriving || (card && !!hearing?.memory);
+  const watching = arriving || (card && !!hearing?.card);
   useEffect(() => {
     if (!watching) return;
-    const timer = setInterval(() => void serverHearing().then(setHearing), arriving ? 2000 : 5000);
+    // One look that fails says nothing: only a second in a row is taken as
+    // the voice service being gone.
+    let missed = 0;
+    const timer = setInterval(
+      () =>
+        void serverHearing().then((now) => {
+          missed = now ? 0 : missed + 1;
+          if (now || missed > 1) setHearing(now);
+        }),
+      arriving ? 2000 : 5000,
+    );
     return () => clearInterval(timer);
   }, [watching, arriving]);
 
