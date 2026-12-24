@@ -1315,6 +1315,7 @@ func TestProjectAgentSettingsResolveAgents(t *testing.T) {
 
 // Handing a project to the assistant makes its runs go through and merge on
 // their own, as a new app's do: nothing waits on a user who handed it over.
+// Taking it back makes merges wait for the user again.
 func TestBuildingEverythingRunsAndMergesOnItsOwn(t *testing.T) {
 	built := project.Project{ID: "prj_app", Name: "Sleep Log", AssistantMode: project.AssistantModeBuilds,
 		AutonomyPolicy: project.AutonomyPolicyRunToCompletion, MergePolicy: project.MergePolicyAutoAfterGates}
@@ -1338,8 +1339,11 @@ func TestBuildingEverythingRunsAndMergesOnItsOwn(t *testing.T) {
 	again := httptest.NewRecorder()
 	handler.ServeHTTP(again, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
 		strings.NewReader(`{"assistant_mode":"assists"}`)))
-	if again.Code != http.StatusOK || service.receivedAutonomyPolicy != "" || service.receivedMergePolicy != "" {
-		t.Fatalf("switching back changed the policies: autonomy=%q merge=%q",
+	// Back under Ask first, merges are the user's again; how far runs go
+	// on their own stays as it was.
+	if again.Code != http.StatusOK || service.receivedAutonomyPolicy != "" ||
+		service.receivedMergePolicy != project.MergePolicyRequireUserApproval {
+		t.Fatalf("switching back: autonomy=%q merge=%q",
 			service.receivedAutonomyPolicy, service.receivedMergePolicy)
 	}
 }

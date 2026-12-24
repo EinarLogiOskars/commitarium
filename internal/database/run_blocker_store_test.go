@@ -83,3 +83,85 @@ func TestLastTurnSaysWhatTheAgentDid(t *testing.T) {
 		t.Fatalf("turn = %+v found=%t err=%v", turn, found, err)
 	}
 }
+
+// A change of who merges reaches the work already under way: its work order
+// and run take the new policy, and the run waiting at its merge gate is
+// answered; another project's work is left as it was.
+func TestOpenWorkTakesTheNewMergePolicy(t *testing.T) {
+	db, store := newTestExecutionStore(t)
+	run, session := createExecutionRecords(t, db, store)
+	var projectID string
+	if err := db.QueryRowContext(t.Context(),
+		`SELECT project_id FROM features WHERE id = ?`, run.FeatureID).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	set := func(project string) []string {
+		t.Helper()
+		waiting, err := store.SetOpenMergePolicy(t.Context(), project, "auto_after_gates")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waiting
+	}
+	if waiting := set("another-project"); len(waiting) != 0 {
+		t.Fatalf("another project's runs = %v", waiting)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != run.MergePolicy {
+		t.Fatalf("policy changed for another project: %q err=%v", got.MergePolicy, err)
+	}
+	if waiting := set(projectID); len(waiting) != 0 {
+		t.Fatalf("a running run was answered as waiting: %v", waiting)
+	}
+	got, err := store.GetRun(t.Context(), run.ID)
+	if err != nil || got.MergePolicy != "auto_after_gates" {
+		t.Fatalf("run policy = %q err=%v", got.MergePolicy, err)
+	}
+	var featurePolicy string
+	if err := db.QueryRowContext(t.Context(),
+		`SELECT merge_policy FROM features WHERE id = ?`, run.FeatureID).Scan(&featurePolicy); err != nil ||
+		featurePolicy != "auto_after_gates" {
+		t.Fatalf("work order policy = %q err=%v", featurePolicy, err)
+	}
+	now := session.UpdatedAt.Add(time.Minute)
+	if _, err := store.TransitionSession(t.Context(), execution.SessionTransition{
+		SessionID: session.ID, Expected: execution.SessionStatusRunning,
+		Status: execution.SessionStatusWaitingForUser, OccurredAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionRun(t.Context(), execution.RunTransition{
+		RunID: run.ID, Expected: execution.RunStatusRunning, Status: execution.RunStatusWaitingForUser,
+		WaitKind: execution.RunWaitKindMergeGate, OccurredAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if waiting := set(projectID); len(waiting) != 1 || waiting[0] != run.ID {
+		t.Fatalf("runs at the merge gate = %v", waiting)
+	}
+	// Back to the user's approval, Commitarium's own quick changes excepted;
+	// and one run can be given the user's word by itself.
+	if _, err := db.ExecContext(t.Context(), `UPDATE features SET preview_check = 1 WHERE id = ?`, run.FeatureID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetOpenMergePolicy(t.Context(), projectID, "require_user_approval"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != "auto_after_gates" {
+		t.Fatalf("a quick change's policy = %q err=%v", got.MergePolicy, err)
+	}
+	if _, err := db.ExecContext(t.Context(), `UPDATE features SET preview_check = 0 WHERE id = ?`, run.FeatureID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetOpenMergePolicy(t.Context(), projectID, "require_user_approval"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != "require_user_approval" {
+		t.Fatalf("lowered policy = %q err=%v", got.MergePolicy, err)
+	}
+	if err := store.SetRunMergePolicy(t.Context(), run.ID, "auto_after_gates"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != "auto_after_gates" {
+		t.Fatalf("one run's policy = %q err=%v", got.MergePolicy, err)
+	}
+}

@@ -132,6 +132,9 @@ const (
 	// AssistantRecoverWorkOrder recovers a work order whose run waits on a
 	// blocker, in the way How names (ADR-032).
 	AssistantRecoverWorkOrder AssistantActionType = "recover_work_order"
+	// AssistantMergeWorkOrder merges a work order that waits at its merge
+	// gate, when the user said to.
+	AssistantMergeWorkOrder AssistantActionType = "merge_work_order"
 	// AssistantCloseWorkOrder ends a work order without merging it, keeping
 	// its history: a duplicate, or work the user no longer wants.
 	AssistantCloseWorkOrder AssistantActionType = "close_work_order"
@@ -800,6 +803,10 @@ func (action AssistantAction) validate() error {
 	case AssistantCloseWorkOrder:
 		if action.WorkOrderID == "" {
 			return fmt.Errorf("closing needs a work order")
+		}
+	case AssistantMergeWorkOrder:
+		if action.WorkOrderID == "" {
+			return fmt.Errorf("merging needs a work order")
 		}
 	case AssistantLinkWorkOrders:
 		if len(action.Links) == 0 || len(action.Links) > maxLinks {

@@ -171,6 +171,11 @@ func HardLimit(action Action, limits Limits) string {
 		// raises it only when the user plainly asked; otherwise she asks.
 		return "building everything here waits for your yes."
 	}
+	if action.Type == featureartifact.AssistantMergeWorkOrder && !limits.Builds && !action.Asked {
+		// Under Ask first a merge is the user's word: theirs to say, in the
+		// chat or aloud, or to give with the card.
+		return "merging it waits for your word."
+	}
 	if action.Type == featureartifact.AssistantRecoverWorkOrder && action.How == "back_to_ready" && !limits.Builds && !action.Asked {
 		// Back to Ready throws work away: the user's call, unless they asked
 		// for it or she builds everything here, where she may start stuck

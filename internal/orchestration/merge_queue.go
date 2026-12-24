@@ -12,6 +12,7 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
+	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/worker"
 )
 
@@ -175,6 +176,16 @@ func (starter *RemoteLeadStarter) mergeInTurn(ctx context.Context, runID string)
 	starter.release(runID)
 	if err != nil || run.Paused || run.Status != execution.RunStatusWaitingForUser ||
 		run.WaitKind != execution.RunWaitKindMergeGate || !execution.InMergeQueue(run.Reason) {
+		return
+	}
+	if run.MergePolicy != project.MergePolicyAutoAfterGates {
+		// Its merge became the user's to approve while it stood in line: it
+		// leaves the line, which moves on, and waits for them.
+		if err := starter.waitRun(ctx, runID, implementationApprovedReason, execution.RunWaitKindMergeGate); err != nil {
+			starter.reportError(fmt.Errorf("have run %q wait for its merge approval: %w", runID, err))
+			return
+		}
+		starter.leaveMergeQueue(ctx, runID)
 		return
 	}
 	if err := starter.mergeAfterGates(ctx, run, false); err != nil && !errors.Is(err, ErrRunAlreadyActive) {

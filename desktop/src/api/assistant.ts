@@ -75,6 +75,7 @@ export type AssistantActionType =
   | "continue_work_order"
   | "recover_work_order"
   | "close_work_order"
+  | "merge_work_order"
   | "link_work_orders"
   | "create_app"
   | "plan_project"
