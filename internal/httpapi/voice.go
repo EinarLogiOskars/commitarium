@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -255,6 +256,20 @@ func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 		// Each experimental voice: ready, downloading, failed, absent, or
 		// unavailable where no card can run it.
 		Voice map[string]string `json:"voice,omitempty"`
+		// The card's memory in MiB: in use and in all, and about how much
+		// of it her hearing and her voice hold.
+		Memory *struct {
+			Used    int `json:"used"`
+			Total   int `json:"total"`
+			Hearing int `json:"hearing"`
+			Voice   int `json:"voice"`
+		} `json:"memory,omitempty"`
+		// Downloads under way, by the name of the model or voice: how much
+		// is here and, where known, how much it is, in MiB.
+		Progress map[string]struct {
+			Done  int  `json:"done"`
+			Total *int `json:"total,omitempty"`
+		} `json:"progress,omitempty"`
 	}
 	if response.StatusCode != http.StatusOK ||
 		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&hearing) != nil {
@@ -262,4 +277,53 @@ func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, hearing, "voice hearing")
+}
+
+// voiceDownload is how far the server's host is with downloading the voice
+// service, as it last said (host/src/voice.rs): the service itself cannot
+// say, not being there yet.
+type voiceDownload struct {
+	mu    sync.Mutex
+	done  int
+	total *int
+	at    time.Time
+}
+
+// voiceDownloadFresh is how long the host's word stands: it says every two
+// seconds, so a host that went quiet is no longer downloading.
+const voiceDownloadFresh = 20 * time.Second
+
+// voiceDownloadHandler takes the host's word on its download of the voice
+// service (POST: done and, where known, total, in MiB; neither when it is
+// over) and gives it to Settings (GET: the same, or nothing when no
+// download is under way).
+func (api *API) voiceDownloadHandler(w http.ResponseWriter, r *http.Request) {
+	download := &api.voiceDownload
+	if r.Method == http.MethodPost {
+		var said struct {
+			Done  *int `json:"done"`
+			Total *int `json:"total"`
+		}
+		if !decodeSingleJSON(w, r, &said) {
+			return
+		}
+		download.mu.Lock()
+		if said.Done == nil || *said.Done < 0 {
+			download.at = time.Time{}
+		} else {
+			download.done, download.total, download.at = *said.Done, said.Total, time.Now()
+		}
+		download.mu.Unlock()
+	}
+	download.mu.Lock()
+	defer download.mu.Unlock()
+	if time.Since(download.at) > voiceDownloadFresh {
+		writeJSON(w, http.StatusOK, map[string]any{}, "voice download")
+		return
+	}
+	body := map[string]any{"done": download.done}
+	if download.total != nil {
+		body["total"] = *download.total
+	}
+	writeJSON(w, http.StatusOK, body, "voice download")
 }

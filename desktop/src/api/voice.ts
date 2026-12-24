@@ -74,6 +74,28 @@ export interface Hearing {
   card?: boolean;
   /** Each experimental voice's state; "unavailable" where no card runs it. */
   voice?: Record<string, HearingState | "unavailable">;
+  /** The card's memory in MiB: in use and in all, and about how much of it
+   * her hearing and her voice hold. */
+  memory?: { used: number; total: number; hearing: number; voice: number };
+  /** Downloads under way, by model or voice name, in MiB; `total` is absent
+   * where it is not known. */
+  progress?: Record<string, { done: number; total?: number }>;
+}
+
+/**
+ * How far the server's host is with downloading the voice service, in MiB;
+ * null when no download is under way. `total` is absent where not known.
+ */
+export async function serverVoiceDownload(): Promise<{ done: number; total?: number } | null> {
+  try {
+    const response = await fetch(`${COORDINATOR_BASE}/api/v1/voice/download`, {
+      headers: await coordinatorAuth(),
+    });
+    const body = response.ok ? ((await response.json()) as { done?: number; total?: number }) : {};
+    return typeof body.done === "number" ? { done: body.done, total: body.total } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

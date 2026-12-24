@@ -90,3 +90,31 @@ func TestSpeechNamesTheChosenVoice(t *testing.T) {
 		}
 	}
 }
+
+// The host says how far its download of the voice service is, Settings reads
+// it, and it is gone once the host says the download is over.
+func TestVoiceDownloadIsPassedOn(t *testing.T) {
+	api := &API{}
+	ask := func(method, body string) string {
+		recorder := httptest.NewRecorder()
+		api.voiceDownloadHandler(recorder, httptest.NewRequest(method, "/api/v1/voice/download", strings.NewReader(body)))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s %s got %d", method, body, recorder.Code)
+		}
+		return strings.TrimSpace(recorder.Body.String())
+	}
+	if got := ask(http.MethodGet, ""); got != "{}" {
+		t.Fatalf("with no download got %s", got)
+	}
+	ask(http.MethodPost, `{"done": 1290, "total": 3050}`)
+	if got := ask(http.MethodGet, ""); got != `{"done":1290,"total":3050}` {
+		t.Fatalf("mid-download got %s", got)
+	}
+	ask(http.MethodPost, `{"done": 12}`)
+	if got := ask(http.MethodGet, ""); got != `{"done":12}` {
+		t.Fatalf("with its size unknown got %s", got)
+	}
+	if got := ask(http.MethodPost, `{}`); got != "{}" {
+		t.Fatalf("once over got %s", got)
+	}
+}

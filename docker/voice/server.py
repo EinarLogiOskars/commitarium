@@ -49,7 +49,9 @@ import ctranslate2
 import numpy as np
 import onnxruntime
 from faster_whisper import WhisperModel
+from faster_whisper.utils import _MODELS as MODEL_HOMES
 from faster_whisper.utils import download_model
+from huggingface_hub import HfApi
 from kokoro_onnx import Kokoro
 
 VOICE = os.environ.get("COMMITARIUM_VOICE", "af_heart")
@@ -87,6 +89,11 @@ chatter_voice = ""
 chatter_state = "absent"
 chatter_process = None
 chatter_turn = 0
+# Whether its set-up is downloading (its libraries, or its model the first
+# time) rather than only loading what is here.
+chatter_installing = False
+# About how much of the card it holds, in MiB, as its process last told.
+chatter_took = 0
 chatter_lock = threading.Lock()
 # One download of the libraries at a time, whichever voice asked.
 chatter_install = threading.Lock()
@@ -101,6 +108,8 @@ used = time.monotonic()
 # "failed".
 fetching: dict[str, str] = {}
 fetching_lock = threading.Lock()
+# What a model's home holds that is not downloaded with it.
+NOT_FETCHED = (".gitattributes", "README.md")
 
 # Her name is Spanish, short for María del Carmen, and said like "mica". The
 # model reads it as English unless it is spelled the way it sounds.
@@ -133,12 +142,15 @@ def no_card(part: str, error: Exception) -> None:
 
 
 def listener(name: str) -> WhisperModel:
+    global ears_form
     if on_card["ears"]:
         # Its compact form first: about a quarter of the card's memory, and
         # no slower. A card that cannot take that form gets the full one.
         for form in ("int8_float32", "float32"):
             try:
-                return WhisperModel(where(name), device="cuda", compute_type=form)
+                model = WhisperModel(where(name), device="cuda", compute_type=form)
+                ears_form = form
+                return model
             except ValueError:
                 continue
             except Exception as error:  # noqa: BLE001 - too old a driver, no room left
@@ -163,6 +175,127 @@ def speaker() -> Kokoro:
     return Kokoro.from_session(onnxruntime.InferenceSession(model, providers=["CPUExecutionProvider"]), voices)
 
 
+def card_memory() -> tuple[int, int] | None:
+    """The card's memory in use and in all, in MiB; None where it cannot be read."""
+    try:
+        told = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.splitlines()[0]
+        used_now, total = (int(part) for part in told.split(","))
+        return used_now, total
+    except Exception:  # noqa: BLE001 - no such tool, no card
+        return None
+
+
+# About how much of the card each part took, in MiB: what the card's use
+# grew by from before the part was loaded to after it first worked. Zero
+# while it is not on the card.
+took = {"hearing": 0, "kokoro": 0}
+# The form the recognition model was last loaded in on the card.
+ears_form = ""
+
+
+# What each part was last counted to take when nothing else was moving onto
+# the card, by its name (and for hearing, its model's).
+usual: dict[str, int] = {}
+
+
+def guessed(part: str, name: str) -> int:
+    """About what a part takes on a card, in MiB, where it cannot be counted.
+
+    From the homelab's card: Kokoro some 600 MiB for a sentence, and a
+    recognition model a little over half its file's size in its compact form
+    and twice it in its full one.
+    """
+    if part != "hearing":
+        return 600
+    try:
+        size = os.path.getsize(os.path.join(where(name), "model.bin")) >> 20
+    except OSError:
+        return 0
+    return size * 11 // 20 if ears_form == "int8_float32" else size * 2
+
+
+def measured(part: str, on: bool, before: tuple[int, int] | None, name: str = "") -> None:
+    """Counts what a part added to the card's use, off the thread that answers.
+
+    While the experimental voice is loading too, the growth is not this
+    part's alone: what it was last counted to take stands in.
+    """
+    if not (on and before):
+        took[part] = 0
+        return
+    alone = chatter_state != "downloading"
+    took[part] = usual.get(part + name) or guessed(part, name)
+
+    def count() -> None:
+        after = card_memory()
+        if after and alone and chatter_state != "downloading" and took[part]:
+            usual[part + name] = took[part] = max(0, after[0] - before[0])
+
+    threading.Thread(target=count, daemon=True).start()
+
+
+def folder_size(path: str) -> int:
+    """What a folder holds, in bytes, for how far a download is."""
+    size = 0
+    for where_, _, files in os.walk(path):
+        for name in files:
+            try:
+                size += os.lstat(os.path.join(where_, name)).st_size
+            except OSError:
+                pass
+    return size
+
+
+# How large each recognition model on its way is, in bytes, once known.
+fetch_sizes: dict[str, int] = {}
+# About what the experimental voice downloads the first time, in bytes: its
+# libraries, which arrive packed in its temporary folder before they are
+# unpacked, and then its model.
+CHATTER_LIBRARIES_SIZE = 3177 << 20
+CHATTER_MODEL_SIZE = 2900 << 20
+# How far its download was last seen, so unpacking never counts backwards,
+# and what its models' folder held when this set-up began.
+chatter_seen = {"libraries": 0, "models_before": 0, "fresh": False}
+
+
+def progress() -> dict:
+    """For each download under way: how much is here and how much it is, in MiB.
+
+    The whole is left out where it is not known.
+    """
+    with fetching_lock:
+        models = [name for name, state in fetching.items() if state == "downloading"]
+    under_way = {}
+    for name in models:
+        under_way[name] = {"done": folder_size(where(name)) >> 20}
+        if name in fetch_sizes:
+            under_way[name]["total"] = fetch_sizes[name] >> 20
+    with chatter_lock:
+        voice, installing = chatter_voice, chatter_state == "downloading" and chatter_installing
+    if installing:
+        models = max(0, folder_size(os.path.join(CHATTER_HOME, "hf")) - chatter_seen["models_before"])
+        if chatter_seen["fresh"]:
+            if os.path.exists(os.path.join(CHATTER_HOME, "env", ".ready")):
+                chatter_seen["libraries"] = CHATTER_LIBRARIES_SIZE
+            else:
+                packed = min(folder_size(os.path.join(CHATTER_HOME, "tmp")), CHATTER_LIBRARIES_SIZE)
+                chatter_seen["libraries"] = max(chatter_seen["libraries"], packed)
+            # It is about that much: never shown as done before it is.
+            total = CHATTER_LIBRARIES_SIZE + CHATTER_MODEL_SIZE
+            done = min(chatter_seen["libraries"] + models, total * 99 // 100)
+            under_way[voice] = {"done": done >> 20, "total": total >> 20}
+        else:
+            # Another of its models, whose size is not known.
+            under_way[voice] = {"done": models >> 20}
+    return under_way
+
+
 def wav_of(samples, rate: int) -> bytes:
     pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
     out = io.BytesIO()
@@ -179,12 +312,13 @@ def chatter_stop(state: str = "absent", turn: int | None = None) -> None:
 
     With a turn, only when that turn is still the current one.
     """
-    global chatter_voice, chatter_state, chatter_process, chatter_turn
+    global chatter_voice, chatter_state, chatter_process, chatter_turn, chatter_took
     with chatter_lock:
         if turn is not None and turn != chatter_turn:
             return
         process, chatter_process, chatter_state = chatter_process, None, state
         chatter_turn += 1
+        chatter_took = 0
         if state == "absent":
             chatter_voice = ""
     if process is not None:
@@ -215,7 +349,7 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
         chatter_voice, chatter_state, turn = voice, "downloading", chatter_turn
 
     def work() -> None:
-        global chatter_state, chatter_process, used
+        global chatter_state, chatter_process, chatter_installing, chatter_took, used
         env = dict(
             os.environ,
             HF_HOME=os.path.join(CHATTER_HOME, "hf"),
@@ -227,7 +361,17 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
         env.pop("LD_LIBRARY_PATH", None)
         venv = os.path.join(CHATTER_HOME, "env")
         pip = [os.path.join(venv, "bin", "pip"), "install", "--quiet", "--no-cache-dir"]
+        # Its models are marked once a start has brought them, each its own.
+        fetched = os.path.join(CHATTER_HOME, "hf", f".{voice}-ready")
         try:
+            with chatter_lock:
+                if turn == chatter_turn:
+                    chatter_seen.update(
+                        libraries=0,
+                        models_before=folder_size(os.path.join(CHATTER_HOME, "hf")),
+                        fresh=not os.path.exists(os.path.join(venv, ".ready")),
+                    )
+                    chatter_installing = not (os.path.exists(os.path.join(venv, ".ready")) and os.path.exists(fetched))
             with chatter_install:
                 if not os.path.exists(os.path.join(venv, ".ready")):
                     shutil.rmtree(CHATTER_HOME, ignore_errors=True)
@@ -261,10 +405,14 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
             # Its first start downloads the model, some GB.
             while process.poll() is None:
                 try:
-                    with urllib.request.urlopen(CHATTER_URL + "/health", timeout=2):
+                    with urllib.request.urlopen(CHATTER_URL + "/health", timeout=2) as health:
+                        holds = int(health.headers.get("X-Card-MiB") or 0)
                         with chatter_lock:
                             if turn == chatter_turn:
                                 chatter_state = "ready"
+                                chatter_took = holds
+                                chatter_installing = False
+                                open(fetched, "w").close()
                                 # Made ready from Settings, it waits for a
                                 # call as long as one that just spoke.
                                 used = time.monotonic()
@@ -281,6 +429,7 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
 
 def chatter_says(text: str) -> bytes | None:
     """The sentence in the experimental voice; None when Kokoro is to say it."""
+    global chatter_took
     with chatter_lock:
         if chatter_state != "ready":
             return None
@@ -292,7 +441,11 @@ def chatter_says(text: str) -> bytes | None:
             headers={"Content-Type": "application/json"},
         )
         with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read()
+            sound, holds = response.read(), int(response.headers.get("X-Card-MiB") or 0)
+        with chatter_lock:
+            if turn == chatter_turn:
+                chatter_took = holds
+        return sound
     except urllib.error.HTTPError as error:
         # It is there and could not say this one sentence: Kokoro says it.
         print(f"[voice] the experimental voice could not say a sentence, Kokoro does: {error}", flush=True)
@@ -334,6 +487,11 @@ def fetch(name: str, again: bool = False) -> None:
         target = where(name)
         try:
             shutil.rmtree(target, ignore_errors=True)
+            try:
+                files = HfApi().model_info(MODEL_HOMES[name], files_metadata=True).siblings
+                fetch_sizes[name] = sum(file.size or 0 for file in files if file.rfilename not in NOT_FETCHED)
+            except Exception:  # noqa: BLE001 - its size is only for showing how far it is
+                pass
             download_model(name, output_dir=target)
             with fetching_lock:
                 open(os.path.join(target, ".ready"), "w").close()
@@ -349,7 +507,25 @@ def fetch(name: str, again: bool = False) -> None:
 def hearing() -> dict:
     with fetching_lock:
         on_their_way = dict(fetching)
+    memory = card_memory() if CARD else None
     return {
+        # The card's memory in MiB: in use and in all, and about how much of
+        # it her hearing and her voice hold.
+        **(
+            {
+                "memory": {
+                    "used": memory[0],
+                    "total": memory[1],
+                    # Counted apart, so never more together than is in use.
+                    "hearing": min(took["hearing"], memory[0]),
+                    "voice": min(took["kokoro"] + chatter_took, max(0, memory[0] - took["hearing"])),
+                }
+            }
+            if memory
+            else {}
+        ),
+        # Downloads under way, by the name of what is downloaded.
+        "progress": progress(),
         "built_in": BUILT_IN,
         "loaded": whisper_name,
         # Whether the graphics card does any of the work.
@@ -405,9 +581,11 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True, voice: str = "")
     if not one_remark_at_a_time.acquire(blocking=wait):
         return None
     try:
-        if whisper_name != name:
+        loaded_now = whisper_name != name
+        if loaded_now:
             whisper, whisper_name = None, None
             gc.collect()
+            before = card_memory() if on_card["ears"] else None
             whisper, whisper_name = listener(name), name
         used = time.monotonic()
 
@@ -426,8 +604,12 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True, voice: str = "")
             return HEARD_NAME.sub("Mayka", words)
 
         try:
-            return heard()
+            words = heard()
+            if loaded_now:
+                measured("hearing", on_card["ears"], before, name)
+            return words
         except Exception as error:  # noqa: BLE001
+            took["hearing"] = 0
             if not on_card["ears"]:
                 raise
             # The card gave out mid-remark (no room left, say): the
@@ -453,16 +635,22 @@ def speech(text: str, voice: str = "") -> bytes:
                 # Kokoro gives the card back while the other voice speaks.
                 if kokoro is not None:
                     kokoro = None
+                    took["kokoro"] = 0
                     gc.collect()
                 return sound
         elif chatter_voice:
             # No longer chosen: its process and its share of the card go.
             chatter_stop()
-        if kokoro is None:
+        loaded_now = kokoro is None
+        if loaded_now:
+            before = card_memory() if on_card["voice"] else None
             kokoro = speaker()
         try:
             samples, rate = kokoro.create(said, voice=VOICE, speed=1.0, lang="en-us")
+            if loaded_now:
+                measured("kokoro", on_card["voice"], before)
         except Exception as error:  # noqa: BLE001
+            took["kokoro"] = 0
             if not on_card["voice"]:
                 raise
             # As with the ears: the processor says this and what follows.
@@ -483,6 +671,7 @@ def let_go_when_idle() -> None:
         with one_at_a_time, one_remark_at_a_time:
             if time.monotonic() - used >= IDLE:
                 kokoro, whisper, whisper_name = None, None, None
+                took["hearing"] = took["kokoro"] = 0
                 if chatter_state == "ready":
                     chatter_stop()
         gc.collect()

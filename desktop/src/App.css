@@ -1920,6 +1920,94 @@ progress {
   min-width: 0;
   max-width: 100%;
 }
+/* How far a download on the server is (Settings → Server → Voice). */
+.voice-download {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 8px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.voice-download__track,
+.card-memory__track {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--muted) 20%, transparent);
+  overflow: hidden;
+}
+.voice-download__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.6s ease-out;
+}
+/* Its size is not known, or it is being unpacked and started: a band that
+   keeps moving, so it never looks stuck. */
+.voice-download__track--moving::before {
+  content: "";
+  width: 30%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  animation: voice-download-moving 1.4s ease-in-out infinite alternate;
+}
+@keyframes voice-download-moving {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(234%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-download__fill {
+    transition: none;
+  }
+  .voice-download__track--moving::before {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
+}
+/* The graphics card's memory, by what holds it. */
+.card-memory {
+  margin: 2px 0 8px;
+}
+.card-memory__part {
+  display: block;
+  height: 100%;
+  transition: width 0.6s ease-out;
+}
+.card-memory__part--hearing {
+  background: var(--accent);
+}
+.card-memory__part--voice {
+  background: var(--blue);
+}
+.card-memory__part--other {
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.card-memory__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 6px 0 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.card-memory__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.card-memory__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
 .msg__tools {
   display: flex;
   gap: 2px;
