@@ -19,6 +19,15 @@ while is let go, so a server that never takes a call spends no memory on one.
 Where the image has the libraries for it and the server an NVIDIA graphics
 card, both models run on the card, which is several times faster. Anything
 the card cannot do is done on the processor instead.
+
+Experimental: on a card the owner may choose Chatterbox as her voice, its
+Turbo model or the smaller and quicker Nano (the X-Voice header, or POST
+/hearing). It sounds more natural, takes more of
+the card and a second or so longer to start a sentence, and is no longer
+maintained by its makers, so nothing of it is in the image: its libraries and
+model are downloaded to the models' volume when it is chosen and run in a
+process of their own (chatter.py). It copies her voice from a sample Kokoro
+speaks. Until it is ready, and whenever it fails, Kokoro speaks.
 """
 
 import gc
@@ -27,8 +36,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
+import urllib.request
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -51,6 +63,32 @@ IDLE = 30 * 60
 OFFERED = ("tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo", "large-v3")
 BUILT_IN = "small.en"
 STORE = "/models"
+
+# The experimental voices: what chatter.py is told for each, their libraries
+# (the release for what they need, then the makers' last code, which has the
+# Nano model), the sample of her voice they copy, and where their process
+# answers.
+CHATTER_VOICES = {"chatterbox": [], "chatterbox-nano": ["nano"]}
+CHATTER_LIBRARIES = "chatterbox-tts==0.1.7"
+CHATTER_CODE = "https://github.com/resemble-ai/chatterbox/archive/ab55923c27757c90cfcc407baa57dc25a7d25217.zip"
+CHATTER_HOME = os.path.join(STORE, "chatterbox")
+CHATTER_SAMPLE = os.path.join(CHATTER_HOME, "mayka.wav")
+CHATTER_URL = "http://127.0.0.1:8881"
+SAMPLE_TEXT = (
+    "Hello, this is Myka. I looked through the project this morning, and two work orders are ready for you "
+    "to check. The first one adds the new settings page, and the second one fixes the sign in flow on the phone."
+)
+# Which of them is wanted ("" for none) and how far it is: "absent",
+# "downloading" (its libraries, then its model, then loading), "ready" or
+# "failed". Each time that changes hands the turn goes up, so work begun for
+# an earlier choice knows to stop.
+chatter_voice = ""
+chatter_state = "absent"
+chatter_process = None
+chatter_turn = 0
+chatter_lock = threading.Lock()
+# One download of the libraries at a time, whichever voice asked.
+chatter_install = threading.Lock()
 
 one_at_a_time = threading.Lock()
 one_remark_at_a_time = threading.Lock()
@@ -96,10 +134,16 @@ def no_card(part: str, error: Exception) -> None:
 
 def listener(name: str) -> WhisperModel:
     if on_card["ears"]:
-        try:
-            return WhisperModel(where(name), device="cuda", compute_type="float32")
-        except Exception as error:  # noqa: BLE001 - too old a driver, no room left
-            no_card("ears", error)
+        # Its compact form first: about a quarter of the card's memory, and
+        # no slower. A card that cannot take that form gets the full one.
+        for form in ("int8_float32", "float32"):
+            try:
+                return WhisperModel(where(name), device="cuda", compute_type=form)
+            except ValueError:
+                continue
+            except Exception as error:  # noqa: BLE001 - too old a driver, no room left
+                no_card("ears", error)
+                break
     return WhisperModel(where(name), device="cpu", compute_type="int8")
 
 
@@ -117,6 +161,136 @@ def speaker() -> Kokoro:
             no_card("voice", error)
     on_card["voice"] = False
     return Kokoro.from_session(onnxruntime.InferenceSession(model, providers=["CPUExecutionProvider"]), voices)
+
+
+def wav_of(samples, rate: int) -> bytes:
+    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
+    out = io.BytesIO()
+    with wave.open(out, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(rate)
+        audio.writeframes(pcm.tobytes())
+    return out.getvalue()
+
+
+def chatter_stop(state: str = "absent", turn: int | None = None) -> None:
+    """Ends the experimental voice's process, leaving what it downloaded.
+
+    With a turn, only when that turn is still the current one.
+    """
+    global chatter_voice, chatter_state, chatter_process, chatter_turn
+    with chatter_lock:
+        if turn is not None and turn != chatter_turn:
+            return
+        process, chatter_process, chatter_state = chatter_process, None, state
+        chatter_turn += 1
+        if state == "absent":
+            chatter_voice = ""
+    if process is not None:
+        process.kill()
+        process.wait()
+
+
+def want_chatterbox(voice: str, again: bool = False) -> None:
+    """Gets an experimental voice ready, unless it is or is on its way.
+
+    Only on a card: on a processor it speaks slower than speech. One that
+    failed is tried `again` only when the owner chooses it once more.
+    """
+    global chatter_voice, chatter_state
+    if not on_card["voice"]:
+        return
+    with chatter_lock:
+        same = chatter_voice == voice
+        if same and (chatter_state in ("downloading", "ready") or (chatter_state == "failed" and not again)):
+            return
+    # The other one, or a failed one, makes way first.
+    chatter_stop()
+    with chatter_lock:
+        if chatter_voice:
+            return
+        chatter_voice, chatter_state, turn = voice, "downloading", chatter_turn
+
+    def work() -> None:
+        global chatter_state, chatter_process
+        env = dict(
+            os.environ,
+            HF_HOME=os.path.join(CHATTER_HOME, "hf"),
+            TMPDIR=os.path.join(CHATTER_HOME, "tmp"),
+            NUMBA_CACHE_DIR=os.path.join(CHATTER_HOME, "tmp"),
+            TQDM_DISABLE="1",
+        )
+        # Its libraries bring their own for the card.
+        env.pop("LD_LIBRARY_PATH", None)
+        venv = os.path.join(CHATTER_HOME, "env")
+        pip = [os.path.join(venv, "bin", "pip"), "install", "--quiet", "--no-cache-dir"]
+        try:
+            with chatter_install:
+                if not os.path.exists(os.path.join(venv, ".ready")):
+                    shutil.rmtree(CHATTER_HOME, ignore_errors=True)
+                    os.makedirs(env["TMPDIR"])
+                    subprocess.run([sys.executable, "-m", "venv", venv], check=True, env=env)
+                    subprocess.run([*pip, CHATTER_LIBRARIES], check=True, env=env)
+                    subprocess.run([*pip, "--no-deps", "--force-reinstall", CHATTER_CODE], check=True, env=env)
+                    open(os.path.join(venv, ".ready"), "w").close()
+                if not os.path.exists(CHATTER_SAMPLE):
+                    # Her voice as Kokoro speaks it, on the processor: the
+                    # card is kept for the model that copies it.
+                    kokoro_cpu = Kokoro.from_session(
+                        onnxruntime.InferenceSession("/model/kokoro-v1.0.onnx", providers=["CPUExecutionProvider"]),
+                        "/model/voices-v1.0.bin",
+                    )
+                    samples, rate = kokoro_cpu.create(SAMPLE_TEXT, voice=VOICE, speed=1.0, lang="en-us")
+                    with open(CHATTER_SAMPLE, "wb") as sample:
+                        sample.write(wav_of(samples, rate))
+            with chatter_lock:
+                if turn != chatter_turn:
+                    return
+                process = chatter_process = subprocess.Popen(
+                    [
+                        os.path.join(venv, "bin", "python"),
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "chatter.py"),
+                        CHATTER_SAMPLE,
+                        *CHATTER_VOICES[voice],
+                    ],
+                    env=env,
+                )
+            # Its first start downloads the model, some GB.
+            while process.poll() is None:
+                try:
+                    with urllib.request.urlopen(CHATTER_URL + "/health", timeout=2):
+                        with chatter_lock:
+                            if turn == chatter_turn:
+                                chatter_state = "ready"
+                        return
+                except OSError:
+                    time.sleep(2)
+            raise RuntimeError(f"its process ended ({process.returncode})")
+        except Exception as error:  # noqa: BLE001 - no network, no room, a card it cannot use
+            print(f"[voice] the experimental voice could not be had, Kokoro speaks: {error}", flush=True)
+            chatter_stop("failed", turn)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def chatter_says(text: str) -> bytes | None:
+    """The sentence in the experimental voice; None when Kokoro is to say it."""
+    with chatter_lock:
+        if chatter_state != "ready":
+            return None
+    try:
+        request = urllib.request.Request(
+            CHATTER_URL + "/speech",
+            data=json.dumps({"text": text}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+    except OSError as error:
+        print(f"[voice] the experimental voice gave out, Kokoro speaks: {error}", flush=True)
+        chatter_stop("failed")
+        return None
 
 
 def where(name: str) -> str:
@@ -168,6 +342,11 @@ def hearing() -> dict:
         "loaded": whisper_name,
         # Whether the graphics card does any of the work.
         "card": any(on_card.values()),
+        # The experimental voice, where a card can run it.
+        "voice": {
+            name: "unavailable" if not on_card["voice"] else chatter_state if name == chatter_voice else "absent"
+            for name in CHATTER_VOICES
+        },
         "models": {name: "ready" if ready(name) else on_their_way.get(name, "absent") for name in OFFERED},
     }
 
@@ -200,9 +379,12 @@ def made_up(part) -> bool:
     return unsure
 
 
-def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
+def text_of(remark: bytes, wanted: str = "", wait: bool = True, voice: str = "") -> str | None:
     """The words in a remark; None when it would have to wait and may not."""
     global whisper, whisper_name, used
+    if voice in CHATTER_VOICES:
+        # A call opens with a remark: her voice loads while it is heard.
+        want_chatterbox(voice)
     samples = np.frombuffer(remark[: len(remark) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
     # The model the owner chose, once it is here; the built-in one until then.
     fetch(wanted)
@@ -247,13 +429,25 @@ def text_of(remark: bytes, wanted: str = "", wait: bool = True) -> str | None:
         one_remark_at_a_time.release()
 
 
-def speech(text: str) -> bytes:
+def speech(text: str, voice: str = "") -> bytes:
     global kokoro, used
     with one_at_a_time:
-        if kokoro is None:
-            kokoro = speaker()
         used = time.monotonic()
         said = NAME.sub("Myka", text)
+        if voice in CHATTER_VOICES:
+            want_chatterbox(voice)
+            sound = chatter_says(said)
+            if sound is not None:
+                # Kokoro gives the card back while the other voice speaks.
+                if kokoro is not None:
+                    kokoro = None
+                    gc.collect()
+                return sound
+        elif chatter_voice:
+            # No longer chosen: its process and its share of the card go.
+            chatter_stop()
+        if kokoro is None:
+            kokoro = speaker()
         try:
             samples, rate = kokoro.create(said, voice=VOICE, speed=1.0, lang="en-us")
         except Exception as error:  # noqa: BLE001
@@ -265,25 +459,20 @@ def speech(text: str) -> bytes:
             gc.collect()
             kokoro = speaker()
             samples, rate = kokoro.create(said, voice=VOICE, speed=1.0, lang="en-us")
-    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
-    out = io.BytesIO()
-    with wave.open(out, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(rate)
-        audio.writeframes(pcm.tobytes())
-    return out.getvalue()
+    return wav_of(samples, rate)
 
 
 def let_go_when_idle() -> None:
     global kokoro, whisper, whisper_name
     while True:
         time.sleep(60)
-        if (kokoro is None and whisper is None) or time.monotonic() - used < IDLE:
+        if (kokoro is None and whisper is None and chatter_state != "ready") or time.monotonic() - used < IDLE:
             continue
         with one_at_a_time, one_remark_at_a_time:
             if time.monotonic() - used >= IDLE:
                 kokoro, whisper, whisper_name = None, None, None
+                if chatter_state == "ready":
+                    chatter_stop()
         gc.collect()
 
 
@@ -316,6 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(length),
                 wanted=self.headers.get("X-Hearing", "").strip(),
                 wait=not self.path.endswith("?live=1"),
+                voice=self.headers.get("X-Voice", "").strip(),
             )
         except Exception as error:  # noqa: BLE001 - whatever the model trips on
             self.answer(500, "text/plain", str(error).encode()[:500])
@@ -341,7 +531,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/hearing":
             # The owner chose a model: have it here before the next call.
-            fetch(str((self.body() or {}).get("name", "")).strip(), again=True)
+            chosen = self.body() or {}
+            fetch(str(chosen.get("name", "")).strip(), again=True)
+            voice = str(chosen.get("voice", "")).strip()
+            if voice in CHATTER_VOICES:
+                want_chatterbox(voice, again=True)
+            elif chatter_voice:
+                chatter_stop()
             self.answer(200, "application/json", json.dumps(hearing()).encode())
             return
         if self.path != "/speech":
@@ -352,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(400, "text/plain", b"text is empty or too long")
             return
         try:
-            sound = speech(text)
+            sound = speech(text, self.headers.get("X-Voice", "").strip())
         except Exception as error:  # noqa: BLE001 - whatever the model trips on
             self.answer(500, "text/plain", str(error).encode()[:500])
             return

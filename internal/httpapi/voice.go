@@ -51,6 +51,17 @@ func (api *API) voiceChoice(ctx context.Context) (off bool, hearing string, card
 	return false, "", false
 }
 
+// voiceEngine is the experimental voice the user chose for the server's
+// graphics card, or "" for her own.
+func (api *API) voiceEngine(ctx context.Context) string {
+	if chooser, ok := api.conversations.(interface {
+		VoiceEngine(ctx context.Context) string
+	}); ok {
+		return chooser.VoiceEngine(ctx)
+	}
+	return ""
+}
+
 // voiceChoiceHandler tells the server's host whether the user wants the
 // server's own voice: the host then fetches and runs the voice service, or
 // stops it (host/src/voice.rs).
@@ -93,6 +104,9 @@ func (api *API) speechHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if engine := api.voiceEngine(ctx); engine != "" {
+		request.Header.Set("X-Voice", engine)
+	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
@@ -180,6 +194,10 @@ func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
 	if hearing != "" {
 		request.Header.Set("X-Hearing", hearing)
 	}
+	// A call opens with a remark: an experimental voice loads meanwhile.
+	if engine := api.voiceEngine(ctx); engine != "" {
+		request.Header.Set("X-Voice", engine)
+	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "this server has no voice of its own")
@@ -205,8 +223,8 @@ func (api *API) voiceTextHandler(w http.ResponseWriter, r *http.Request) {
 // hearingHandler tells which recognition models the server's voice service
 // has: the one it comes with, and for each on offer whether it is ready,
 // downloading, failed or absent. A POST first has the model chosen in
-// Settings fetched, so it is there before the next call rather than during
-// it. It also tells whether the service works on a graphics card. 503 where
+// Settings fetched, and the experimental voice chosen there, so they are
+// there before the next call rather than during it. It also tells whether the service works on a graphics card. 503 where
 // the server has no voice service.
 func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -214,7 +232,7 @@ func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 	method, body := http.MethodGet, io.Reader(nil)
 	if off, _, _ := api.voiceChoice(ctx); r.Method == http.MethodPost && !off {
 		_, hearing, _ := api.voiceChoice(ctx)
-		payload, _ := json.Marshal(map[string]string{"name": hearing})
+		payload, _ := json.Marshal(map[string]string{"name": hearing, "voice": api.voiceEngine(ctx)})
 		method, body = http.MethodPost, bytes.NewReader(payload)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, voiceURL()+"/hearing", body)
@@ -234,6 +252,9 @@ func (api *API) hearingHandler(w http.ResponseWriter, r *http.Request) {
 		Models  map[string]string `json:"models"`
 		// Whether the service works on the server's graphics card.
 		Card bool `json:"card"`
+		// Each experimental voice: ready, downloading, failed, absent, or
+		// unavailable where no card can run it.
+		Voice map[string]string `json:"voice,omitempty"`
 	}
 	if response.StatusCode != http.StatusOK ||
 		json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&hearing) != nil {

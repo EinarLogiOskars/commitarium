@@ -163,8 +163,11 @@ type Settings struct {
 	// VoiceCard asks for the voice service on the server's NVIDIA graphics
 	// card, where its host can reach one; without one the processor does
 	// the work as before.
-	VoiceCard bool      `json:"voice_card,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	VoiceCard bool `json:"voice_card,omitempty"`
+	// VoiceEngine is the experimental voice she speaks with on that card
+	// (voice.go's VoiceEngines); empty is Kokoro, her own.
+	VoiceEngine string    `json:"voice_engine,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // DefaultMaxEffort caps the assistant's efforts until the user chooses.
@@ -797,6 +800,10 @@ func (service *Service) SaveSettings(ctx context.Context, settings Settings) (Se
 	}
 	if settings.Hearing != "" && !slices.Contains(HearingModels, settings.Hearing) {
 		return Settings{}, fmt.Errorf("%w: choose one of the recognition models on offer", ErrInvalid)
+	}
+	if settings.VoiceEngine = strings.TrimSpace(settings.VoiceEngine); settings.VoiceEngine != "" &&
+		!slices.Contains(VoiceEngines, settings.VoiceEngine) {
+		return Settings{}, fmt.Errorf("%w: choose one of the voices on offer", ErrInvalid)
 	}
 	agents, err := service.config.Agents.List(ctx)
 	if err != nil {

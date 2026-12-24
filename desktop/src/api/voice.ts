@@ -72,6 +72,8 @@ export interface Hearing {
   models: Record<string, HearingState>;
   /** The voice service works on the server's graphics card. */
   card?: boolean;
+  /** Each experimental voice's state; "unavailable" where no card runs it. */
+  voice?: Record<string, HearingState | "unavailable">;
 }
 
 /**

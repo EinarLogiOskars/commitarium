@@ -63,6 +63,21 @@ const VoiceOn = "on"
 // hears better and takes longer and more memory.
 var HearingModels = []string{"tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo", "large-v3"}
 
+// VoiceEngines are the experimental voices a server with a graphics card may
+// speak with in place of Kokoro (docker/voice/server.py holds the same
+// names): Chatterbox's Turbo model and its smaller Nano.
+var VoiceEngines = []string{"chatterbox", "chatterbox-nano"}
+
+// VoiceEngine is the experimental voice the user chose, or "" for Kokoro. It
+// speaks only on the graphics card, so without the card asked for it is "".
+func (service *Service) VoiceEngine(ctx context.Context) string {
+	settings, err := service.storedSettings(ctx)
+	if err != nil || settings.Voice != VoiceOn || !settings.VoiceCard {
+		return ""
+	}
+	return settings.VoiceEngine
+}
+
 // VoiceChoice is what the user chose for the server's own voice: whether it
 // is off, the recognition model it listens with (empty: its own), and
 // whether it is to run on the server's graphics card.
