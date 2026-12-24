@@ -172,6 +172,8 @@ export const OPEN_VISION = "commitarium:open-vision";
 export const OPEN_ASSISTANT = "commitarium:open-assistant";
 /** Opens a project (detail: its ID), as one the assistant created to plan. */
 export const OPEN_PROJECT = "commitarium:open-project";
+/** Opens a work order in its project (detail: both IDs), as the Inbox does. */
+export const OPEN_ORDER = "commitarium:open-order";
 
 const STEPS_LABEL: Record<string, string> = {
   full: "Full (plan, review)",
@@ -1113,9 +1115,13 @@ export function ChatView({
       setConversation(await answerAssistantQuestions(chat, deed.message, deed.answers));
     }
   };
-  const openFromCall = useCallback((project: string) => {
+  const openFromCall = useCallback((project: string, order?: string) => {
     setCallInChat(true);
-    window.dispatchEvent(new CustomEvent(OPEN_PROJECT, { detail: project }));
+    window.dispatchEvent(
+      order
+        ? new CustomEvent(OPEN_ORDER, { detail: { project, order } })
+        : new CustomEvent(OPEN_PROJECT, { detail: project }),
+    );
   }, []);
   const callWindow = useCallWindow(
     call,
