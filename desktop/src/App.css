@@ -1540,6 +1540,13 @@ progress {
   z-index: 240;
   width: min(420px, calc(100vw - 32px));
 }
+/* On a phone: under the top bar, the width of the screen. */
+@media (max-width: 640px), (pointer: coarse) and (max-width: 900px) {
+  .call-float {
+    top: calc(env(safe-area-inset-top) + 56px);
+    width: calc(100vw - 20px);
+  }
+}
 .call-float .call-bar {
   margin-bottom: 0;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);

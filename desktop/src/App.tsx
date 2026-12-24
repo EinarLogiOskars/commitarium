@@ -837,17 +837,16 @@ function App() {
 
       {/* The assistant follows where the user is: the open project's
           conversation, or the top-level one. The chat shell is its own. */}
-      {/* On a computer one call with Mayka stands above every page, in her
-          own chat (MAYKA_EVERYWHERE_PLAN.md): this view holds it. */}
-      {!onPhone() && (
-        <ChatView
-          variant="drawer"
-          scope={TOP_LEVEL}
-          chat={MAYKA_CHAT}
-          title="Mayka"
-          standing={{ viewing: drawerProject }}
-        />
-      )}
+      {/* One call with Mayka stands above every page, in her own chat
+          (MAYKA_EVERYWHERE_PLAN.md), on a phone as on a computer: this view
+          holds it. */}
+      <ChatView
+        variant="drawer"
+        scope={TOP_LEVEL}
+        chat={MAYKA_CHAT}
+        title="Mayka"
+        standing={{ viewing: drawerProject }}
+      />
       {drawerHere && (
         <AssistantDrawer
           scope={drawerProject ?? "commitarium"}
