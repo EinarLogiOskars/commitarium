@@ -61,11 +61,12 @@
 }
 
 /* A call is always dark, whatever the app's theme: its picture is made of
-   glowing points, which only glow on black. That is its screen and its bar
-   in the app alike. */
+   glowing points, which only glow on black. That is its screen, its bar in
+   the app, and a decision of the call brought up over the app, alike. */
 :root[data-theme="dark"],
 .call-screen,
-.call-bar {
+.call-bar,
+.call-decision {
   --bg: #000000;
   --panel: #0a0a0a;
   --raised: #111111;
@@ -1789,6 +1790,8 @@ progress {
   inset: 0;
   z-index: 250;
   background: rgb(0 0 0 / 0.35);
+  /* Its own dark colours (see the top of this file). */
+  color: var(--text);
 }
 @keyframes call-sheet {
   from {
