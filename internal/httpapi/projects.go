@@ -565,13 +565,29 @@ func (api *API) setAssistantMode(ctx context.Context, projectID string, mode pro
 	return updated, err
 }
 
-// raised hands a project to Mayka when the level of her say that holds in
-// it rose to Build everything, however it rose: its own level, its
-// workspace's, or a move into a workspace that builds. Building everything
-// runs on its own: runs go through to the merge gate and merge once every
-// gate passes, as a new app's do, so no phase or merge waits on a user who
-// handed the project over; and she takes it from here at once.
+// raised follows a change of the level of Mayka's say that holds in a
+// project, however it changed: its own level, its workspace's, or a move
+// into another workspace.
+//
+// When it rose to Build everything, the project is handed to her. Building
+// everything runs on its own: runs go through to the merge gate and merge
+// once every gate passes, as a new app's do, so no phase or merge waits on a
+// user who handed the project over; and she takes it from here at once.
+// That holds for the work already under way too: what waits for its merge
+// to be approved merges now.
+//
+// When it fell back to Ask first, merges are the user's again, for what is
+// under way as for what starts after.
 func (api *API) raised(ctx context.Context, before, updated project.Project) project.Project {
+	if before.BuildsEverything() && !updated.BuildsEverything() {
+		if _, err := api.projects.UpdateMergePolicy(ctx, updated.ID, project.MergePolicyRequireUserApproval); err == nil {
+			updated.MergePolicy = project.MergePolicyRequireUserApproval
+		} else {
+			log.Printf("have merges of project %q wait for the user: %v", updated.ID, err)
+		}
+		api.openWorkMerges(ctx, updated.ID, project.MergePolicyRequireUserApproval)
+		return updated
+	}
 	if !updated.BuildsEverything() || before.BuildsEverything() {
 		return updated
 	}
@@ -582,11 +598,42 @@ func (api *API) raised(ctx context.Context, before, updated project.Project) pro
 	}
 	if _, autoErr := api.projects.UpdateMergePolicy(ctx, updated.ID, project.MergePolicyAutoAfterGates); autoErr == nil {
 		updated.MergePolicy = project.MergePolicyAutoAfterGates
+		api.openWorkMerges(ctx, updated.ID, project.MergePolicyAutoAfterGates)
 	} else {
 		log.Printf("merge project %q after its gates: %v", updated.ID, autoErr)
 	}
 	api.handOverToAssistant(ctx, updated.ID)
 	return updated
+}
+
+// openWorkMerges gives a project's work already under way the merge policy
+// the project now has, and, when that merges by itself, merges what waits
+// for approval now, one after another in the background, as the user's
+// Merge would: what cannot merge yet (a check still runs) merges by itself
+// once it can.
+func (api *API) openWorkMerges(ctx context.Context, projectID string, policy project.MergePolicy) {
+	store, ok := api.execution.(interface {
+		SetOpenMergePolicy(context.Context, string, project.MergePolicy) ([]string, error)
+	})
+	if !ok {
+		return
+	}
+	waiting, err := store.SetOpenMergePolicy(ctx, projectID, policy)
+	if err != nil {
+		log.Printf("set the merge policy of project %q's open work: %v", projectID, err)
+		return
+	}
+	if policy != project.MergePolicyAutoAfterGates || len(waiting) == 0 || api.realWorkflow == nil {
+		return
+	}
+	background := context.WithoutCancel(ctx)
+	go func() {
+		for _, runID := range waiting {
+			if _, waits, err := api.mergeRun(background, runID, runID+":merge-on-build-everything"); err != nil {
+				log.Printf("merge run %q now that its project builds everything: %v %s", runID, err, waits)
+			}
+		}
+	}()
 }
 
 var errAssistantModeUnavailable = errors.New("how much Mayka does here cannot be changed")

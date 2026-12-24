@@ -29,6 +29,13 @@ func StaleResult(action featureartifact.AssistantAction, state feature.State, bl
 		if state.IsTerminal() {
 			return "Already closed."
 		}
+	case featureartifact.AssistantMergeWorkOrder:
+		if state == feature.StateCompleted {
+			return "Already merged."
+		}
+		if state == feature.StateCancelled {
+			return "No longer needed: the work order was closed."
+		}
 	case featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder:
 		// A message to the lead may be sent while it works.
 		if action.How != "message" && canTell && !blocked {

@@ -2935,7 +2935,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   edit.
 - An action is `{"id", "type": "create_work_order"|"start_work_order"|
   "change_models"|"add_vision_item"|"start_autopilot"|"drop_goal_item"|"continue_work_order"|
-  "recover_work_order"|"close_work_order"|"create_app"|"set_up_preview"|"write_vision"|"set_up_stack"|
+  "recover_work_order"|"close_work_order"|"merge_work_order"|"create_app"|"set_up_preview"|"write_vision"|"set_up_stack"|
   "answer_helper"|"write_brief"|"accept_brief"|"design_stack"|"apply_stack"|"research"|
   "plan_project"|"update_plan"|"build_plan"|"set_say"|"create_workspace"|"move_project"|
   "delete_workspace", "priority", "reason",
@@ -3134,6 +3134,15 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   every work order's state and the preview's last failure in the project's
   shared state (`idle_look`). A taken action the coordinator could not apply
   wakes it with the reason, at most twice in a row.
+
+`merge_work_order` merges the work order's newest run when it waits at its merge gate, as
+`POST /api/v1/runs/{id}/merge` does. Under Ask first Mayka may take it only when the user told her to
+(`asked`); otherwise it waits as a card. Approving it answers `409 merge_not_ready` with plain words when
+the work order is not waiting to be merged or cannot merge yet.
+
+Changing a project's say level reaches its unfinished work orders and runs: raised to Build everything
+they take `auto_after_gates` and the runs waiting for merge approval merge; lowered to Ask first they and
+the project take `require_user_approval`.
 
 ## Project vision
 

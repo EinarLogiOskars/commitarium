@@ -215,6 +215,7 @@ export function appliedLine(
           );
     case "recover_work_order":
     case "close_work_order":
+    case "merge_work_order":
     case "link_work_orders":
     case "add_vision_item":
     case "start_autopilot":
@@ -225,21 +226,23 @@ export function appliedLine(
       const [kind, fallback]: [QuietKind, string] =
         action.type === "close_work_order"
           ? ["work", "Closing the work"]
-          : action.type === "link_work_orders"
-            ? ["work", "Linking the work orders into a tree"]
-            : action.type === "add_vision_item"
-              ? ["vision", `Adding to the vision: ${action.title}`]
-              : action.type === "start_autopilot"
-                ? ["autopilot", `Turning autopilot on for P${action.priority}`]
-                : action.type === "drop_goal_item"
-                  ? ["autopilot", "Dropping an item from the goal"]
-                  : action.type === "build_plan"
-                    ? ["plan", "Building the plan"]
-                    : action.type === "start_planning"
-                      ? ["plan", "Turning plan mode on"]
-                      : action.how === "back_to_ready"
-                        ? ["work", "Starting the work over"]
-                        : ["work", "Picking the work back up"];
+          : action.type === "merge_work_order"
+            ? ["work", "Merging the work"]
+            : action.type === "link_work_orders"
+              ? ["work", "Linking the work orders into a tree"]
+              : action.type === "add_vision_item"
+                ? ["vision", `Adding to the vision: ${action.title}`]
+                : action.type === "start_autopilot"
+                  ? ["autopilot", `Turning autopilot on for P${action.priority}`]
+                  : action.type === "drop_goal_item"
+                    ? ["autopilot", "Dropping an item from the goal"]
+                    : action.type === "build_plan"
+                      ? ["plan", "Building the plan"]
+                      : action.type === "start_planning"
+                        ? ["plan", "Turning plan mode on"]
+                        : action.how === "back_to_ready"
+                          ? ["work", "Starting the work over"]
+                          : ["work", "Picking the work back up"];
       return done
         ? line("done", kind, action.result || fallback)
         : line(action.status === "failed" ? "failed" : "busy", kind, `${fallback}…`);

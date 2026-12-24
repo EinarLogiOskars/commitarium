@@ -906,7 +906,7 @@ func trimmedItems(items []string) []string {
 
 // assistantActionTypes are her actions; start_planning is offered only in
 // a chat that is not planning.
-var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "build_plan", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
+var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "build_plan", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
 
 // AssistantActionSchema is one of Mayka's actions, as her turn's actions
 // list holds it and as her act tool takes it.

@@ -675,6 +675,8 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			return
 		}
 		result, ok = fmt.Sprintf("Closed “%s”.", closed.Title), true
+	case featureartifact.AssistantMergeWorkOrder:
+		result, ok = api.applyMergeWorkOrder(w, r, target, action)
 	case featureartifact.AssistantLinkWorkOrders:
 		result, ok = api.applyLinkWorkOrders(w, r, target, action)
 	case featureartifact.AssistantStartAutopilot:
@@ -756,7 +758,8 @@ func (api *API) retryStart(w http.ResponseWriter, r *http.Request, scope string,
 func (api *API) staleResult(ctx context.Context, scope string, action conversations.Action) (string, error) {
 	switch action.Type {
 	case featureartifact.AssistantStartWorkOrder, featureartifact.AssistantCloseWorkOrder,
-		featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder:
+		featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder,
+		featureartifact.AssistantMergeWorkOrder:
 	default:
 		return "", nil
 	}
