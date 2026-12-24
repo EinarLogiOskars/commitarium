@@ -109,4 +109,11 @@ func TestMaykaHandlesTheFirstRoundLimit(t *testing.T) {
 		!strings.Contains(item.Detail, "Show the log: its agents still can't agree") {
 		t.Fatalf("the second round limit = %+v", item)
 	}
+
+	// The user gave their decision: Mayka's continuation carries it (asked)
+	// and goes through without another approval.
+	stub.action.Asked = true
+	if err := apply(); err != nil || workflow.runID != "run_1" {
+		t.Fatalf("continuing with the user's decision = %v (continued %q)", err, workflow.runID)
+	}
 }
