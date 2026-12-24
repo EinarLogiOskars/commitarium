@@ -705,8 +705,9 @@ export function ChatView({
       },
       [target, setConversation],
     ),
-    // The app's standing call stays on while the user works.
-    holder,
+    // The app's standing call stays on while the user works: on a computer
+    // it stands by after a silence. A phone's call always listens.
+    holder && !onPhone(),
   );
   const calling = call.state !== "off";
   // Where the app holds one call for every page, this chat has none of its
@@ -789,9 +790,12 @@ export function ChatView({
     startCall();
   }, [standingAsked, canCall, startCall]);
   useEffect(() => {
-    if (!canCall || holder || elsewhere) return;
+    // Where the app holds the call, a call asked for here is that one.
+    if (holder || (!canCall && !elsewhere)) return;
     const take = () => {
-      if (takeCallAsked(scope)) startCall();
+      if (!takeCallAsked(scope)) return;
+      if (elsewhere) askStandingCall();
+      else startCall();
     };
     take();
     window.addEventListener(CALL_ASKED, take);
@@ -1911,7 +1915,7 @@ export function ChatView({
         {callDecision}
         {(bar || problem) &&
           createPortal(
-            <div className="call-float">
+            <div className={`call-float ${onPhone() ? "call-float--phone" : ""}`}>
               {bar}
               {problem && (
                 <p className="note call-float__problem" role="alert">

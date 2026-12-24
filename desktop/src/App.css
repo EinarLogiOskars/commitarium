@@ -1540,6 +1540,27 @@ progress {
   z-index: 240;
   width: min(420px, calc(100vw - 32px));
 }
+/* On a phone: one small row under the top bar, which the page and its
+   sheets make room for; the menu and what else slides over the page covers
+   it. */
+.call-float--phone {
+  top: calc(env(safe-area-inset-top) + 54px);
+  z-index: 60;
+  width: calc(100vw - 16px);
+}
+.call-float--phone .call-bar {
+  height: 52px;
+  padding: 4px 8px;
+  box-shadow: none;
+}
+.call-float--phone .call-bar__graphic,
+.call-float--phone .call-graphic {
+  width: 44px;
+  height: 44px;
+}
+body:has(.call-float--phone .call-bar) .shell--phone {
+  --callbar: 58px;
+}
 .call-float .call-bar {
   margin-bottom: 0;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.16);
@@ -8608,8 +8629,11 @@ button.shell-agent:hover {
   box-shadow: none;
   animation: none;
 }
+.shell--phone .phonebar {
+  margin-bottom: var(--callbar, 0px);
+}
 .shell--phone .modal {
-  top: var(--phonebar);
+  top: calc(var(--phonebar) + var(--callbar, 0px));
   bottom: var(--phonetabs);
   padding: 0;
   background: var(--bg);
