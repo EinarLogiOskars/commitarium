@@ -5,6 +5,7 @@ package codexadapter
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -342,9 +343,9 @@ func turnInput(prompt string, request worker.SessionRequest) []userInput {
 }
 
 type turnStartParams struct {
-	ThreadID     string      `json:"threadId"`
-	Input        []userInput `json:"input"`
-	OutputSchema any         `json:"outputSchema,omitempty"`
+	ThreadID     string          `json:"threadId"`
+	Input        []userInput     `json:"input"`
+	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 	// Effort overrides the reasoning effort for this turn and later ones.
 	Effort string `json:"effort,omitempty"`
 }
@@ -457,10 +458,15 @@ func (adapter *Adapter) launch(
 	)
 	providerSession.setBilling(readBilling(operationCtx, client))
 	var turnStarted turnResponse
+	outputSchema, err := worker.OutputJSONSchemaText(request.OutputContract)
+	if err != nil {
+		providerSession.stopAfterFailedLaunch()
+		return nil, fmt.Errorf("encode Codex output schema: %w", err)
+	}
 	if err := client.request(operationCtx, "turn/start", turnStartParams{
 		ThreadID:     threadID,
 		Input:        turnInput(prompt, request),
-		OutputSchema: worker.OutputJSONSchema(request.OutputContract),
+		OutputSchema: outputSchema,
 		Effort:       strings.TrimSpace(request.Effort),
 	}, &turnStarted); err != nil {
 		providerSession.stopAfterFailedLaunch()
