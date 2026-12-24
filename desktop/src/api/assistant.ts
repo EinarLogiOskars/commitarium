@@ -24,6 +24,8 @@ export interface AssistantSettings {
   /** The voice runs on the server's NVIDIA graphics card, where it has one
    * Docker can reach. */
   voice_card?: boolean;
+  /** The experimental voice she speaks with on that card; absent, her own. */
+  voice_engine?: string;
   updated_at?: string;
 }
 

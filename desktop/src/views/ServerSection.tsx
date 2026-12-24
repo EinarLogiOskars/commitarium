@@ -1644,6 +1644,12 @@ function DeployNewWorkSection() {
 
 // The recognition models on offer, as the server lists them (smallest
 // first), in the user's words.
+// The experimental voices a server with a graphics card may offer.
+const ENGINES: Record<string, string> = {
+  chatterbox: "Chatterbox Turbo",
+  "chatterbox-nano": "Chatterbox Nano",
+};
+
 const HEARING: Record<string, { name: string; note: string }> = {
   "tiny.en": { name: "Smallest", note: "fastest, mishears most; about 75 MB" },
   "base.en": { name: "Small", note: "fast; about 150 MB" },
@@ -1693,21 +1699,43 @@ function VoiceSection() {
       setSwapWaited(false);
     };
   }, [swapping, card]);
-  const arriving = on && (!hearing || state === "downloading" || (swapping && !swapWaited));
+  // The experimental voice, where the card is in use and the server offers it.
+  const engines = card && hearing?.card ? hearing.voice : undefined;
+  const engine = (engines && settings?.voice_engine) || "";
+  const engineState = engines?.[engine];
+  const arriving =
+    on &&
+    (!hearing ||
+      state === "downloading" ||
+      engineState === "downloading" ||
+      (swapping && !swapWaited));
   useEffect(() => {
     if (!arriving) return;
     const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
     return () => clearInterval(timer);
   }, [arriving]);
 
-  const save = async (change: Pick<AssistantSettings, "voice" | "hearing" | "voice_card">) => {
+  const save = async (
+    change: Pick<AssistantSettings, "voice" | "hearing" | "voice_card"> & {
+      voice_engine?: string | null;
+    },
+  ) => {
     setError(null);
     try {
       const now = { ...(await getAssistantSettings()) };
       delete now.voice;
       delete now.hearing;
       delete now.voice_card;
-      setSettings(await saveAssistantSettings({ ...now, ...change }));
+      // Kept unless this change is about it (null takes it away).
+      const { voice_engine: engineNow, ...rest } = change;
+      if (engineNow !== undefined) delete now.voice_engine;
+      setSettings(
+        await saveAssistantSettings({
+          ...now,
+          ...rest,
+          ...(engineNow ? { voice_engine: engineNow } : {}),
+        }),
+      );
       // The chosen model is fetched now, not during the next call.
       setHearing(await serverHearing(true));
     } catch (e) {
@@ -1765,6 +1793,44 @@ function VoiceSection() {
                   ? "Switching over, which takes a minute, and the first time a download of about 3 GB. A server with no card Docker can reach keeps using its processor."
                   : "She hears and speaks several times faster on an NVIDIA graphics card. The server needs the card set up for Docker (the NVIDIA Container Toolkit)."}
           </p>
+          {engines && (
+            <>
+              <div className="set__row">
+                <label htmlFor="voice-engine">Her voice</label>
+                <select
+                  id="voice-engine"
+                  className="voice-hearing"
+                  value={engine}
+                  onChange={(e) =>
+                    void save({
+                      voice: "on",
+                      hearing: settings.hearing,
+                      voice_card: settings.voice_card,
+                      voice_engine: e.target.value || null,
+                    })
+                  }
+                >
+                  <option value="">Kokoro</option>
+                  {Object.keys(engines).map((name) => (
+                    <option key={name} value={name}>
+                      {ENGINES[name] ?? name} (experimental)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="muted set__note" aria-live="polite">
+                {!engine
+                  ? "Her own voice, which answers at once."
+                  : engineState === "ready"
+                    ? "Ready. It sounds more natural and takes a second or so longer to start each sentence."
+                    : engineState === "failed"
+                      ? "It could not be set up, so Kokoro speaks. Choose it again to retry."
+                      : engineState === "downloading"
+                        ? "Setting it up: the first time is a download of about 10 GB, later about half a minute. Until then Kokoro speaks."
+                        : "It is set up the first time it is used, a download of about 10 GB. It is no longer maintained by its makers, so it may stop working."}
+              </p>
+            </>
+          )}
         </>
       )}
       {on && !hearing && (

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -58,5 +59,34 @@ func TestSpeechWithoutAVoiceIsUnavailable(t *testing.T) {
 	}
 	if recorder := sayThrough(t, gone, `{"text": "  "}`); recorder.Code != http.StatusBadRequest {
 		t.Fatalf("empty text got %d", recorder.Code)
+	}
+}
+
+type engineStub struct {
+	ConversationService
+	engine string
+}
+
+func (stub engineStub) VoiceEngine(context.Context) string { return stub.engine }
+
+// The experimental voice chosen in Settings is named to the voice service
+// with each sentence; her own voice is asked for by naming none.
+func TestSpeechNamesTheChosenVoice(t *testing.T) {
+	for _, engine := range []string{"chatterbox", ""} {
+		var named string
+		voice := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			named = r.Header.Get("X-Voice")
+			_, _ = w.Write([]byte("RIFFaudio"))
+		}))
+		was := voiceURL
+		voiceURL = func() string { return voice.URL }
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/voice/speech", strings.NewReader(`{"text": "Hi"}`))
+		(&API{conversations: engineStub{engine: engine}}).speechHandler(recorder, request)
+		voiceURL = was
+		voice.Close()
+		if recorder.Code != http.StatusOK || named != engine {
+			t.Fatalf("with %q chosen got %d and the voice named %q", engine, recorder.Code, named)
+		}
 	}
 }
