@@ -17,3 +17,13 @@ func (s *Service) SetOpenMergePolicy(ctx context.Context, projectID string, poli
 	}
 	return nil, nil
 }
+
+// SetRunMergePolicy gives one run a merge policy, when the store can.
+func (s *Service) SetRunMergePolicy(ctx context.Context, runID string, policy project.MergePolicy) error {
+	if store, ok := s.store.(interface {
+		SetRunMergePolicy(context.Context, string, project.MergePolicy) error
+	}); ok {
+		return store.SetRunMergePolicy(ctx, runID, policy)
+	}
+	return nil
+}

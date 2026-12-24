@@ -17,6 +17,8 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
 
+const validationRunning = "Validation must pass before this can merge. It is running now."
+
 // mergeRun merges a run at its merge gate, for the user's Merge or Mayka's.
 // Validation configured after the work reached the gate has no job yet: it
 // gets one, which the host runs by itself, and waits says so in plain words.
@@ -29,7 +31,7 @@ func (api *API) mergeRun(ctx context.Context, runID, idempotencyKey string) (mer
 				if job.Status == validation.StatusFailed {
 					return merged, "Validation failed for this revision, so it can't merge. Run it again once the cause is fixed.", err
 				}
-				return merged, "Validation must pass before this can merge. It is running now.", err
+				return merged, validationRunning, err
 			}
 			log.Printf("ensure the validation job of run %q: %v", runID, ensureErr)
 		}
@@ -61,7 +63,24 @@ func (api *API) applyMergeWorkOrder(
 		return refuse("is not waiting to be merged: its work is not approved by both agents yet.")
 	}
 	merged, waits, err := api.mergeRun(ctx, latest.ID, "assistant-"+action.ID)
+	// The user's word holds for this work order until it is merged: through
+	// a check that still runs, and an update onto main, after which it
+	// merges by itself as work under Build everything does.
+	holds := func() {
+		store, ok := api.execution.(interface {
+			SetRunMergePolicy(context.Context, string, project.MergePolicy) error
+		})
+		if !ok {
+			return
+		}
+		if err := store.SetRunMergePolicy(ctx, latest.ID, project.MergePolicyAutoAfterGates); err != nil {
+			log.Printf("keep the word to merge run %q: %v", latest.ID, err)
+		}
+	}
 	switch {
+	case waits == validationRunning:
+		holds()
+		return fmt.Sprintf("“%s” merges by itself once its validation passes; it is running now.", stored.Title), true
 	case waits != "":
 		return refuse("cannot merge yet. " + waits)
 	case errors.Is(err, orchestration.ErrRunControlNotAllowed):
@@ -70,6 +89,7 @@ func (api *API) applyMergeWorkOrder(
 		log.Printf("merge run %q for Mayka: %v", latest.ID, err)
 		return refuse("could not be merged right now: its checks have not all passed for the approved revision.")
 	case merged.Status == execution.RunStatusRunning:
+		holds()
 		// Main moved past it: the lead brings main in first, and the
 		// updated work goes through its checks again (ADR-025).
 		return fmt.Sprintf("“%s” is being brought up to date with main first; it merges after its checks pass again.", stored.Title), true

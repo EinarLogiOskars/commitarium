@@ -629,8 +629,19 @@ func (api *API) openWorkMerges(ctx context.Context, projectID string, policy pro
 	background := context.WithoutCancel(ctx)
 	go func() {
 		for _, runID := range waiting {
-			if _, waits, err := api.mergeRun(background, runID, runID+":merge-on-build-everything"); err != nil {
-				log.Printf("merge run %q now that its project builds everything: %v %s", runID, err, waits)
+			_, waits, err := api.mergeRun(background, runID, runID+":merge-on-build-everything")
+			if err == nil || waits != "" {
+				// Merged, being brought up to date, or waiting on its
+				// validation, after which it merges by itself.
+				continue
+			}
+			// It cannot merge as it is: the workflow's own automatic merge
+			// notes why as a blocker, which Mayka is woken to recover.
+			if merger, ok := api.realWorkflow.(validatedMerger); ok {
+				err = merger.MergeAfterValidation(background, runID)
+			}
+			if err != nil {
+				log.Printf("merge run %q now that its project builds everything: %v", runID, err)
 			}
 		}
 	}()

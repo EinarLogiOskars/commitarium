@@ -138,4 +138,30 @@ func TestOpenWorkTakesTheNewMergePolicy(t *testing.T) {
 	if waiting := set(projectID); len(waiting) != 1 || waiting[0] != run.ID {
 		t.Fatalf("runs at the merge gate = %v", waiting)
 	}
+	// Back to the user's approval, Commitarium's own quick changes excepted;
+	// and one run can be given the user's word by itself.
+	if _, err := db.ExecContext(t.Context(), `UPDATE features SET preview_check = 1 WHERE id = ?`, run.FeatureID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetOpenMergePolicy(t.Context(), projectID, "require_user_approval"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != "auto_after_gates" {
+		t.Fatalf("a quick change's policy = %q err=%v", got.MergePolicy, err)
+	}
+	if _, err := db.ExecContext(t.Context(), `UPDATE features SET preview_check = 0 WHERE id = ?`, run.FeatureID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetOpenMergePolicy(t.Context(), projectID, "require_user_approval"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != "require_user_approval" {
+		t.Fatalf("lowered policy = %q err=%v", got.MergePolicy, err)
+	}
+	if err := store.SetRunMergePolicy(t.Context(), run.ID, "auto_after_gates"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRun(t.Context(), run.ID); err != nil || got.MergePolicy != "auto_after_gates" {
+		t.Fatalf("one run's policy = %q err=%v", got.MergePolicy, err)
+	}
 }

@@ -21,14 +21,20 @@ func (s *ExecutionStore) SetOpenMergePolicy(
 		return nil, fmt.Errorf("begin merge policy of open work: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	const open = `project_id = ? AND state NOT IN (?, ?)`
+	open := `project_id = ? AND state NOT IN (?, ?)`
+	if policy != project.MergePolicyAutoAfterGates {
+		// Commitarium's own quick changes (a preview's setup and its fixes)
+		// are no work of the user's to approve: they keep merging once
+		// their checks pass.
+		open += ` AND preview_check = 0`
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE features SET merge_policy = ? WHERE `+open,
 		policy, projectID, feature.StateCompleted, feature.StateCancelled,
 	); err != nil {
 		return nil, fmt.Errorf("set merge policy of open work orders: %w", err)
 	}
-	const openRuns = `status IN (?, ?) AND feature_id IN (SELECT id FROM features WHERE ` + open + `)`
+	openRuns := `status IN (?, ?) AND feature_id IN (SELECT id FROM features WHERE ` + open + `)`
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE runs SET merge_policy = ? WHERE `+openRuns,
 		policy, execution.RunStatusRunning, execution.RunStatusWaitingForUser,
@@ -60,4 +66,13 @@ func (s *ExecutionStore) SetOpenMergePolicy(
 		return nil, err
 	}
 	return waiting, tx.Commit()
+}
+
+// SetRunMergePolicy gives one run a merge policy: the user's word to merge
+// it holds through an update onto main or a check that still runs.
+func (s *ExecutionStore) SetRunMergePolicy(ctx context.Context, runID string, policy project.MergePolicy) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE runs SET merge_policy = ? WHERE id = ?`, policy, runID); err != nil {
+		return fmt.Errorf("set merge policy of run %q: %w", runID, err)
+	}
+	return nil
 }
