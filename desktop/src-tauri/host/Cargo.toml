@@ -1,6 +1,6 @@
 [package]
 name = "commitarium-host"
-version = "0.29.0"
+version = "0.29.1"
 description = "Commitarium's trusted host, beside the Docker stack (ADR-040)"
 authors = ["Einar Logi Óskarsson"]
 edition = "2021"

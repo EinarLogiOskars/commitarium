@@ -309,14 +309,23 @@ fn tell(client: &reqwest::Client, progress: Option<(u64, Option<u64>)>) {
         Some((done, total)) => serde_json::json!({ "done": done, "total": total }),
         None => serde_json::json!({}),
     };
-    let _ = block_on(
+    tell_at(client, &coordinator_url("/api/v1/voice/download"), &body);
+}
+
+/// Sends the word to an address. The request is made inside the runtime: one
+/// with a timeout needs the runtime's timer from the moment it is made, and
+/// this runs on the voice's own plain thread.
+#[cfg(unix)]
+fn tell_at(client: &reqwest::Client, address: &str, body: &serde_json::Value) {
+    let _ = block_on(async {
         client
-            .post(coordinator_url("/api/v1/voice/download"))
+            .post(address)
             .bearer_auth(crate::bootstrap::coordinator_token())
             .timeout(Duration::from_secs(5))
-            .json(&body)
-            .send(),
-    );
+            .json(body)
+            .send()
+            .await
+    });
 }
 
 /// Fetches a service's image through Docker's own socket, which says how far
@@ -351,6 +360,9 @@ fn fetch(image: &str, mut say: impl FnMut((u64, Option<u64>))) -> Result<(), Str
     use std::time::Instant;
 
     let mut socket = UnixStream::connect("/var/run/docker.sock").map_err(|e| e.to_string())?;
+    // A download Docker says nothing of for two minutes is left to the plain
+    // fetch, so a stalled one cannot hold the voice's thread here for good.
+    let _ = socket.set_read_timeout(Some(Duration::from_secs(120)));
     let mut download = Download {
         sizes: layer_sizes(image),
         ..Download::default()
@@ -449,6 +461,23 @@ mod tests {
             last.1.is_some_and(|whole| whole > 0 && last.0 == whole),
             "{last:?}"
         );
+    }
+
+    /// Telling of a download from a plain thread, as the voice's is, must not
+    /// bring the host down, whether or not anyone answers.
+    #[cfg(unix)]
+    #[test]
+    fn telling_from_a_plain_thread_does_not_panic() {
+        std::thread::spawn(|| {
+            let client = reqwest::Client::new();
+            tell_at(
+                &client,
+                "http://127.0.0.1:9/nobody",
+                &serde_json::json!({ "done": 1 }),
+            );
+        })
+        .join()
+        .expect("telling panicked");
     }
 
     #[test]
