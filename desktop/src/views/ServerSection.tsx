@@ -1704,7 +1704,11 @@ function VoiceSection() {
   const engine = (engines && settings?.voice_engine) || "";
   const engineState = engines?.[engine];
   const arriving =
-    on && (!hearing || state === "downloading" || engineState === "downloading" || (swapping && !swapWaited));
+    on &&
+    (!hearing ||
+      state === "downloading" ||
+      engineState === "downloading" ||
+      (swapping && !swapWaited));
   useEffect(() => {
     if (!arriving) return;
     const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
@@ -1712,7 +1716,9 @@ function VoiceSection() {
   }, [arriving]);
 
   const save = async (
-    change: Pick<AssistantSettings, "voice" | "hearing" | "voice_card"> & { voice_engine?: string | null },
+    change: Pick<AssistantSettings, "voice" | "hearing" | "voice_card"> & {
+      voice_engine?: string | null;
+    },
   ) => {
     setError(null);
     try {
@@ -1724,7 +1730,11 @@ function VoiceSection() {
       const { voice_engine: engineNow, ...rest } = change;
       if (engineNow !== undefined) delete now.voice_engine;
       setSettings(
-        await saveAssistantSettings({ ...now, ...rest, ...(engineNow ? { voice_engine: engineNow } : {}) }),
+        await saveAssistantSettings({
+          ...now,
+          ...rest,
+          ...(engineNow ? { voice_engine: engineNow } : {}),
+        }),
       );
       // The chosen model is fetched now, not during the next call.
       setHearing(await serverHearing(true));

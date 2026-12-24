@@ -40,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -122,9 +123,8 @@ def card_found() -> bool:
 # Whether each model goes on a graphics card. Turned off for good the first
 # time the card cannot take that model, so a call is slowed once and not
 # each time.
-on_card = {
-    part: os.environ.get("COMMITARIUM_VOICE_CARD", "") != "off" and card_found() for part in ("ears", "voice")
-}
+CARD = os.environ.get("COMMITARIUM_VOICE_CARD", "") != "off" and card_found()
+on_card = {part: CARD for part in ("ears", "voice")}
 
 
 def no_card(part: str, error: Exception) -> None:
@@ -199,7 +199,9 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
     failed is tried `again` only when the owner chooses it once more.
     """
     global chatter_voice, chatter_state
-    if not on_card["voice"]:
+    # By the card itself, not by whether Kokoro still runs on it: Kokoro
+    # giving the card up says nothing about this voice.
+    if not CARD:
         return
     with chatter_lock:
         same = chatter_voice == voice
@@ -213,7 +215,7 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
         chatter_voice, chatter_state, turn = voice, "downloading", chatter_turn
 
     def work() -> None:
-        global chatter_state, chatter_process
+        global chatter_state, chatter_process, used
         env = dict(
             os.environ,
             HF_HOME=os.path.join(CHATTER_HOME, "hf"),
@@ -263,6 +265,9 @@ def want_chatterbox(voice: str, again: bool = False) -> None:
                         with chatter_lock:
                             if turn == chatter_turn:
                                 chatter_state = "ready"
+                                # Made ready from Settings, it waits for a
+                                # call as long as one that just spoke.
+                                used = time.monotonic()
                         return
                 except OSError:
                     time.sleep(2)
@@ -279,6 +284,7 @@ def chatter_says(text: str) -> bytes | None:
     with chatter_lock:
         if chatter_state != "ready":
             return None
+        turn = chatter_turn
     try:
         request = urllib.request.Request(
             CHATTER_URL + "/speech",
@@ -287,9 +293,15 @@ def chatter_says(text: str) -> bytes | None:
         )
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
+    except urllib.error.HTTPError as error:
+        # It is there and could not say this one sentence: Kokoro says it.
+        print(f"[voice] the experimental voice could not say a sentence, Kokoro does: {error}", flush=True)
+        return None
     except OSError as error:
+        # Its process is gone or hangs. Not when the choice changed
+        # meanwhile: that ended it, and the new one is not to blame.
         print(f"[voice] the experimental voice gave out, Kokoro speaks: {error}", flush=True)
-        chatter_stop("failed")
+        chatter_stop("failed", turn)
         return None
 
 
@@ -344,7 +356,7 @@ def hearing() -> dict:
         "card": any(on_card.values()),
         # The experimental voice, where a card can run it.
         "voice": {
-            name: "unavailable" if not on_card["voice"] else chatter_state if name == chatter_voice else "absent"
+            name: "unavailable" if not CARD else chatter_state if name == chatter_voice else "absent"
             for name in CHATTER_VOICES
         },
         "models": {name: "ready" if ready(name) else on_their_way.get(name, "absent") for name in OFFERED},
