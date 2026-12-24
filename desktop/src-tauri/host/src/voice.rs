@@ -360,6 +360,9 @@ fn fetch(image: &str, mut say: impl FnMut((u64, Option<u64>))) -> Result<(), Str
     use std::time::Instant;
 
     let mut socket = UnixStream::connect("/var/run/docker.sock").map_err(|e| e.to_string())?;
+    // A download Docker says nothing of for two minutes is left to the plain
+    // fetch, so a stalled one cannot hold the voice's thread here for good.
+    let _ = socket.set_read_timeout(Some(Duration::from_secs(120)));
     let mut download = Download {
         sizes: layer_sizes(image),
         ..Download::default()
