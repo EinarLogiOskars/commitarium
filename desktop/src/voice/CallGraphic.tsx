@@ -706,7 +706,7 @@ export function CallGraphic({
         yaw += Math.atan2(Math.sin(way), Math.cos(way)) * pace(3.2);
         pitch += (target.place.lat - 0.62 - pitch) * pace(3.2);
         glideYaw = glidePitch = 0;
-      } else if (bring) {
+      } else if (bring && !gripped) {
         const way = -bring.place.lon - yaw;
         yaw += Math.atan2(Math.sin(way), Math.cos(way)) * pace(3.2);
         pitch += (clamp(bring.place.lat - 0.3, -0.9, 0.9) - pitch) * pace(3.2);
@@ -1155,6 +1155,8 @@ export function CallGraphic({
       over = true;
       overX = event.clientX - box.left;
       overY = event.clientY - box.top;
+      // Let go where the canvas could not see it: no hand is on the globe.
+      if (press && event.pointerType === "mouse" && event.buttons === 0) press = null;
       if (press && press.id === event.pointerId) {
         if (
           !press.moved &&

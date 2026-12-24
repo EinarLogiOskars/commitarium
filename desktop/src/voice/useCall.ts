@@ -610,9 +610,13 @@ export function useCall(
         quiet.current = { turn: turn.current, since: Date.now(), filled: false };
       }
       if (lines.length > 0 || reply !== "") quiet.current.filled = true;
+      // Only where the user spoke and waits for her: not for a turn an event
+      // or a typed message began, and not into a muted call.
+      const asked = conversation.messages[conversation.messages.length - 1];
+      const waitedFor = asked?.role === "user" && asked.spoken === true && !mutedNow.current;
       if (!quiet.current.filled && Date.now() - quiet.current.since >= QUIET_MS) {
         quiet.current.filled = true;
-        say([ONE_MOMENT[quietSaid.current++ % ONE_MOMENT.length]]);
+        if (waitedFor) say([ONE_MOMENT[quietSaid.current++ % ONE_MOMENT.length]]);
       }
       return;
     }

@@ -165,6 +165,8 @@ import {
 const IDLE_POLL_MS = 20_000;
 const POLL_MS = 2000;
 const CALL_POLL_MS = 350;
+// How long the call's picture stays on the project she chose for a reply.
+const SHOW_MS = 12000;
 
 export { ASSISTANT_CHANGED, WORK_CHANGED };
 /** Asks the open project to show its Vision page. */
@@ -1085,10 +1087,33 @@ export function ChatView({
   ]
     .filter(Boolean)
     .join(" ");
-  // Hers to choose (show), for the reply she is saying now.
-  const spoken = call.state === "speaking" && !activity ? lastOfHers : undefined;
-  const show = spoken?.show ?? "";
-  const showInside = spoken?.show_inside ?? false;
+  // Hers to choose (show): the picture turns when a reply of this call
+  // lands, and stays for a while. Her words are mostly said by then, so it
+  // does not wait on the call still speaking; a reply from before is not
+  // shown again.
+  const [chosen, setChosen] = useState<{ show: string; inside: boolean } | null>(null);
+  const seenReply = useRef<{ key: string; id: string | null } | null>(null);
+  const herLast = lastOfHers?.id ?? null;
+  const herShow = lastOfHers?.show ?? "";
+  const herShowInside = lastOfHers?.show_inside ?? false;
+  useEffect(() => {
+    if (!conversation) return;
+    const before = seenReply.current;
+    seenReply.current = { key: targetKey, id: herLast };
+    if (!before || before.key !== targetKey || before.id === herLast) return;
+    setChosen(calling && herShow ? { show: herShow, inside: herShowInside } : null);
+  }, [conversation, targetKey, herLast, herShow, herShowInside, calling]);
+  useEffect(() => {
+    if (!chosen) return;
+    if (!calling) {
+      setChosen(null);
+      return;
+    }
+    const timer = setTimeout(() => setChosen(null), SHOW_MS);
+    return () => clearTimeout(timer);
+  }, [chosen, calling]);
+  const show = chosen?.show ?? "";
+  const showInside = chosen?.inside ?? false;
   const focusNow = useMemo(
     () => (inProject ? null : callFocus(callMap.projects, working, show, showInside)),
     [inProject, callMap, working, show, showInside],
