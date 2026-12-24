@@ -7,26 +7,26 @@
 services:
   coordinator:
     build: !reset null
-    image: ghcr.io/einarlogioskars/commitarium-coordinator:${COMMITARIUM_IMAGE_TAG:-0.29.1}
+    image: ghcr.io/einarlogioskars/commitarium-coordinator:${COMMITARIUM_IMAGE_TAG:-0.29.2}
     environment:
       COMMITARIUM_RUNNER_MODE: real_agents
 
   simulated-codex-worker:
     build: !reset null
-    image: ghcr.io/einarlogioskars/commitarium-worker:${COMMITARIUM_IMAGE_TAG:-0.29.1}
+    image: ghcr.io/einarlogioskars/commitarium-worker:${COMMITARIUM_IMAGE_TAG:-0.29.2}
 
   codex-agent-template:
     build: !reset null
-    image: ghcr.io/einarlogioskars/commitarium-codex-worker:${COMMITARIUM_IMAGE_TAG:-0.29.1}
+    image: ghcr.io/einarlogioskars/commitarium-codex-worker:${COMMITARIUM_IMAGE_TAG:-0.29.2}
 
   claude-agent-template:
     build: !reset null
-    image: ghcr.io/einarlogioskars/commitarium-claude-worker:${COMMITARIUM_IMAGE_TAG:-0.29.1}
+    image: ghcr.io/einarlogioskars/commitarium-claude-worker:${COMMITARIUM_IMAGE_TAG:-0.29.2}
 
   voice:
     build: !reset null
-    image: ghcr.io/einarlogioskars/commitarium-voice:${COMMITARIUM_IMAGE_TAG:-0.29.1}
+    image: ghcr.io/einarlogioskars/commitarium-voice:${COMMITARIUM_IMAGE_TAG:-0.29.2}
 
   voice-card:
     build: !reset null
-    image: ghcr.io/einarlogioskars/commitarium-voice-card:${COMMITARIUM_IMAGE_TAG:-0.29.1}
+    image: ghcr.io/einarlogioskars/commitarium-voice-card:${COMMITARIUM_IMAGE_TAG:-0.29.2}
