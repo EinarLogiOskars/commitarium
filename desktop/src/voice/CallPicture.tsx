@@ -27,6 +27,7 @@ export function CallPicture({
   map,
   focus,
   only,
+  lit,
   onOpen,
   decisionFor,
   onDeed,
@@ -38,8 +39,10 @@ export function CallPicture({
   focus: CallFocus | null;
   /** The one project the call is about, where it is about one. */
   only?: string;
-  /** Opens a project in the app. */
-  onOpen?: (project: string) => void;
+  /** Projects she names together: each lights up where it is. */
+  lit?: string[];
+  /** Opens a project in the app, or one of its work orders. */
+  onOpen?: (project: string, order?: string) => void;
   /** Her cards and questions that wait in a project (or in none: null), as
    * the chat draws them. Without it the picture draws its own short ones
    * from the map (the call's own window). */
@@ -74,6 +77,7 @@ export function CallPicture({
         map={map}
         focus={focus}
         only={only}
+        lit={lit}
         onInside={setInside}
         onOpen={onOpen}
       />

@@ -6,6 +6,7 @@ import { ChatView } from "./ChatView";
 export {
   ASSISTANT_CHANGED,
   OPEN_ASSISTANT,
+  OPEN_ORDER,
   OPEN_PROJECT,
   OPEN_VISION,
   SignInNotice,

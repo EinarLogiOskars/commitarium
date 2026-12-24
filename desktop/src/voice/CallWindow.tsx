@@ -60,7 +60,11 @@ export function CallWindow() {
               tell(`deed:${JSON.stringify(deed)}`);
             })
           }
-          onOpen={shown.only === undefined ? (project) => tell(`open:${project}`) : undefined}
+          onOpen={
+            shown.only === undefined
+              ? (project, order) => tell(`open:${order ? `${project} ${order}` : project}`)
+              : undefined
+          }
         />
       </div>
       <div className="call-screen__says" role="status" aria-live="polite">
