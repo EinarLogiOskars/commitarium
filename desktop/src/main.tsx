@@ -61,6 +61,8 @@ async function start() {
   // A call's own window shows the call the main window holds, and nothing
   // else (voice/ownWindow.ts).
   if (told.__COMMITARIUM_CALL__) {
+    // A call is always dark (App.css), and here the call is the whole window.
+    applyTheme("dark");
     show(<CallWindow />);
     return;
   }

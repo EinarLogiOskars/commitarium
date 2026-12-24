@@ -60,7 +60,13 @@
   color-scheme: light;
 }
 
-:root[data-theme="dark"] {
+/* A call is always dark, whatever the app's theme: its picture is made of
+   glowing points, which only glow on black. That is its screen, its bar in
+   the app, and a decision of the call brought up over the app, alike. */
+:root[data-theme="dark"],
+.call-screen,
+.call-bar,
+.call-decision {
   --bg: #000000;
   --panel: #0a0a0a;
   --raised: #111111;
@@ -1498,6 +1504,8 @@ progress {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel);
+  /* Its own dark colours (see the top of this file). */
+  color: var(--text);
 }
 .call-bar__graphic {
   flex: none;
@@ -1683,6 +1691,20 @@ progress {
   gap: 18px;
   padding: calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 24px);
   background: var(--bg);
+  /* Its own dark colours (see the top of this file), so its text is set
+     here and not taken from the page; it fades in over a light app. */
+  color: var(--text);
+  animation: call-screen-in 0.2s ease-out;
+}
+@keyframes call-screen-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-screen {
+    animation: none;
+  }
 }
 .call-screen__chat {
   position: absolute;
@@ -1768,6 +1790,8 @@ progress {
   inset: 0;
   z-index: 250;
   background: rgb(0 0 0 / 0.35);
+  /* Its own dark colours (see the top of this file). */
+  color: var(--text);
 }
 @keyframes call-sheet {
   from {
