@@ -13,6 +13,7 @@ import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
+import torch
 from chatterbox.tts_turbo import ChatterboxTurboTTS
 
 model = ChatterboxTurboTTS.from_pretrained(device="cuda", nano="nano" in sys.argv[2:])
@@ -24,6 +25,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
+        # About how much of the card this process holds.
+        self.send_header("X-Card-MiB", str(torch.cuda.memory_reserved() >> 20))
         self.end_headers()
         self.wfile.write(body)
 

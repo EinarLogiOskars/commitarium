@@ -54,7 +54,7 @@ import {
   saveAssistantSettings,
   type AssistantSettings,
 } from "../api/assistant";
-import { serverHearing, type Hearing } from "../api/voice";
+import { serverHearing, serverVoiceDownload, type Hearing } from "../api/voice";
 import { Agents } from "./Agents";
 import { assistantGuidance, GUIDANCE, type AssistantGuidance } from "./setupGuidance";
 import { reloadAgents, useAgentList } from "./useAgents";
@@ -1644,6 +1644,76 @@ function DeployNewWorkSection() {
 
 // The recognition models on offer, as the server lists them (smallest
 // first), in the user's words.
+/** MiB as GB, to two places while small and one beyond. */
+function gb(mib: number): string {
+  const value = mib / 1024;
+  return value.toFixed(value < 10 ? 2 : 1);
+}
+
+/** How far a download on the server is: a bar with the size where the whole
+ * is known, and a moving one with what is here so far where it is not, or
+ * while it is unpacked and started. */
+function Download({ progress }: { progress?: { done: number; total?: number } }) {
+  const known = progress?.total ? Math.min(1, progress.done / progress.total) : null;
+  return (
+    <div className="voice-download" role="status">
+      <div
+        className={`voice-download__track${known === null ? " voice-download__track--moving" : ""}`}
+      >
+        {known !== null && (
+          <span className="voice-download__fill" style={{ width: `${known * 100}%` }} />
+        )}
+      </div>
+      <span className="muted voice-download__size">
+        {!progress
+          ? "Starting…"
+          : progress.total
+            ? `${gb(progress.done)} / ${gb(progress.total)} GB`
+            : `${gb(progress.done)} GB`}
+      </span>
+    </div>
+  );
+}
+
+/** The graphics card's memory: what her hearing and her voice hold, what
+ * anything else on the card does, and what is free. */
+function CardMemory({ memory }: { memory: NonNullable<Hearing["memory"]> }) {
+  const other = Math.max(0, memory.used - memory.hearing - memory.voice);
+  const part = (mib: number) => `${Math.min(100, (mib / memory.total) * 100)}%`;
+  const parts = [
+    { name: "Hearing", mib: memory.hearing, tone: "hearing" },
+    { name: "Her voice", mib: memory.voice, tone: "voice" },
+    { name: "Other", mib: other, tone: "other" },
+  ].filter((each) => each.mib >= 50);
+  return (
+    <div className="card-memory">
+      <div
+        className="card-memory__track"
+        role="img"
+        aria-label={`${gb(memory.used)} of ${gb(memory.total)} GB of the card's memory in use`}
+      >
+        {parts.map((each) => (
+          <span
+            key={each.tone}
+            className={`card-memory__part card-memory__part--${each.tone}`}
+            style={{ width: part(each.mib) }}
+          />
+        ))}
+      </div>
+      <p className="muted card-memory__legend">
+        Card memory: {gb(memory.used)} of {gb(memory.total)} GB in use
+        {parts.length === 0 && ". Nothing is loaded until a call needs it"}
+        {parts.map((each) => (
+          <span key={each.tone} className="card-memory__key">
+            <i className={`card-memory__dot card-memory__part--${each.tone}`} />
+            {each.name} {gb(each.mib)} GB
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
 // The experimental voices a server with a graphics card may offer.
 const ENGINES: Record<string, string> = {
   chatterbox: "Chatterbox Turbo",
@@ -1709,11 +1779,32 @@ function VoiceSection() {
       state === "downloading" ||
       engineState === "downloading" ||
       (swapping && !swapWaited));
+  // The voice service itself on its way: the first time voice is turned on,
+  // and when it is swapped for the card's or back. The server's host says
+  // how far its download is.
+  const fetchingService = on && (!hearing || (swapping && !swapWaited));
+  const [serviceDownload, setServiceDownload] = useState<{ done: number; total?: number } | null>(
+    null,
+  );
   useEffect(() => {
-    if (!arriving) return;
-    const timer = setInterval(() => void serverHearing().then(setHearing), 5000);
+    if (!fetchingService) return;
+    const look = () => void serverVoiceDownload().then(setServiceDownload);
+    look();
+    const timer = setInterval(look, 2000);
+    return () => {
+      clearInterval(timer);
+      setServiceDownload(null);
+    };
+  }, [fetchingService]);
+
+  // The card's memory changes as she loads and lets go of her models, so
+  // it is looked at for as long as this is open.
+  const watching = arriving || (card && !!hearing?.memory);
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => void serverHearing().then(setHearing), arriving ? 2000 : 5000);
     return () => clearInterval(timer);
-  }, [arriving]);
+  }, [watching, arriving]);
 
   const save = async (
     change: Pick<AssistantSettings, "voice" | "hearing" | "voice_card"> & {
@@ -1793,6 +1884,10 @@ function VoiceSection() {
                   ? "Switching over, which takes a minute, and the first time a download of about 3 GB. A server with no card Docker can reach keeps using its processor."
                   : "She hears and speaks several times faster on an NVIDIA graphics card. The server needs the card set up for Docker (the NVIDIA Container Toolkit)."}
           </p>
+          {hearing && swapping && !swapWaited && (
+            <Download progress={serviceDownload ?? undefined} />
+          )}
+          {card && hearing?.card && hearing.memory && <CardMemory memory={hearing.memory} />}
           {engines && (
             <>
               <div className="set__row">
@@ -1826,18 +1921,22 @@ function VoiceSection() {
                     : engineState === "failed"
                       ? "It could not be set up, so Kokoro speaks. Choose it again to retry."
                       : engineState === "downloading"
-                        ? "Setting it up: the first time is a download of about 10 GB, later about half a minute. Until then Kokoro speaks."
-                        : "It is set up the first time it is used, a download of about 10 GB. It is no longer maintained by its makers, so it may stop working."}
+                        ? "Setting it up: the first time is a download of about 6 GB, later about half a minute. Until then Kokoro speaks."
+                        : "It is set up the first time it is used: a download of about 6 GB, which takes 10 GB on the server. It is no longer maintained by its makers, so it may stop working."}
               </p>
+              {engineState === "downloading" && <Download progress={hearing?.progress?.[engine]} />}
             </>
           )}
         </>
       )}
       {on && !hearing && (
-        <p className="muted set__note" aria-live="polite">
-          Getting the voice ready: the server is downloading it, which can take several minutes.
-          Until then the phone&apos;s own voice is used.
-        </p>
+        <>
+          <p className="muted set__note" aria-live="polite">
+            Getting the voice ready: the server is downloading it, which can take several minutes.
+            Until then the phone&apos;s own voice is used.
+          </p>
+          <Download progress={serviceDownload ?? undefined} />
+        </>
       )}
       {on && hearing && (
         <>
@@ -1877,6 +1976,7 @@ function VoiceSection() {
                   : "Ready."}{" "}
             {HEARING[chosen] && `${HEARING[chosen].name}: ${HEARING[chosen].note}.`}
           </p>
+          {state === "downloading" && <Download progress={hearing.progress?.[chosen]} />}
         </>
       )}
     </section>

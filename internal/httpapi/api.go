@@ -263,6 +263,8 @@ type RealWorkflowStarter interface {
 type API struct {
 	// previewSetup serializes starting background preview setups and fixes.
 	previewSetup sync.Mutex
+	// How far the host's download of the voice service is (voice.go).
+	voiceDownload voiceDownload
 	// previewFixSessions serializes opening a session that fixes a preview
 	// per Idempotency-Key, so a retry finds the session its first try opened.
 	previewFixSessions keyedLocks
@@ -595,6 +597,8 @@ func newAPI(
 		mux.HandleFunc("POST "+sayRoute, api.sayAloudHandler)
 		mux.HandleFunc("POST /api/v1/voice/text", api.voiceTextHandler)
 		mux.HandleFunc("GET /api/v1/voice", api.voiceChoiceHandler)
+		mux.HandleFunc("GET /api/v1/voice/download", api.voiceDownloadHandler)
+		mux.HandleFunc("POST /api/v1/voice/download", api.voiceDownloadHandler)
 		mux.HandleFunc("GET /api/v1/voice/hearing", api.hearingHandler)
 		mux.HandleFunc("POST /api/v1/voice/hearing", api.hearingHandler)
 		mux.HandleFunc("POST /api/v1/assistant/conversations/{scope}/actions/{actionID}/dismiss", api.dismissConversationActionHandler)
