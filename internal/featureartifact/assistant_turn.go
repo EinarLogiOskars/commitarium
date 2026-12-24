@@ -439,6 +439,8 @@ type AssistantAction struct {
 	// user's own message asked for exactly this change, with nothing Mayka
 	// had to guess: it is then applied at once, without asking again,
 	// unless it removes, stops, hides or moves something, or turns Homelab.
+	// On an action on a work order it says the user asked for it or, for a
+	// continuation past a round limit, that its guidance is their decision.
 	Asked bool `json:"asked,omitempty"`
 	// TestApp, for delegate, has the helper test the project's app: it gets
 	// a throwaway preview of the default branch with the test accounts, a

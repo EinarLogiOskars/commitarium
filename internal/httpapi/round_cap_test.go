@@ -113,7 +113,7 @@ func TestMaykaHandlesTheFirstRoundLimit(t *testing.T) {
 	// The user gave their decision: Mayka's continuation carries it (asked)
 	// and goes through without another approval.
 	stub.action.Asked = true
-	if err := apply(); err != nil || workflow.runID != "run_1" {
+	if err := apply(); err != nil || workflow.runID != "run_1" || workflow.fromAssistant {
 		t.Fatalf("continuing with the user's decision = %v (continued %q)", err, workflow.runID)
 	}
 }

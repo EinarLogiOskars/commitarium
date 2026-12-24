@@ -244,7 +244,9 @@ func (api *API) continueRoundCap(
 		return "", false
 	}
 	actionID := runActionIDForKey("assistant-" + action.ID)
-	if _, _, err := continuing.ContinueRoundCap(ctx, latest.ID, actionID, action.Guidance, true); err != nil {
+	// Guidance that is the user's own decision (asked) reaches the agents as
+	// the user's, so they take it as final.
+	if _, _, err := continuing.ContinueRoundCap(ctx, latest.ID, actionID, action.Guidance, !action.Asked); err != nil {
 		if errors.Is(err, orchestration.ErrRoundCapNotContinuable) {
 			writeError(w, http.StatusConflict, "recovery_refused", fmt.Sprintf(
 				"“%s” stopped at a round limit that cannot be continued now: send it back to Ready "+
