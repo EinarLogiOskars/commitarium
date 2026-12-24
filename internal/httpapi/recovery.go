@@ -61,7 +61,7 @@ func (api *API) applyRecoverWorkOrder(
 	}
 	fingerprint, refusal := api.recoveryRefusal(r, latest.ID, how)
 	if roundCap {
-		fingerprint, refusal = execution.RoundCapFingerprint, api.roundCapRefusal(ctx, stored)
+		fingerprint, refusal = execution.RoundCapFingerprint, api.roundCapRefusal(ctx, stored, action)
 	}
 	if refusal != "" {
 		writeError(w, http.StatusConflict, "recovery_refused", refusal)
@@ -234,7 +234,7 @@ func (api *API) continueRoundCap(
 				"or send it back to Ready (back_to_ready).", stored.Title))
 		return "", false
 	}
-	if refusal := api.roundCapRefusal(ctx, stored); refusal != "" {
+	if refusal := api.roundCapRefusal(ctx, stored, action); refusal != "" {
 		writeError(w, http.StatusConflict, "recovery_refused", refusal)
 		return "", false
 	}
@@ -244,7 +244,9 @@ func (api *API) continueRoundCap(
 		return "", false
 	}
 	actionID := runActionIDForKey("assistant-" + action.ID)
-	if _, _, err := continuing.ContinueRoundCap(ctx, latest.ID, actionID, action.Guidance, true); err != nil {
+	// Guidance that is the user's own decision (asked) reaches the agents as
+	// the user's, so they take it as final.
+	if _, _, err := continuing.ContinueRoundCap(ctx, latest.ID, actionID, action.Guidance, !action.Asked); err != nil {
 		if errors.Is(err, orchestration.ErrRoundCapNotContinuable) {
 			writeError(w, http.StatusConflict, "recovery_refused", fmt.Sprintf(
 				"“%s” stopped at a round limit that cannot be continued now: send it back to Ready "+
@@ -293,12 +295,15 @@ func (api *API) roundCapHandled(ctx context.Context, featureID string) bool {
 }
 
 // roundCapRefusal says why autopilot may not handle a work order's round
-// limit again: it handled one already, so this one is the user's.
-func (api *API) roundCapRefusal(ctx context.Context, stored feature.Feature) string {
-	if !approvedByAutopilot(ctx) || !api.roundCapHandled(ctx, stored.ID) {
+// limit again: it handled one already, so this one is the user's. A
+// continuation that carries the decision the user just gave (asked) is the
+// user's own word and goes through.
+func (api *API) roundCapRefusal(ctx context.Context, stored feature.Feature, action conversations.Action) string {
+	if !approvedByAutopilot(ctx) || action.Asked || !api.roundCapHandled(ctx, stored.ID) {
 		return ""
 	}
 	return fmt.Sprintf("“%s” reached its round limit again after you handled it once; it is the user's now. "+
-		"Tell them plainly, in a sentence or two, the one point its agents cannot settle, and ask for their decision.",
+		"Tell them plainly, in a sentence or two, the one point its agents cannot settle, and ask for their decision; "+
+		"once they give it, continue the work order with that decision as guidance and asked true.",
 		stored.Title)
 }
