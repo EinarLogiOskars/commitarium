@@ -370,16 +370,25 @@ function namedLast(text: string, projects: { id: string; name: string }[]): stri
 }
 
 /**
- * Which project the picture shows: the one her current step names (she
- * works in it), or else the one her words name last (she mentions it).
+ * What the picture shows of a project while she works or speaks: inside the
+ * one her step names; otherwise the one she chose for this reply (its id or
+ * its name), opened when she asked for that. Her words alone turn nothing:
+ * most replies name some project in passing.
  */
 export function callFocus(
   projects: { id: string; name: string }[],
   working: string,
-  saying: string,
+  show: string,
+  inside: boolean,
 ): CallFocus | null {
   const worked = working ? namedLast(working, projects) : null;
   if (worked) return { project: worked, mode: "work" };
-  const said = saying ? namedLast(saying, projects) : null;
-  return said ? { project: said, mode: "mention" } : null;
+  const chosen = show ? namedLast(show, projects) : null;
+  return chosen ? { project: chosen, mode: inside ? "work" : "mention" } : null;
+}
+
+/** The projects her words name, to light where they are, in map order. */
+export function callNamed(projects: { id: string; name: string }[], saying: string): string[] {
+  if (!saying) return [];
+  return projects.filter((project) => namedLast(saying, [project]) !== null).map((p) => p.id);
 }

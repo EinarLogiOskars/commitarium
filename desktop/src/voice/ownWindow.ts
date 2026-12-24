@@ -19,6 +19,8 @@ export interface CallShown {
   waiting: number;
   /** The project she is on, and the one the call is about if it is one. */
   focus: CallFocus | null;
+  /** The projects her words name, lit where they are. */
+  lit?: string[];
   only?: string;
 }
 
@@ -53,6 +55,7 @@ export function useCallWindow(
   call: Call,
   map: CallMap,
   focus: CallFocus | null,
+  lit: string[],
   only: string | undefined,
   waiting: number,
   /** What waits for the user was asked for from the call's window. */
@@ -66,7 +69,7 @@ export function useCallWindow(
   const can = isTauri() && !onPhone();
   const [on, setOn] = useState(false);
   const calling = call.state !== "off";
-  const told: CallShown = { state: call.state, hearing: call.hearing, waiting, focus, only };
+  const told: CallShown = { state: call.state, hearing: call.hearing, waiting, focus, lit, only };
   const shown = useRef(told);
   shown.current = told;
   const mapNow = useRef(map);
@@ -117,7 +120,7 @@ export function useCallWindow(
   // What the window shows, as it changes.
   useEffect(() => {
     if (on) void emitTo("call", SHOWN, shown.current).catch(() => {});
-  }, [on, call.state, call.hearing, waiting, only, focus?.project, focus?.mode]);
+  }, [on, call.state, call.hearing, waiting, only, focus?.project, focus?.mode, lit]);
   useEffect(() => {
     if (on) void emitTo("call", MAP, map).catch(() => {});
   }, [on, map]);

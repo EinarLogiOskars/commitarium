@@ -37,6 +37,7 @@ import { useCallWindow } from "../voice/ownWindow";
 import { useCallMap } from "../voice/useCallMap";
 import {
   callFocus,
+  callNamed,
   CARD_IN_APP,
   type CallDeed,
   type MapAsk,
@@ -1084,10 +1085,17 @@ export function ChatView({
   ]
     .filter(Boolean)
     .join(" ");
+  // Hers to choose (show), for the reply she is saying now.
+  const spoken = call.state === "speaking" && !activity ? lastOfHers : undefined;
+  const show = spoken?.show ?? "";
+  const showInside = spoken?.show_inside ?? false;
   const focusNow = useMemo(
-    () => (inProject ? null : callFocus(callMap.projects, working, saying)),
-    [inProject, callMap, working, saying],
+    () => (inProject ? null : callFocus(callMap.projects, working, show, showInside)),
+    [inProject, callMap, working, show, showInside],
   );
+  // The projects her words name light up where they are.
+  const namedNow = inProject ? "" : callNamed(callMap.projects, saying).join(" ");
+  const pictureLit = useMemo(() => namedNow.split(" ").filter(Boolean), [namedNow]);
   const callFocusProject = focusNow?.project;
   const callFocusMode = focusNow?.mode;
   const pictureFocus = useMemo(
@@ -1127,6 +1135,7 @@ export function ChatView({
     call,
     callMap,
     pictureFocus,
+    pictureLit,
     inProject ? scope : undefined,
     waitingForUser,
     () =>
@@ -1592,6 +1601,7 @@ export function ChatView({
       call={call}
       map={callMap}
       focus={pictureFocus}
+      lit={pictureLit}
       only={inProject ? scope : undefined}
       onOpenProject={inProject ? undefined : openFromCall}
       onDeed={(deed) => doDeed.current(deed)}

@@ -52,6 +52,7 @@ export function CallWindow() {
           heard={shown.hearing}
           map={map}
           focus={shown.focus}
+          lit={shown.lit}
           only={shown.only}
           onApp={() => tell("app")}
           onDeed={(deed) =>
