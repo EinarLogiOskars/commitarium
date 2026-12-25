@@ -305,9 +305,13 @@ async fn start(client: &reqwest::Client, preview: &TestPreview) -> Result<String
             None
         }
     };
+    // A test copy reaches the previews of the workspace's other projects.
+    let place = crate::workspace_net::member(client, &preview.project_id)
+        .await
+        .map(|member| member.place(crate::workspace_net::Side::Preview, false));
     let preview = preview.clone();
     let open = manifest.run.map(|run| run.open);
-    crate::runtime::spawn_blocking(move || launch(&preview, &handoff, open, accounts))
+    crate::runtime::spawn_blocking(move || launch(&preview, &handoff, open, accounts, place))
         .await
         .map_err(|_| "the test preview task stopped unexpectedly".to_string())?
 }
@@ -317,6 +321,7 @@ fn launch(
     handoff: &ProjectHandoff,
     open: Option<RunOpen>,
     accounts: Option<crate::test_accounts::TestAccounts>,
+    place: Option<crate::workspace_net::Place>,
 ) -> Result<String, String> {
     let root =
         preview::prepare_commit_source(&handoff.source.repository, &handoff.source.head_commit_id)?;
@@ -344,6 +349,7 @@ fn launch(
         compose_file: root.join("test.compose.json"),
         environment_file: root.join("test.env"),
         source_root: root.clone(),
+        shared: place.and_then(|place| place.join(&prepared.open.service)),
     };
     preview_compose::write_rewritten(&prepared, &runtime.compose_file)?;
     fs::write(&runtime.environment_file, [])

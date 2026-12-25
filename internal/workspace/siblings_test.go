@@ -81,3 +81,27 @@ func TestSiblingsDirectoriesDifferBeyondCase(t *testing.T) {
 		t.Fatalf("siblings: %+v", got)
 	}
 }
+
+func TestHostNameMatchesTheDesktopHost(t *testing.T) {
+	// The same cases as workspace_net.rs: the two must agree.
+	for repository, want := range map[string]string{
+		"jitr-backend": "jitr-backend", "JITR_Backend": "jitr-backend", "our.week": "our-week",
+		"-api-": "api", "___": "", strings.Repeat("a", 64): "",
+	} {
+		if got := HostName(repository); got != want {
+			t.Errorf("HostName(%q) = %q, want %q", repository, got, want)
+		}
+	}
+}
+
+func TestSiblingsNoteSaysHowToReachTheOtherProjects(t *testing.T) {
+	note := SiblingsNote([]Sibling{{ProjectID: "prj_api", ProjectName: "API", RepositoryName: "JITR_Backend"}})
+	for _, want := range []string{"API, host name jitr-backend", "http://<its host name above>", "never from the browser"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note misses %q:\n%s", want, note)
+		}
+	}
+	if got := WithoutSiblingsNote("Brief." + note); got != "Brief." {
+		t.Errorf("the note was not removed whole: %q", got)
+	}
+}

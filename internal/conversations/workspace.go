@@ -294,7 +294,10 @@ func siblingsInstructions(scope string, siblings []workspace.Sibling) string {
 			"default branches, refreshed at the start of each turn, are in your working directory:")
 	}
 	for _, sibling := range siblings {
-		builder.WriteString(fmt.Sprintf("\n- %s/: %s (%s)", sibling.Path(), sibling.ProjectName, sibling.ProjectID))
+		builder.WriteString(fmt.Sprintf("\n- %s/: %s (%s)%s", sibling.Path(), sibling.ProjectName, sibling.ProjectID, sibling.Reached()))
+	}
+	if workspace.AnyHost(siblings) {
+		builder.WriteString(workspace.ReachNote)
 	}
 	builder.WriteString("\nRead them to answer how the projects fit together; they are references only, never " +
 		"edited there. The published OpenAPI contract stays the stable interface between the projects: work " +

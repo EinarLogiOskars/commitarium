@@ -39,6 +39,58 @@ func (sibling Sibling) Path() string {
 	return SiblingsDir + "/" + sibling.RepositoryName
 }
 
+// Host is the name the sibling's running app answers to on the workspace's
+// network (WORKSPACE_NETWORK_PLAN.md): its repository's name as a host
+// name, "" when it has none. The desktop host joins the apps under the same
+// name (workspace_net.rs, host_name); keep the two alike.
+func (sibling Sibling) Host() string {
+	return HostName(sibling.RepositoryName)
+}
+
+// HostName is a repository's name as a host name: lowercase letters, digits
+// and hyphens, at most 63, "" when nothing is left.
+func HostName(repository string) string {
+	name := strings.Trim(strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		}
+		return '-'
+	}, repository), "-")
+	if name == "" || len(name) > 63 {
+		return ""
+	}
+	return name
+}
+
+// ReachNote says how a project's running app calls the workspace's other
+// projects; it follows the list that gives their host names.
+const ReachNote = "\nThe projects' running apps reach each other on the workspace's private network, with no " +
+	"setting to pass: the service this project opens calls another project at http://<its host name above>:" +
+	"<the container port its compose file opens (x-commitarium-preview)>. A preview reaches the other " +
+	"projects' previews and their test data, the deployed app reaches their deployed apps, under the same " +
+	"name, so one address serves both. Only the opened service is on that network, in both directions: call " +
+	"from it on the server side or through its relative-path proxy, never from the browser and never through " +
+	"a published localhost port. The other project may not be running, so look its name up per request, not " +
+	"once at start (an nginx proxy_pass needs a resolver and a variable for that), and answer plainly when " +
+	"it is away."
+
+// Reached is how a sibling's line in a note names its host name; "" when it
+// has none.
+func (sibling Sibling) Reached() string {
+	if host := sibling.Host(); host != "" {
+		return ", host name " + host
+	}
+	return ""
+}
+
+// AnyHost reports whether one of the siblings has a host name.
+func AnyHost(siblings []Sibling) bool {
+	return slices.ContainsFunc(siblings, func(sibling Sibling) bool { return sibling.Host() != "" })
+}
+
 // Siblings are the projects of group a turn or run reads: every one but
 // except (empty for a workspace's own chat) that has a repository, by name,
 // at most MaxSiblings. Without a group there are none.
@@ -97,7 +149,10 @@ func SiblingsNote(siblings []Sibling) string {
 	var builder strings.Builder
 	builder.WriteString(siblingsNoteStart)
 	for _, sibling := range siblings {
-		builder.WriteString("\n- " + sibling.Path() + "/: " + sibling.ProjectName)
+		builder.WriteString("\n- " + sibling.Path() + "/: " + sibling.ProjectName + sibling.Reached())
+	}
+	if AnyHost(siblings) {
+		builder.WriteString(ReachNote)
 	}
 	builder.WriteString(siblingsNoteEnd)
 	return builder.String()

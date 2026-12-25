@@ -44,3 +44,4 @@ pub mod test_accounts;
 pub mod test_preview;
 #[cfg(unix)]
 pub mod voice;
+pub mod workspace_net;

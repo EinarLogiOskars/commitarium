@@ -294,6 +294,9 @@ pub(crate) struct ComposeRuntime {
     pub(crate) compose_file: PathBuf,
     pub(crate) environment_file: PathBuf,
     pub(crate) source_root: PathBuf,
+    /// The workspace network the stack's open service joins, for a project
+    /// in a workspace (WORKSPACE_NETWORK_PLAN.md).
+    pub(crate) shared: Option<crate::workspace_net::Join>,
 }
 
 struct PreviewRecord {
@@ -718,6 +721,19 @@ pub async fn start_preview(
     };
 
     let deployment = pinned.is_some();
+    // A project in a workspace reaches the workspace's other projects: the
+    // real apps from a deployment, their previews from a preview. Only the
+    // main preview and the deployment answer to the project's name there.
+    let place = crate::workspace_net::member(&client, &project_id)
+        .await
+        .map(|member| {
+            let side = if deployment {
+                crate::workspace_net::Side::Live
+            } else {
+                crate::workspace_net::Side::Preview
+            };
+            member.place(side, feature_id.is_none())
+        });
     // A deployment serves the production build; everything else previews
     // with the development override (PRODUCTION_BUILDS_PLAN.md, P1).
     let build = if deployment {
@@ -772,6 +788,7 @@ pub async fn start_preview(
                 test_accounts,
                 runs_as,
                 build,
+                place,
             )
         })
         .await;
@@ -1161,6 +1178,7 @@ fn launch_preview(
     test_accounts: Option<crate::test_accounts::TestAccounts>,
     runs_as: preview_compose::RunsAs,
     build: preview_compose::Build,
+    place: Option<crate::workspace_net::Place>,
 ) -> Option<RunOpen> {
     // `project_id` here is the preview's registry key; `root` holds the
     // generated Compose files and is removed on stop. A session's working
@@ -1270,6 +1288,7 @@ fn launch_preview(
         compose_file,
         environment_file,
         source_root: root,
+        shared: place.and_then(|place| place.join(&prepared.open.service)),
     };
     // A deployment builds its new version while the serving one keeps
     // running, and replaces it only once built (PRODUCTION_BUILDS_PLAN.md,
@@ -1569,7 +1588,35 @@ fn compose_stream_up(
 ) -> Result<(), String> {
     // A deployment built its images before the serving version went down;
     // building again here would only lengthen the swap.
-    let args: &[&str] = if build == preview_compose::Build::Production {
+    let production = build == preview_compose::Build::Production;
+    // A project in a workspace joins the workspace's network between
+    // creating and starting its containers, so an app that looks another
+    // project up as it starts finds it.
+    if let Some(join) = &runtime.shared {
+        let create: &[&str] = if production {
+            &["--progress", "plain", "up", "--no-start"]
+        } else {
+            &["--progress", "plain", "up", "--no-start", "--build"]
+        };
+        compose_stream(
+            runtime,
+            manager,
+            project_id,
+            generation,
+            create,
+            "start preview stack failed; see preview logs for details",
+        )?;
+        // The app still runs without the others; its log says why it
+        // cannot reach them.
+        if let Err(error) = crate::workspace_net::connect(&runtime.project_name, join) {
+            manager.append_log(
+                project_id,
+                generation,
+                format!("[preview] The workspace's other projects cannot be reached: {error}"),
+            );
+        }
+    }
+    let args: &[&str] = if production {
         &["--progress", "plain", "up", "-d"]
     } else {
         &["--progress", "plain", "up", "-d", "--build"]
@@ -2419,6 +2466,7 @@ mod tests {
             compose_file: PathBuf::from("/nonexistent/compose.json"),
             environment_file: PathBuf::from("/nonexistent/env"),
             source_root: PathBuf::from("/nonexistent"),
+            shared: None,
         }
     }
 

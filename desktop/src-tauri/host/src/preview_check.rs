@@ -124,13 +124,18 @@ pub async fn run_preview_check(check_id: String) -> Result<PreviewCheckRun, Stri
     let (passed, evidence) = match check.status.as_str() {
         "running" => {
             let (repository, open) = check_inputs(&client, &check.project_id).await?;
+            // A check reaches the previews of the workspace's other
+            // projects, as the preview it stands for does.
+            let place = crate::workspace_net::member(&client, &check.project_id)
+                .await
+                .map(|member| member.place(crate::workspace_net::Side::Preview, false));
             let project_id = check.project_id.clone();
             let commit_id = check.commit_id.clone();
             crate::runtime::spawn_blocking(move || {
                 let _one_at_a_time = CHECKS
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                run_check(&project_id, &commit_id, &repository, open)
+                run_check(&project_id, &commit_id, &repository, open, place)
             })
             .await
             .map_err(|_| "preview check task stopped unexpectedly".to_string())?
@@ -226,17 +231,23 @@ fn run_check(
     commit_id: &str,
     repository: &preview::Repository,
     open: Option<RunOpen>,
+    place: Option<crate::workspace_net::Place>,
 ) -> (bool, Evidence) {
     let root = match preview::prepare_commit_source(repository, commit_id) {
         Ok(root) => root,
         Err(error) => return (false, Evidence::failed(STAGE_SOURCE, &error)),
     };
-    let outcome = check_source(project_id, &root, open);
+    let outcome = check_source(project_id, &root, open, place);
     preview::remove_source(&root);
     outcome
 }
 
-fn check_source(project_id: &str, root: &Path, open: Option<RunOpen>) -> (bool, Evidence) {
+fn check_source(
+    project_id: &str,
+    root: &Path,
+    open: Option<RunOpen>,
+    place: Option<crate::workspace_net::Place>,
+) -> (bool, Evidence) {
     let compose_id = check_compose_id(project_id);
     let configured = open.map(|open| preview_compose::OpenTarget {
         service: open.service,
@@ -247,6 +258,7 @@ fn check_source(project_id: &str, root: &Path, open: Option<RunOpen>) -> (bool, 
         &compose_id,
         configured.as_ref(),
         preview_compose::Build::Development,
+        place.as_ref(),
     );
     // With a development override, the preview above is not what gets
     // deployed: the production file alone is checked too, so a broken
@@ -263,6 +275,7 @@ fn check_source(project_id: &str, root: &Path, open: Option<RunOpen>) -> (bool, 
         &compose_id,
         configured.as_ref(),
         preview_compose::Build::Production,
+        place.as_ref(),
     );
     if !passed {
         evidence.reason = production_failure(&evidence.reason);
@@ -288,6 +301,7 @@ fn check_build(
     compose_id: &str,
     configured: Option<&preview_compose::OpenTarget>,
     build: preview_compose::Build,
+    place: Option<&crate::workspace_net::Place>,
 ) -> (bool, Evidence) {
     let source = root.join("source");
     // The stack's open target may predate the file the agent just wrote;
@@ -321,6 +335,7 @@ fn check_build(
         compose_file: root.join("check.compose.json"),
         environment_file: root.join("check.env"),
         source_root: root.to_path_buf(),
+        shared: place.and_then(|place| place.join(&prepared.open.service)),
     };
     if let Err(error) =
         preview_compose::write_rewritten(&prepared, &runtime.compose_file).and_then(|()| {
@@ -426,8 +441,25 @@ pub(crate) fn start_and_watch(
     }
 }
 
-/// Builds the images and creates the containers, within BUILD_TIMEOUT.
+/// Builds the images and starts the containers. A project in a workspace
+/// joins the workspace's network between creating and starting them
+/// (WORKSPACE_NETWORK_PLAN.md); failing to join costs only the reach of the
+/// other projects.
 fn compose_up(runtime: &ComposeRuntime) -> Result<(), StartFailure> {
+    if let Some(join) = &runtime.shared {
+        compose_run(
+            runtime,
+            &["--progress", "plain", "up", "--no-start", "--build"],
+        )?;
+        if let Err(error) = crate::workspace_net::connect(&runtime.project_name, join) {
+            eprintln!("[preview check] {error}");
+        }
+    }
+    compose_run(runtime, &["--progress", "plain", "up", "-d", "--build"])
+}
+
+/// Runs one `docker compose up`, within BUILD_TIMEOUT.
+fn compose_run(runtime: &ComposeRuntime, args: &[&str]) -> Result<(), StartFailure> {
     let fail = |output: &VecDeque<String>, reason: String| StartFailure {
         output: output.iter().cloned().collect::<Vec<_>>().join("\n"),
         reason,
@@ -435,7 +467,7 @@ fn compose_up(runtime: &ComposeRuntime) -> Result<(), StartFailure> {
     };
     let mut output = VecDeque::new();
     let mut child = match preview::compose_command(runtime)
-        .args(["--progress", "plain", "up", "-d", "--build"])
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
