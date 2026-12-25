@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "commitarium"
-version = "0.29.2"
+version = "0.29.3"
 dependencies = [
  "block2",
  "commitarium-host",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "commitarium-host"
-version = "0.29.2"
+version = "0.29.3"
 dependencies = [
  "base64 0.22.1",
  "bcrypt",
