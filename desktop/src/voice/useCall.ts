@@ -347,7 +347,7 @@ export function useCall(
           // The line is open: said at once, with no turn of hers behind it.
           say([OPENING]);
           break;
-        case "hearing":
+        case "hearing": {
           // Still talking: the call stays, and what the server began on at
           // a lull is no longer the whole remark.
           early.current = null;
@@ -361,18 +361,24 @@ export function useCall(
             openedAt.current = Date.now();
           }
           phoneWords.current = event.text;
-          if (awakeAtOpen.current) setHearing(shown());
-          if (
-            speakingNow.current &&
-            event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED &&
-            !mostlyHers(event.text, said.current)
-          ) {
+          // Over her voice, words count as the user's only once they are
+          // enough and not mostly hers: until then they neither show nor
+          // stop her. A remark begun near her voice stays hidden the same
+          // way after she stops, while it is mostly hers.
+          const overHer = speakingNow.current;
+          const enough = event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED;
+          const theirs =
+            !(overHer || duringHers.current) ||
+            ((enough || !overHer) && !mostlyHers(event.text, said.current));
+          if (awakeAtOpen.current && theirs) setHearing(shown());
+          if (overHer && theirs) {
             speakingNow.current = false;
             setSpeaking(false);
             talkedOver.current = turn.current;
             hush();
           }
           break;
+        }
         case "resumed":
           early.current = null;
           break;
@@ -582,6 +588,12 @@ export function useCall(
               hush();
             }
           }
+          // The server's wording of her own voice is not shown as the user's.
+          if (
+            speakingNow.current &&
+            (echoes(heard.text, said.current, true) || mostlyHers(heard.text, said.current))
+          )
+            return;
           better.current = { text: heard.text, words };
           setHearing(shown());
         })
