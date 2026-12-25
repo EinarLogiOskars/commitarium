@@ -15,7 +15,7 @@ import {
 import { onPhone } from "../connection";
 import { serverHearing as serverCanHear, serverSpeech, serverText } from "../api/voice";
 import { heardHerVoice, heardMyVoice } from "./level";
-import { Reader, calledFor, echoes, speakable } from "./speech";
+import { Reader, calledFor, echoes, mostlyHers, speakable } from "./speech";
 
 // A call with Mayka is her chat with speech at both ends. What the user says
 // is sent as an ordinary message, marked spoken, and her reply is said aloud
@@ -62,6 +62,13 @@ export interface Call {
 
 /** How many words talked over her stop her; fewer is likely a noise. */
 const INTERRUPTS = 2;
+/** The same for a remark still being said, on the phone's own wording of
+ * it: its first words are often wrong, and her own voice misheard must not
+ * stop her. A shorter remark stops her once it is whole. */
+const INTERRUPTS_UNFINISHED = 3;
+/** How much of a whole remark, begun while she spoke, must be her own words
+ * for it to be her voice heard back. */
+const HERS_WHOLE = 0.6;
 /** How long after she stops her voice can still come back as heard. */
 const ECHO_MS = 1500;
 /** How many of her last sentences what is heard is held against. */
@@ -355,7 +362,11 @@ export function useCall(
           }
           phoneWords.current = event.text;
           if (awakeAtOpen.current) setHearing(shown());
-          if (speakingNow.current && event.text.trim().split(/\s+/).length >= INTERRUPTS) {
+          if (
+            speakingNow.current &&
+            event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED &&
+            !mostlyHers(event.text, said.current)
+          ) {
             speakingNow.current = false;
             setSpeaking(false);
             talkedOver.current = turn.current;
@@ -438,6 +449,8 @@ export function useCall(
               text = asked;
             }
             if (!text || (hers && echoes(text, said.current, hers === "speaking"))) return;
+            // Begun while she spoke and mostly her words: her voice, misheard.
+            if (hers === "speaking" && mostlyHers(text, said.current, HERS_WHOLE)) return;
             reached.current = Date.now();
             if (speakingNow.current) {
               // A single word over her voice counts once it is a whole remark.

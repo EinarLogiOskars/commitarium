@@ -184,6 +184,21 @@ export function echoes(heard: string, said: string[], speaking: boolean): boolea
   return theirs.filter((word) => known.has(word)).length / theirs.length >= 0.8;
 }
 
+/**
+ * Whether what was heard while she spoke is more likely her voice, misheard,
+ * than the user's: that share of its words, or more, are ones she just said,
+ * in any order. Short words are left out of the count, as everyone says
+ * "the" and "is". A remark still being said is judged by this before it
+ * stops her, as its first words are the ones most often made out wrong.
+ */
+export function mostlyHers(heard: string, said: string[], share = 0.5): boolean {
+  const telling = (list: string[]) => list.filter((word) => word.length > 3);
+  const known = new Set(telling(words(said.join(" "))));
+  const theirs = telling(words(heard));
+  if (!theirs.length || !known.size) return false;
+  return theirs.filter((word) => known.has(word)).length / theirs.length >= share;
+}
+
 /** Her name as speech recognition writes it: said like "Mica". */
 const NAMES = "mayka|maika|maica|meika|mica|micah|myka|mika";
 const CALLED = new RegExp(

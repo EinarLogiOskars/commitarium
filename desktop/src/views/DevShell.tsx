@@ -722,6 +722,10 @@ export function DevShell({
       { label: "New chat here", onSelect: () => void newChat(p.id) },
       { label: "Open the vision", onSelect: () => openProject(p.id, { mode: "vision" }) },
       { label: "Project settings", onSelect: () => openProject(p.id, { mode: "settings" }) },
+      {
+        label: pinned.has(p.id) ? "Unpin" : "Pin to the top",
+        onSelect: () => togglePin(p.id),
+      },
       ...(groups ?? [])
         .filter((g) => g.id !== p.group_id)
         .map((g) => ({ label: `Move to ${g.name}`, onSelect: () => void moveProject(p, g.id) })),
@@ -1160,7 +1164,13 @@ export function DevShell({
           }`}
           onClick={() => {
             // One project is open at a time: this one opens, with its top
-            // chat, and the one open before it closes.
+            // chat, and the one open before it closes. The open one closes
+            // again, so every project can be folded: only the one on
+            // screen, as any other tap is a way to it.
+            if (expanded.has(p.id) && selection.scope === p.id && !inArea && !query.trim()) {
+              expand(p.id, false);
+              return;
+            }
             expand(p.id);
             if (selection.scope !== p.id) {
               const top = chats[p.id]?.[0];
