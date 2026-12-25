@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Reader, calledFor, clauses, echoes, speakable } from "./speech";
+import { Reader, calledFor, clauses, echoes, mostlyHers, speakable } from "./speech";
 
 describe("speakable", () => {
   it("takes out what a voice would stumble on", () => {
@@ -133,6 +133,21 @@ describe("echoes", () => {
     expect(echoes("merge it", ["Shall I merge it?"], false)).toBe(false);
     expect(echoes("Hi", ["Hi, I'm here."], false)).toBe(false);
     expect(echoes("shall I merge it", ["Shall I merge it?"], false)).toBe(true);
+  });
+});
+
+describe("mostlyHers", () => {
+  const said = ["Great, the Home Dashboard is built.", "One part is still open."];
+
+  it("takes her voice misheard for hers", () => {
+    expect(mostlyHers("great the home dash", said)).toBe(true);
+    expect(mostlyHers("the health bachelor is built", said)).toBe(true);
+  });
+
+  it("takes the user's words for theirs", () => {
+    expect(mostlyHers("no wait stop", said)).toBe(false);
+    expect(mostlyHers("sorry what about groceries", said)).toBe(false);
+    expect(mostlyHers("hello", [])).toBe(false);
   });
 });
 
