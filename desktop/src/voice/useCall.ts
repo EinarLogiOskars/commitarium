@@ -361,12 +361,16 @@ export function useCall(
             openedAt.current = Date.now();
           }
           phoneWords.current = event.text;
-          if (awakeAtOpen.current) setHearing(shown());
-          if (
-            speakingNow.current &&
-            event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED &&
-            !mostlyHers(event.text, said.current)
-          ) {
+          // Over her voice, words count as the user's only once they are
+          // enough and not mostly hers: until then they neither show nor
+          // stop her.
+          const overHer = speakingNow.current;
+          const theirs =
+            !overHer ||
+            (event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED &&
+              !mostlyHers(event.text, said.current));
+          if (awakeAtOpen.current && theirs) setHearing(shown());
+          if (overHer && theirs) {
             speakingNow.current = false;
             setSpeaking(false);
             talkedOver.current = turn.current;
