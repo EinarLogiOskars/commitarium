@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
@@ -457,59 +459,63 @@ func (api *API) clock() time.Time {
 // A project's work is done once the last of Mayka's work orders merged and
 // nothing of hers followed for workDoneQuiet: she often starts the next one,
 // or a helper to check the result, right after a merge. What finished longer
-// ago than workDoneFresh is no longer news.
+// ago than workDoneFresh is no longer news, and merges further apart than
+// workDoneGap are not one stretch of work.
 const (
 	workDoneQuiet = 3 * time.Minute
 	workDoneFresh = 12 * time.Hour
+	workDoneGap   = 2 * time.Hour
 )
 
 // workDone is the one notification for the work Mayka drove in a project:
-// every work order of hers has merged, none is under way or about to start,
-// and no helper of hers still works there. Its ID names the last work order
-// merged, so each stretch of work is announced once.
+// every work order of hers that was under way has merged and no helper of
+// hers is still working there. A work order waiting in Ready or as a draft
+// does not hold it back (it may wait for the user), nor does work
+// Commitarium runs by itself in the background. Its ID names the last work
+// order merged, so each stretch of work is announced once.
 func (api *API) workDone(ctx context.Context, current project.Project, features []feature.Feature) (attentionItem, bool) {
-	now := api.clock()
-	var last *feature.Feature
-	for index := range features {
-		work := &features[index]
-		if work.CreatedBy != feature.CreatedByAssistant {
+	merged := make([]feature.Feature, 0)
+	for _, work := range features {
+		if work.CreatedBy != feature.CreatedByAssistant || work.Background {
 			continue
 		}
-		merged := work.State == feature.StateCompleted && work.MergePolicy == project.MergePolicyAutoAfterGates
-		if !merged {
-			if !work.State.IsTerminal() && work.State != feature.StateDraft {
-				return attentionItem{}, false
+		switch work.State {
+		case feature.StatePlanning, feature.StateImplementing, feature.StateReviewing, feature.StateReadyToMerge:
+			return attentionItem{}, false
+		case feature.StateCompleted:
+			if work.MergePolicy == project.MergePolicyAutoAfterGates {
+				merged = append(merged, work)
 			}
-			continue
-		}
-		if last == nil || work.UpdatedAt.After(last.UpdatedAt) {
-			last = work
 		}
 	}
-	if last == nil {
+	if len(merged) == 0 {
 		return attentionItem{}, false
 	}
-	if since := now.Sub(last.UpdatedAt); since < workDoneQuiet || since > workDoneFresh {
+	sort.Slice(merged, func(i, j int) bool { return merged[i].UpdatedAt.After(merged[j].UpdatedAt) })
+	last := merged[0]
+	if since := api.clock().Sub(last.UpdatedAt); since < workDoneQuiet || since > workDoneFresh {
 		return attentionItem{}, false
 	}
 	if lister, ok := api.conversations.(helperLister); ok {
-		helpers, _ := lister.HelpersOf(ctx, current.ID)
+		helpers, err := lister.HelpersOf(ctx, current.ID)
+		if err != nil && !errors.Is(err, conversations.ErrNotFound) {
+			return attentionItem{}, false
+		}
 		for _, helper := range helpers {
-			if !helper.Done {
+			// One that asks or proposes waits for an answer, perhaps for
+			// good; only one still at work may bring more.
+			if !helper.Done && (helper.Seen == "" || strings.HasPrefix(helper.Seen, string(conversations.HelperWorking)+":")) {
 				return attentionItem{}, false
 			}
 		}
 	}
-	merged := 0
-	for _, work := range features {
-		if work.CreatedBy == feature.CreatedByAssistant && work.State == feature.StateCompleted &&
-			work.MergePolicy == project.MergePolicyAutoAfterGates && last.UpdatedAt.Sub(work.UpdatedAt) <= workDoneFresh {
-			merged++
-		}
+	stretch := 1
+	for stretch < len(merged) && merged[stretch-1].UpdatedAt.Sub(merged[stretch].UpdatedAt) <= workDoneGap {
+		stretch++
 	}
 	count := "1 work order merged"
-	if merged > 1 {
-		count = fmt.Sprintf("%d work orders merged", merged)
+	if stretch > 1 {
+		count = fmt.Sprintf("%d work orders merged", stretch)
 	}
 	return attentionItem{
 		ID: "work_done:" + last.ID, Kind: "work_done", Notify: notifyAutoMerge,

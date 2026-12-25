@@ -669,14 +669,22 @@ func TestWorkDoneNotifiesOncePerProject(t *testing.T) {
 		t.Fatalf("work done = %+v (%v)", done, ok)
 	}
 
+	working := func(state feature.State, background bool) feature.Feature {
+		return feature.Feature{
+			ID: "fea_d", ProjectID: "prj_one", State: state, CreatedBy: feature.CreatedByAssistant, Background: background,
+		}
+	}
 	quiet := map[string]map[string]attentionItem{
-		"just merged": collect(nil, first, merged("fea_b", "Grocery list", time.Minute, feature.CreatedByAssistant)),
-		"work under way": collect(nil, first, last, feature.Feature{
-			ID: "fea_d", ProjectID: "prj_one", State: feature.StateReady, CreatedBy: feature.CreatedByAssistant,
-		}),
-		"helper working":  collect([]conversations.Helper{{ID: "hlp_1"}}, first, last),
+		"just merged":     collect(nil, first, merged("fea_b", "Grocery list", time.Minute, feature.CreatedByAssistant)),
+		"work under way":  collect(nil, first, last, working(feature.StateImplementing, false)),
+		"helper working":  collect([]conversations.Helper{{ID: "hlp_1", Seen: "working:2"}}, first, last),
+		"helper started":  collect([]conversations.Helper{{ID: "hlp_1"}}, first, last),
 		"old news":        collect(nil, merged("fea_a", "Week strip", 13*time.Hour, feature.CreatedByAssistant)),
 		"only the user's": collect(nil, mine),
+		"background work": collect(nil, feature.Feature{
+			ID: "fea_bg", ProjectID: "prj_one", State: feature.StateCompleted, CreatedBy: feature.CreatedByAssistant,
+			Background: true, MergePolicy: project.MergePolicyAutoAfterGates, UpdatedAt: now.Add(-10 * time.Minute),
+		}),
 	}
 	for name, items := range quiet {
 		for id := range items {
@@ -685,10 +693,24 @@ func TestWorkDoneNotifiesOncePerProject(t *testing.T) {
 			}
 		}
 	}
-	// The user's own open work order does not hold Mayka's news back.
-	if _, ok := collect(nil, first, last, feature.Feature{
-		ID: "fea_e", ProjectID: "prj_one", State: feature.StateReady, CreatedBy: feature.CreatedByUser,
-	})["work_done:fea_b"]; !ok {
-		t.Error("the user's open work order held the news back")
+	// What waits for someone, or runs by itself, does not hold the news back.
+	told := map[string]map[string]attentionItem{
+		"the user's open work": collect(nil, first, last, feature.Feature{
+			ID: "fea_e", ProjectID: "prj_one", State: feature.StateImplementing, CreatedBy: feature.CreatedByUser,
+		}),
+		"hers waiting in Ready":   collect(nil, first, last, working(feature.StateReady, false)),
+		"background work running": collect(nil, first, last, working(feature.StateImplementing, true)),
+		"a helper that proposes":  collect([]conversations.Helper{{ID: "hlp_1", Seen: "proposes:1"}}, first, last),
+		"a finished helper":       collect([]conversations.Helper{{ID: "hlp_1", Seen: "working:1", Done: true}}, first, last),
+	}
+	for name, items := range told {
+		if _, ok := items["work_done:fea_b"]; !ok {
+			t.Errorf("%s held the news back", name)
+		}
+	}
+	// A merge long before is another stretch of work, not counted with this one.
+	early := merged("fea_0", "Foundation", 5*time.Hour, feature.CreatedByAssistant)
+	if done := collect(nil, early, first, last)["work_done:fea_b"]; done.FeatureTitle != "2 work orders merged" {
+		t.Errorf("stretch = %q", done.FeatureTitle)
 	}
 }
