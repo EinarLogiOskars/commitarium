@@ -347,7 +347,7 @@ export function useCall(
           // The line is open: said at once, with no turn of hers behind it.
           say([OPENING]);
           break;
-        case "hearing":
+        case "hearing": {
           // Still talking: the call stays, and what the server began on at
           // a lull is no longer the whole remark.
           early.current = null;
@@ -378,6 +378,7 @@ export function useCall(
             hush();
           }
           break;
+        }
         case "resumed":
           early.current = null;
           break;
