@@ -56,6 +56,18 @@ outside a workspace are as isolated as before (docs/threat-model.md).
 A stack keeps its place until it next starts: a project moved out of a
 workspace leaves the network at its next start.
 
+A stack joins only as it starts. A project that was already running when it
+or the workspace was set up is brought onto the network by the next start of
+any project beside it.
+
+Two projects whose repository names give one host name (`our.week` and
+`our-week`) would both answer to it; the note to agents lists only the
+first. A project's own service of that name answers before another
+project's host name.
+
+A workspace's network is removed by the tidy-up while nothing is on it, and
+made again by the next start.
+
 ## Steps
 
 1. **The network** (built). Host: `workspace_net.rs`. Coordinator: the note

@@ -724,16 +724,16 @@ pub async fn start_preview(
     // A project in a workspace reaches the workspace's other projects: the
     // real apps from a deployment, their previews from a preview. Only the
     // main preview and the deployment answer to the project's name there.
-    let place = crate::workspace_net::member(&client, &project_id)
-        .await
-        .map(|member| {
-            let side = if deployment {
-                crate::workspace_net::Side::Live
-            } else {
-                crate::workspace_net::Side::Preview
-            };
-            member.place(side, feature_id.is_none())
-        });
+    let side = if deployment {
+        crate::workspace_net::Side::Live
+    } else {
+        crate::workspace_net::Side::Preview
+    };
+    let member = crate::workspace_net::member(&client, &project_id).await;
+    if let Some(member) = &member {
+        connect_running(&client, manager, member, &project_id, side).await;
+    }
+    let place = member.map(|member| member.place(side, feature_id.is_none()));
     // A deployment serves the production build; everything else previews
     // with the development override (PRODUCTION_BUILDS_PLAN.md, P1).
     let build = if deployment {
@@ -827,6 +827,50 @@ pub async fn start_preview(
         }
     });
     Ok(status)
+}
+
+/// Brings the workspace's other projects that are already running onto its
+/// network: a project joins only as it starts, so one that ran before it or
+/// the workspace was set up would stay unreachable until its next start.
+async fn connect_running(
+    client: &reqwest::Client,
+    manager: &PreviewManager,
+    member: &crate::workspace_net::Member,
+    project_id: &str,
+    side: crate::workspace_net::Side,
+) {
+    let running: Vec<_> = crate::workspace_net::others(client, member, project_id)
+        .await
+        .into_iter()
+        .filter_map(|(id, other)| {
+            let (key, compose_id) = match side {
+                crate::workspace_net::Side::Live => {
+                    (deployment_key(&id).ok()?, deployment_compose_id(&id))
+                }
+                crate::workspace_net::Side::Preview => (preview_key(&id, None).ok()?, id),
+            };
+            let status = manager.status(&key).ok()??;
+            if status.state != PreviewState::Running {
+                return None;
+            }
+            let service = &status.urls.iter().find(|url| url.open)?.service;
+            Some((
+                preview_compose::project_name(&compose_id).ok()?,
+                other.place(side, true).join(service)?,
+            ))
+        })
+        .collect();
+    if running.is_empty() {
+        return;
+    }
+    let _ = crate::runtime::spawn_blocking(move || {
+        for (project_name, join) in running {
+            if let Err(error) = crate::workspace_net::connect(&project_name, &join) {
+                eprintln!("[preview] {project_name}: {error}");
+            }
+        }
+    })
+    .await;
 }
 
 /// The last failure reported of each project's main preview and
@@ -1616,7 +1660,9 @@ fn compose_stream_up(
             );
         }
     }
-    let args: &[&str] = if production {
+    // Built above for a workspace's project: building again could replace
+    // a container, and its place on the network with it.
+    let args: &[&str] = if production || runtime.shared.is_some() {
         &["--progress", "plain", "up", "-d"]
     } else {
         &["--progress", "plain", "up", "-d", "--build"]

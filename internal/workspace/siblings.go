@@ -68,14 +68,16 @@ func HostName(repository string) string {
 // ReachNote says how a project's running app calls the workspace's other
 // projects; it follows the list that gives their host names.
 const ReachNote = "\nThe projects' running apps reach each other on the workspace's private network, with no " +
-	"setting to pass: the service this project opens calls another project at http://<its host name above>:" +
+	"setting to pass: the service a project opens calls another project at http://<its host name above>:" +
 	"<the container port its compose file opens (x-commitarium-preview)>. A preview reaches the other " +
 	"projects' previews and their test data, the deployed app reaches their deployed apps, under the same " +
 	"name, so one address serves both. Only the opened service is on that network, in both directions: call " +
 	"from it on the server side or through its relative-path proxy, never from the browser and never through " +
 	"a published localhost port. The other project may not be running, so look its name up per request, not " +
 	"once at start (an nginx proxy_pass needs a resolver and a variable for that), and answer plainly when " +
-	"it is away."
+	"it is away. A service of the project's own with the same name as a host name above answers first, so " +
+	"do not name a service after another project's host name. A project already running when it joined the " +
+	"workspace is reachable once any project of the workspace next starts."
 
 // Reached is how a sibling's line in a note names its host name; "" when it
 // has none.
@@ -117,8 +119,10 @@ func Siblings(projects []project.Project, group, except string) []Sibling {
 		// Two owners may hold a repository of the same name, or of names
 		// that differ only in case, which a Mac's disk takes for one; the
 		// first keeps the directory.
+		// Nor may two answer to one host name on the workspace's network.
+		host := HostName(repository.Name)
 		if len(siblings) == MaxSiblings || slices.ContainsFunc(siblings, func(sibling Sibling) bool {
-			return strings.EqualFold(sibling.RepositoryName, repository.Name)
+			return strings.EqualFold(sibling.RepositoryName, repository.Name) || (host != "" && sibling.Host() == host)
 		}) {
 			continue
 		}

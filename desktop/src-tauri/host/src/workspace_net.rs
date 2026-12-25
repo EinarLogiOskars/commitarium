@@ -51,6 +51,8 @@ pub(crate) struct Join {
 #[derive(Deserialize)]
 struct Project {
     #[serde(default)]
+    id: String,
+    #[serde(default)]
     group_id: String,
     #[serde(default)]
     forgejo_repository: Option<ProjectRepository>,
@@ -82,6 +84,41 @@ pub(crate) async fn member(client: &reqwest::Client, project_id: &str) -> Option
         workspace_id: project.group_id,
         repository: project.forgejo_repository?.name,
     })
+}
+
+/// The workspace's other projects, by ID. A project joins its workspace's
+/// network only as it starts, so one that was already running when it, or
+/// the workspace, was set up is brought along by the next start beside it
+/// (see `connect_running` in preview.rs).
+pub(crate) async fn others(
+    client: &reqwest::Client,
+    member: &Member,
+    project_id: &str,
+) -> Vec<(String, Member)> {
+    let Ok(response) = client
+        .get(crate::preview::coordinator_url("/api/v1/projects"))
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    let projects: Vec<Project> = crate::preview::coordinator_json(response, "projects")
+        .await
+        .unwrap_or_default();
+    projects
+        .into_iter()
+        .filter(|project| project.group_id == member.workspace_id && project.id != project_id)
+        .filter_map(|project| {
+            Some((
+                project.id,
+                Member {
+                    workspace_id: project.group_id,
+                    repository: project.forgejo_repository?.name,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// A stack's place in its project's workspace, known before its Compose file
@@ -160,19 +197,7 @@ fn network_name(workspace_id: &str, side: Side) -> Option<String> {
 /// network first. Called once the containers exist and before they start,
 /// so an app that looks the other project up as it starts finds it.
 pub(crate) fn connect(project_name: &str, join: &Join) -> Result<(), String> {
-    let created = docker::docker_command()
-        .args(["network", "create", "--label"])
-        .arg(format!("{WORKSPACE_LABEL}=1"))
-        .arg(&join.network)
-        .output()
-        .map_err(|e| format!("make the workspace's network: {e}"))?;
-    let stderr = String::from_utf8_lossy(&created.stderr);
-    if !created.status.success() && !stderr.contains("already exists") {
-        return Err(format!(
-            "make the workspace's network: {}",
-            crate::preview::bounded(stderr.trim())
-        ));
-    }
+    create(&join.network)?;
     let listed = docker::docker_command()
         .args(["ps", "-a", "-q", "--filter"])
         .arg(format!("label={COMPOSE_PROJECT_LABEL}={project_name}"))
@@ -189,25 +214,73 @@ pub(crate) fn connect(project_name: &str, join: &Join) -> Result<(), String> {
         return Err("the service the app opens has no container".into());
     }
     for container in containers {
-        let mut command = docker::docker_command();
-        command.args(["network", "connect"]);
-        if let Some(alias) = &join.alias {
-            command.args(["--alias", alias]);
-        }
-        let connected = command
-            .arg(&join.network)
-            .arg(container)
-            .output()
-            .map_err(|e| format!("join the workspace's network: {e}"))?;
-        let stderr = String::from_utf8_lossy(&connected.stderr);
-        if !connected.status.success() && !stderr.contains("already exists") {
-            return Err(format!(
-                "join the workspace's network: {}",
-                crate::preview::bounded(stderr.trim())
-            ));
+        // The tidy-up removes a workspace's network while nothing is on it,
+        // which can fall between making it and joining it: made again once.
+        if let Err(error) = connect_one(join, container) {
+            if !error.contains("not found") {
+                return Err(error);
+            }
+            create(&join.network)?;
+            connect_one(join, container)?;
         }
     }
     Ok(())
+}
+
+fn create(network: &str) -> Result<(), String> {
+    let created = docker::docker_command()
+        .args(["network", "create", "--label"])
+        .arg(format!("{WORKSPACE_LABEL}=1"))
+        .arg(network)
+        .output()
+        .map_err(|e| format!("make the workspace's network: {e}"))?;
+    let stderr = String::from_utf8_lossy(&created.stderr);
+    if !created.status.success() && !stderr.contains("already exists") {
+        return Err(format!(
+            "make the workspace's network: {}",
+            crate::preview::bounded(stderr.trim())
+        ));
+    }
+    Ok(())
+}
+
+fn connect_one(join: &Join, container: &str) -> Result<(), String> {
+    let mut command = docker::docker_command();
+    command.args(["network", "connect"]);
+    if let Some(alias) = &join.alias {
+        command.args(["--alias", alias]);
+    }
+    let connected = command
+        .arg(&join.network)
+        .arg(container)
+        .output()
+        .map_err(|e| format!("join the workspace's network: {e}"))?;
+    let stderr = String::from_utf8_lossy(&connected.stderr);
+    if !connected.status.success() && !stderr.contains("already exists") {
+        return Err(format!(
+            "join the workspace's network: {}",
+            crate::preview::bounded(stderr.trim())
+        ));
+    }
+    Ok(())
+}
+
+/// Removes the workspace networks nothing is on: Docker refuses to remove
+/// one in use, and the next start makes it again. Docker has only some
+/// thirty networks to give, shared with every stack's own.
+pub(crate) fn prune() {
+    let Ok(listed) = docker::docker_command()
+        .args(["network", "ls", "-q", "--filter"])
+        .arg(format!("label={WORKSPACE_LABEL}"))
+        .output()
+    else {
+        return;
+    };
+    for network in String::from_utf8_lossy(&listed.stdout).split_whitespace() {
+        let _ = docker::docker_command()
+            .args(["network", "rm", network])
+            .output();
+    }
 }
 
 #[cfg(test)]

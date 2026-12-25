@@ -454,6 +454,9 @@ fn compose_up(runtime: &ComposeRuntime) -> Result<(), StartFailure> {
         if let Err(error) = crate::workspace_net::connect(&runtime.project_name, join) {
             eprintln!("[preview check] {error}");
         }
+        // Built above: building again could replace a container, and its
+        // place on the network with it.
+        return compose_run(runtime, &["--progress", "plain", "up", "-d"]);
     }
     compose_run(runtime, &["--progress", "plain", "up", "-d", "--build"])
 }
