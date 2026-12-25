@@ -363,12 +363,13 @@ export function useCall(
           phoneWords.current = event.text;
           // Over her voice, words count as the user's only once they are
           // enough and not mostly hers: until then they neither show nor
-          // stop her.
+          // stop her. A remark begun near her voice stays hidden the same
+          // way after she stops, while it is mostly hers.
           const overHer = speakingNow.current;
+          const enough = event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED;
           const theirs =
-            !overHer ||
-            (event.text.trim().split(/\s+/).length >= INTERRUPTS_UNFINISHED &&
-              !mostlyHers(event.text, said.current));
+            !(overHer || duringHers.current) ||
+            ((enough || !overHer) && !mostlyHers(event.text, said.current));
           if (awakeAtOpen.current && theirs) setHearing(shown());
           if (overHer && theirs) {
             speakingNow.current = false;
@@ -586,6 +587,12 @@ export function useCall(
               hush();
             }
           }
+          // The server's wording of her own voice is not shown as the user's.
+          if (
+            speakingNow.current &&
+            (echoes(heard.text, said.current, true) || mostlyHers(heard.text, said.current))
+          )
+            return;
           better.current = { text: heard.text, words };
           setHearing(shown());
         })
