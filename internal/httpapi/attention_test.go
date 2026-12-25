@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
@@ -620,5 +621,74 @@ func TestAttentionKeepsAnAutomaticMergeQuietWhileItsChecksRun(t *testing.T) {
 				t.Fatalf("items = %+v", items)
 			}
 		})
+	}
+}
+
+// A work order of Mayka's merging is quiet; the project notifies once when
+// all of hers have merged and nothing followed for a while. A work order the
+// user made still notifies when it merges.
+func TestWorkDoneNotifiesOncePerProject(t *testing.T) {
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	merged := func(id, title string, ago time.Duration, by feature.Creator) feature.Feature {
+		return feature.Feature{
+			ID: id, ProjectID: "prj_one", Title: title, State: feature.StateCompleted, CreatedBy: by,
+			MergePolicy: project.MergePolicyAutoAfterGates, UpdatedAt: now.Add(-ago),
+		}
+	}
+	collect := func(helpers []conversations.Helper, features ...feature.Feature) map[string]attentionItem {
+		t.Helper()
+		api := &API{
+			projects:      &recordingProjectService{listResult: []project.Project{{ID: "prj_one", Name: "One"}}},
+			features:      &recordingFeatureService{listResult: features},
+			execution:     &recordingExecutionService{},
+			conversations: &listedHelpers{conversationStub: &conversationStub{}, helpers: helpers},
+			now:           func() time.Time { return now },
+		}
+		items, _, err := api.collectAttention(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]attentionItem{}
+		for _, item := range items {
+			byID[item.ID] = item
+		}
+		return byID
+	}
+	first := merged("fea_a", "Week strip", time.Hour, feature.CreatedByAssistant)
+	last := merged("fea_b", "Grocery list", 10*time.Minute, feature.CreatedByAssistant)
+	mine := merged("fea_c", "My fix", 20*time.Minute, feature.CreatedByUser)
+
+	items := collect(nil, first, last, mine)
+	if items["auto_merge_completed:fea_a"].Notify != "" || items["auto_merge_completed:fea_b"].Notify != "" ||
+		items["auto_merge_completed:fea_c"].Notify != "auto_merge" {
+		t.Fatalf("merge items = %+v", items)
+	}
+	done, ok := items["work_done:fea_b"]
+	if !ok || done.Notify != "auto_merge" || done.Actionable || done.FeatureTitle != "2 work orders merged" ||
+		done.Detail != "Nothing is left under way. Last: Grocery list." {
+		t.Fatalf("work done = %+v (%v)", done, ok)
+	}
+
+	quiet := map[string]map[string]attentionItem{
+		"just merged": collect(nil, first, merged("fea_b", "Grocery list", time.Minute, feature.CreatedByAssistant)),
+		"work under way": collect(nil, first, last, feature.Feature{
+			ID: "fea_d", ProjectID: "prj_one", State: feature.StateReady, CreatedBy: feature.CreatedByAssistant,
+		}),
+		"helper working":  collect([]conversations.Helper{{ID: "hlp_1"}}, first, last),
+		"old news":        collect(nil, merged("fea_a", "Week strip", 13*time.Hour, feature.CreatedByAssistant)),
+		"only the user's": collect(nil, mine),
+	}
+	for name, items := range quiet {
+		for id := range items {
+			if strings.HasPrefix(id, "work_done:") {
+				t.Errorf("%s: unexpected %s", name, id)
+			}
+		}
+	}
+	// The user's own open work order does not hold Mayka's news back.
+	if _, ok := collect(nil, first, last, feature.Feature{
+		ID: "fea_e", ProjectID: "prj_one", State: feature.StateReady, CreatedBy: feature.CreatedByUser,
+	})["work_done:fea_b"]; !ok {
+		t.Error("the user's open work order held the news back")
 	}
 }
