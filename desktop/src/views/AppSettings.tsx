@@ -249,7 +249,9 @@ export function AppSettings({
                 checked={settings.notify_auto_merges}
                 onChange={(e) => void save({ notify_auto_merges: e.target.checked })}
               />
-              <span>Automatic merges</span>
+              <span>
+                Finished work — when Mayka is done in a project, and merges of your own work orders
+              </span>
             </label>
             {onPhone() && servers > 1 && (
               <p className="muted">

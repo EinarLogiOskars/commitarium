@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
@@ -21,7 +23,8 @@ import (
 // inbox. It deliberately carries navigation identifiers instead of URLs so the
 // desktop app remains responsible for its own routing. Notify is the
 // notification category every client uses for the item ("attention",
-// "failure" or "auto_merge"; empty is quiet), set with the kind, so the
+// "failure" or "auto_merge", which also carries work_done; empty is quiet),
+// set with the kind, so the
 // coordinator alone decides what interrupts the user.
 type attentionItem struct {
 	ID           string `json:"id"`
@@ -118,6 +121,15 @@ func (api *API) collectAttention(ctx context.Context) ([]attentionItem, []runnin
 				running = append(running, *runningWork)
 			}
 		}
+		if done, ok := api.workDone(ctx, currentProject, features); ok {
+			if chats, isChats := api.conversations.(workOrderChats); isChats {
+				if chatOf == nil {
+					chatOf = chats.WorkOrderChats(ctx, currentProject.ID)
+				}
+				done.ChatScope, done.ChatID = chatOf(done.FeatureID)
+			}
+			items = append(items, done)
+		}
 	}
 
 	sort.SliceStable(items, func(i, j int) bool {
@@ -166,8 +178,15 @@ func (api *API) attentionForFeature(
 	environmentsByRun map[string]projectenvironment.Request,
 ) ([]attentionItem, *runningWorkOrder, error) {
 	if currentFeature.State == feature.StateCompleted && currentFeature.MergePolicy == project.MergePolicyAutoAfterGates {
+		// Mayka's own work order merging is one step of what she builds: it
+		// shows, quietly, and the project notifies once when all of it is
+		// done (workDone). A work order the user made is done when it merges.
+		notify := notifyAutoMerge
+		if currentFeature.CreatedBy == feature.CreatedByAssistant {
+			notify = notifyQuiet
+		}
 		return []attentionItem{{
-			ID: "auto_merge_completed:" + currentFeature.ID, Kind: "auto_merge_completed", Notify: notifyAutoMerge,
+			ID: "auto_merge_completed:" + currentFeature.ID, Kind: "auto_merge_completed", Notify: notify,
 			Severity: "info", Actionable: false, ProjectID: currentProject.ID,
 			ProjectName: currentProject.Name, FeatureID: currentFeature.ID, FeatureTitle: currentFeature.Title,
 			Title: mergedTitle(currentFeature), Detail: "Automatic merge completed after all gates passed.",
@@ -435,6 +454,76 @@ func (api *API) clock() time.Time {
 		return api.now()
 	}
 	return time.Now()
+}
+
+// A project's work is done once the last of Mayka's work orders merged and
+// nothing of hers followed for workDoneQuiet: she often starts the next one,
+// or a helper to check the result, right after a merge. What finished longer
+// ago than workDoneFresh is no longer news, and merges further apart than
+// workDoneGap are not one stretch of work.
+const (
+	workDoneQuiet = 3 * time.Minute
+	workDoneFresh = 12 * time.Hour
+	workDoneGap   = 2 * time.Hour
+)
+
+// workDone is the one notification for the work Mayka drove in a project:
+// every work order of hers that was under way has merged and no helper of
+// hers is still working there. A work order waiting in Ready or as a draft
+// does not hold it back (it may wait for the user), nor does work
+// Commitarium runs by itself in the background. Its ID names the last work
+// order merged, so each stretch of work is announced once.
+func (api *API) workDone(ctx context.Context, current project.Project, features []feature.Feature) (attentionItem, bool) {
+	merged := make([]feature.Feature, 0)
+	for _, work := range features {
+		if work.CreatedBy != feature.CreatedByAssistant || work.Background {
+			continue
+		}
+		switch work.State {
+		case feature.StatePlanning, feature.StateImplementing, feature.StateReviewing, feature.StateReadyToMerge:
+			return attentionItem{}, false
+		case feature.StateCompleted:
+			if work.MergePolicy == project.MergePolicyAutoAfterGates {
+				merged = append(merged, work)
+			}
+		}
+	}
+	if len(merged) == 0 {
+		return attentionItem{}, false
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].UpdatedAt.After(merged[j].UpdatedAt) })
+	last := merged[0]
+	if since := api.clock().Sub(last.UpdatedAt); since < workDoneQuiet || since > workDoneFresh {
+		return attentionItem{}, false
+	}
+	if lister, ok := api.conversations.(helperLister); ok {
+		helpers, err := lister.HelpersOf(ctx, current.ID)
+		if err != nil && !errors.Is(err, conversations.ErrNotFound) {
+			return attentionItem{}, false
+		}
+		for _, helper := range helpers {
+			// One that asks or proposes waits for an answer, perhaps for
+			// good; only one still at work may bring more.
+			if !helper.Done && (helper.Seen == "" || strings.HasPrefix(helper.Seen, string(conversations.HelperWorking)+":")) {
+				return attentionItem{}, false
+			}
+		}
+	}
+	stretch := 1
+	for stretch < len(merged) && merged[stretch-1].UpdatedAt.Sub(merged[stretch].UpdatedAt) <= workDoneGap {
+		stretch++
+	}
+	count := "1 work order merged"
+	if stretch > 1 {
+		count = fmt.Sprintf("%d work orders merged", stretch)
+	}
+	return attentionItem{
+		ID: "work_done:" + last.ID, Kind: "work_done", Notify: notifyAutoMerge,
+		Severity: "info", Actionable: false, ProjectID: current.ID, ProjectName: current.Name,
+		FeatureID: last.ID, FeatureTitle: count, Title: "Work finished",
+		Detail:    "Nothing is left under way. Last: " + last.Title + ".",
+		UpdatedAt: last.UpdatedAt,
+	}, true
 }
 
 func mergedTitle(currentFeature feature.Feature) string {

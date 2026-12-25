@@ -808,6 +808,8 @@ export type AttentionKind =
   | "validation_failed"
   | "run_failed"
   | "auto_merge_completed"
+  // Every work order Mayka drove in the project has merged; told once.
+  | "work_done"
   // An agent reached its usage limit; the run continues by itself at the reset.
   | "usage_limit"
   // An interrupted turn retries by itself; it becomes a `blocker` if the

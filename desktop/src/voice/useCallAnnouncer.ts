@@ -64,7 +64,9 @@ export function useCallAnnouncer({
           primed: primed.current,
         })
       : [];
-    seen.current = seenIds(items);
+    // Kept for the whole session, not only since the last look: an item that
+    // leaves the list and comes back unchanged is not said twice.
+    seen.current = new Set([...seen.current, ...seenIds(items)]);
     primed.current = true;
     const news = landed.flatMap(({ event_id }) => items.find((each) => each.id === event_id) ?? []);
     if (news.length)
