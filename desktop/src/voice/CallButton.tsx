@@ -6,13 +6,16 @@ import { askStandingCall, showStandingCall, useStanding } from "./standing";
  * on, the button says so and brings it back into view. Nothing shows where
  * she cannot be called.
  */
-export function CallButton({ className }: { className: string }) {
+export function CallButton({ className, onAct }: { className: string; onAct?: () => void }) {
   const { held, on, can } = useStanding();
   if (!held || !(can || on)) return null;
   return (
     <button
       className={`${className} call-button ${on ? "call-button--on" : ""}`}
-      onClick={on ? showStandingCall : askStandingCall}
+      onClick={() => {
+        (on ? showStandingCall : askStandingCall)();
+        onAct?.();
+      }}
       title={on ? "Back to the call" : "Talk to her about anything, on any page"}
     >
       <svg

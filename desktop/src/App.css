@@ -7138,10 +7138,16 @@ select:focus {
   border-radius: 4px;
   color: var(--muted);
 }
-.chat-side__item:hover .chat-side__pin,
 .chat-side__pin:focus-visible,
 .chat-side__pin--on {
   display: grid;
+}
+/* Only where there is a pointer to hover with: on a touch screen a line that
+   changes under the finger takes the first tap for itself. */
+@media (hover: hover) {
+  .chat-side__item:hover .chat-side__pin {
+    display: grid;
+  }
 }
 .chat-side__pin--on {
   color: var(--text);

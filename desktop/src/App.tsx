@@ -768,6 +768,7 @@ function App() {
         {/* Developer mode's workspaces, projects and chats come here. */}
         <div className="phonedrawer__lists" ref={setDrawerSlot} />
         <div className="phonedrawer__foot">
+          <CallButton className="ghost phonedrawer__item" onAct={() => setDrawer(false)} />
           {phoneMenuItems.map((item) => (
             <button
               key={item.label}
