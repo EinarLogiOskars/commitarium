@@ -66,6 +66,9 @@ const INTERRUPTS = 2;
  * it: its first words are often wrong, and her own voice misheard must not
  * stop her. A shorter remark stops her once it is whole. */
 const INTERRUPTS_UNFINISHED = 3;
+/** How much of a whole remark, begun while she spoke, must be her own words
+ * for it to be her voice heard back. */
+const HERS_WHOLE = 0.6;
 /** How long after she stops her voice can still come back as heard. */
 const ECHO_MS = 1500;
 /** How many of her last sentences what is heard is held against. */
@@ -446,6 +449,8 @@ export function useCall(
               text = asked;
             }
             if (!text || (hers && echoes(text, said.current, hers === "speaking"))) return;
+            // Begun while she spoke and mostly her words: her voice, misheard.
+            if (hers === "speaking" && mostlyHers(text, said.current, HERS_WHOLE)) return;
             reached.current = Date.now();
             if (speakingNow.current) {
               // A single word over her voice counts once it is a whole remark.

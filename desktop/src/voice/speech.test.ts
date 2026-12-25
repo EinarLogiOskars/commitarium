@@ -141,12 +141,16 @@ describe("mostlyHers", () => {
 
   it("takes her voice misheard for hers", () => {
     expect(mostlyHers("great the home dash", said)).toBe(true);
-    expect(mostlyHers("the health bachelor is built", said)).toBe(true);
+    expect(mostlyHers("great the home dashboard is bill", said, 0.6)).toBe(true);
   });
 
   it("takes the user's words for theirs", () => {
     expect(mostlyHers("no wait stop", said)).toBe(false);
     expect(mostlyHers("sorry what about groceries", said)).toBe(false);
+    // Short words everyone says do not make it hers.
+    expect(mostlyHers("what is the plan", said)).toBe(false);
+    // Too far from her words to tell by them.
+    expect(mostlyHers("the health bachelor is built", said)).toBe(false);
     expect(mostlyHers("hello", [])).toBe(false);
   });
 });

@@ -1165,8 +1165,9 @@ export function DevShell({
           onClick={() => {
             // One project is open at a time: this one opens, with its top
             // chat, and the one open before it closes. The open one closes
-            // again, so every project can be folded.
-            if (expanded.has(p.id)) {
+            // again, so every project can be folded: only the one on
+            // screen, as any other tap is a way to it.
+            if (expanded.has(p.id) && selection.scope === p.id && !inArea && !query.trim()) {
               expand(p.id, false);
               return;
             }
