@@ -569,7 +569,6 @@ export function ChatView({
     onChanged: (vision) => (vision ? showVision(vision) : setPlanned(null)),
     onError: setError,
   });
-  // Shown whatever the mode: an open plan holds her work either way.
   const planHere = inProject && planning.kind === "here";
   // The project's cards beside the chat follow a plan she opened, or built
   // on the user's spoken yes: each such step that lands reloads them.
@@ -1720,7 +1719,7 @@ export function ChatView({
           ) : (
             chatName?.(planning.chat) || "another chat"
           )}
-          . Nothing new is built from the plan until you press Build it there.
+          . It is built when you press Build it there.
         </p>
       )}
       <RunningStrip items={runningNow} />
@@ -1978,8 +1977,7 @@ export function ChatView({
 // pulses while it runs, shows amber while it waits for the user, and opens
 // the work order's page.
 /** The open plan, pinned above the message box (ADR-043): a plan is open
- * until the user builds it or drops it, so it stays in sight and a
- * forgotten one cannot quietly hold the project's work. */
+ * until the user builds it or drops it, so it stays in sight. */
 function PlanBar({
   projectId,
   round,
@@ -2015,7 +2013,7 @@ function PlanBar({
   return (
     <div
       className="plan-bar"
-      title="Nothing new is built from the plan until you press Build it. Work Mayka would start on her own waits; what you ask for directly still starts."
+      title="The plan is built when you press Build it. Until then everything else works as always."
     >
       <span className="plan-bar__what">
         <strong>{round ? "Planning the next round" : "Planning"}</strong>
@@ -2045,7 +2043,7 @@ function PlanBar({
           className="ghost"
           onClick={onDrop}
           disabled={busy || building}
-          title="Set the plan aside for later, or discard it. Nothing is built."
+          title="Set the plan aside for later, or discard it."
         >
           Drop
         </button>

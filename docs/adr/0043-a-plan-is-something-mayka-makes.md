@@ -29,21 +29,18 @@ Two facts shaped the replacement:
 - **An open plan is still a state.** While it is open, her turns in that
   chat use the planning contract with its required plan, which is what keeps
   the plan written.
-- **The gate is real.** While a project's plan is open, or she opens one
-  in the same reply, work she would take on her own there (a new or started
-  work order, a preview or stack set-up) is kept as a card for the user that
-  says why, whatever her say. Not held: what the user asked for in their
-  message (`asked`), a work order they asked her about before (its start
-  after a brief, or after it went back to Ready), the items of a goal they
-  handed her, and work already running. A set-aside plan holds nothing.
-  It becomes a card rather than a refusal so that nothing is lost or
-  retried in a loop, and the user can still say yes.
+- **A plan blocks nothing.** A plan is one more thing she makes. While one
+  is open the project works as always: she starts, continues and merges
+  other work by her say exactly as without a plan. Only the plan's own
+  items wait, for Build it, which the user may press at any time or never.
+  (A first version kept work she started on her own as a card while a plan
+  was open. It was removed the same day, 2026-12-26: it made a plan a mode
+  again, and broke the flow of a voice call.)
 - **One plan, where it is.** She opens a plan only while the project has
   none open; a plan open in another chat is moved by the user, from the
   Plan card. A "Plan this first?" card stored from before stays a card.
 - **The open plan is always in sight**, pinned above the message box with
-  Open, Build it and a way to drop it, so a forgotten plan cannot quietly
-  hold a project.
+  Open, Build it and a way to drop it, so a plan is not forgotten.
 - **Planning tools, not planning steps.** Questions, research, mockups for
   anything the user will see, and design research are hers to offer where
   they help and the user's to ask for. Her brief names them; nothing orders
@@ -59,7 +56,7 @@ Two facts shaped the replacement:
 - Her judgement decides when a plan is in order. She will sometimes build
   what the user wanted to talk through first; "stop, let's plan this" always
   works.
-- The gate is checked when she proposes work, not when an earlier proposal
-  is applied: work she queued before the plan opened still starts.
+- Nothing in the coordinator stops her building the plan's own items before
+  Build it; her brief tells her they wait for it.
 - Her whole brief is cut at 64 KiB without a test to say so; the planning
   brief now leaves about 9 KiB of room.

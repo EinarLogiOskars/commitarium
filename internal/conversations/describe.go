@@ -628,7 +628,7 @@ func writePlanning(builder *strings.Builder, stored vision.Vision) {
 	planning := stored.Planning
 	if planning.Paused() {
 		builder.WriteString("\n### Vision (planning stopped)\nThe user stopped planning: the plan is kept as it is " +
-			"and nothing is built until they resume planning.\nGoal: " + stored.Plan.Statement + "\n")
+			"and nothing of it is built unless they pick it up again.\nGoal: " + stored.Plan.Statement + "\n")
 	} else {
 		builder.WriteString("\n### Vision (being planned)\nGoal: " + stored.Plan.Statement + "\n")
 	}

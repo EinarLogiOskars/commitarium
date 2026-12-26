@@ -453,8 +453,8 @@ function PlanningNote({
       <span>
         {open
           ? planning.round
-            ? "The next round is being planned in a chat. Nothing new is built until Build it."
-            : "This project is being planned in a chat. Nothing is built until Build it."
+            ? "The next round is being planned in a chat. The plan is built when you press Build it."
+            : "This project is being planned in a chat. The plan is built when you press Build it."
           : "The plan is set aside, kept as it is. Ask Mayka to pick it up again, or use the Plan card."}
       </span>
       <span className="row">

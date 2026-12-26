@@ -408,22 +408,7 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		stored.linkActed(reply.ID)
 		stored.StateSeen, stored.StatePending = stored.StatePending, nil
 		if turn := attempt.Result.AssistantTurn; turn != nil {
-			// A plan opened in this reply is recorded first, whatever order
-			// she listed things in: it holds the reply's own work
-			// (heldByPlan).
-			order := make([]int, 0, len(turn.Actions))
 			for index, proposed := range turn.Actions {
-				if proposed.Type == featureartifact.AssistantStartPlanning {
-					order = append(order, index)
-				}
-			}
-			for index, proposed := range turn.Actions {
-				if proposed.Type != featureartifact.AssistantStartPlanning {
-					order = append(order, index)
-				}
-			}
-			for _, index := range order {
-				proposed := turn.Actions[index]
 				// Compared once project_id is settled, as her tool's
 				// actions were (recordAct).
 				keyed := proposed
@@ -1092,7 +1077,6 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	if reason := service.checkProject(ctx, stored.Scope, stored.Chat, &proposed); reason != "" {
 		return reason
 	}
-	heldByPlan := service.heldByPlan(ctx, stored, proposed, messageID, userTurn)
 	action := Action{
 		ID: id, MessageID: messageID, AssistantAction: proposed, Status: ActionProposed, UpdatedAt: now,
 	}
@@ -1155,12 +1139,6 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		if service.RequiresApproval(ctx, model) {
 			action.Premium = append(action.Premium, model)
 		}
-	}
-	if heldByPlan && action.Take {
-		// An open plan holds what she would start on her own: it is the
-		// user's to approve, as a card that says why (ADR-043).
-		action.Take = false
-		action.LeftForUser, action.LeftReason = true, heldByPlanReason
 	}
 	if appliesAtOnce(proposed) {
 		// The user asked for exactly this: the host applies it once the

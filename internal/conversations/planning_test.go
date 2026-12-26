@@ -160,7 +160,7 @@ func TestPlanningBelongsToItsChat(t *testing.T) {
 	put = send(other.Chat, "msg-2")
 	if put.OutputContract != workerhttp.OutputContractAssistantTurn || strings.Contains(put.Instructions, "A plan is open.") ||
 		!strings.Contains(put.Instructions, "being planned with the user in their chat “Plan the shop”") ||
-		!strings.Contains(put.Instructions, "until the user presses Build it") {
+		!strings.Contains(put.Instructions, "it holds nothing else back") {
 		t.Fatalf("another chat's turn: %s\n%s", put.OutputContract, put.Instructions)
 	}
 
@@ -235,7 +235,7 @@ func TestAPlanIsOpenedOnlyOutsidePlanning(t *testing.T) {
 	instructions, suggested := turn("msg-2")
 	for _, want := range []string{"take start_planning", "several screens or parts, an outside service",
 		"Build small, clear requests as usual", "There is no mode for the user to switch on",
-		"becomes a card that waits for the user"} {
+		"The plan blocks nothing"} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("the turn lacks %q", want)
 		}
@@ -313,68 +313,29 @@ func TestAProjectProposalLeavesTheQuestionsToPlanning(t *testing.T) {
 	}
 }
 
-// While a project's plan is open, work Mayka would start on her own waits
-// for the user as a card that says why (ADR-043); what the user asked for
-// in their message still starts.
-func TestAnOpenPlanHoldsWorkSheStartsOnHerOwn(t *testing.T) {
+// An open plan blocks nothing (ADR-043): work she takes on her own while
+// one is open stays taken.
+func TestAnOpenPlanBlocksNothing(t *testing.T) {
 	service, worker := newTestService(t)
 	ctx := t.Context()
 	if err := service.SetDeveloperMode(ctx, "prj_test", true); err != nil {
 		t.Fatal(err)
 	}
 	service.config.Visions = &chatVision{}
-	if _, err := service.Send(ctx, "prj_test", "Also fix the typo on the sign-in page now", "msg-1"); err != nil {
+	if _, err := service.Send(ctx, "prj_test", "Carry on", "msg-1"); err != nil {
 		t.Fatal(err)
 	}
 	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
-		Summary: "Fixing the typo; the dashboard stays in the plan.", AssistantTurn: &featureartifact.AssistantTurn{
+		Summary: "Fixing the typo I found.", AssistantTurn: &featureartifact.AssistantTurn{
 			Actions: []featureartifact.AssistantAction{
-				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Build the dashboard", Description: "The first slice.", Take: true},
-				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Fix the sign-in typo", Description: "One word.", Take: true, Asked: true},
+				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Fix the sign-in typo", Description: "One word.", Take: true},
 			}}})
 	conversation, err := service.Get(ctx, "prj_test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	byTitle := map[string]Action{}
-	for _, action := range conversation.Actions {
-		byTitle[action.Title] = action
-	}
-	if held := byTitle["Build the dashboard"]; held.Take || !held.LeftForUser || held.LeftReason != heldByPlanReason ||
-		held.Status != ActionProposed {
-		t.Fatalf("her own work while the plan is open = %+v", held)
-	}
-	if asked := byTitle["Fix the sign-in typo"]; !asked.Take || asked.LeftForUser {
-		t.Fatalf("what the user asked for = %+v", asked)
-	}
-}
-
-// A plan she opens holds the work of that same reply, and a "Plan this
-// first?" card stored from before plans opened by themselves stays a card.
-func TestOpeningAPlanHoldsThatReplysWork(t *testing.T) {
-	service, worker := newTestService(t)
-	ctx := t.Context()
-	if err := service.SetDeveloperMode(ctx, "prj_test", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.Send(ctx, "prj_test", "Build a team dashboard with Slack alerts", "msg-1"); err != nil {
-		t.Fatal(err)
-	}
-	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
-		Summary: "Planning it first.", AssistantTurn: &featureartifact.AssistantTurn{
-			Actions: []featureartifact.AssistantAction{
-				// Listed before the plan: it is held all the same.
-				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Build the dashboard", Description: "All of it.", Take: true},
-				{Type: featureartifact.AssistantStartPlanning, Reason: "Several screens and an outside service"},
-			}}})
-	conversation, err := service.Get(ctx, "prj_test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, action := range conversation.Actions {
-		if action.Type == featureartifact.AssistantCreateWorkOrder && (action.Take || action.LeftReason != heldByPlanReason) {
-			t.Fatalf("work proposed with the plan = %+v", action)
-		}
+	if len(conversation.Actions) != 1 || !conversation.Actions[0].Take || conversation.Actions[0].LeftForUser {
+		t.Fatalf("her own work while a plan is open = %+v", conversation.Actions)
 	}
 	if taken(Action{AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantStartPlanning}}) {
 		t.Fatal("a stored plan card that was never marked take counts as taken")
