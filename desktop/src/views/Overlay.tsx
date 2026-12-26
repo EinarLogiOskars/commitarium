@@ -1,7 +1,11 @@
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 // The full detail of something shown compactly, over the page in the app's
-// modal card. ✕, Escape, or a click outside the card dismisses it.
+// modal card. ✕, Escape, or a click outside the card dismisses it. It renders
+// on the document body: an opener can sit inside a panel that slides or clips
+// (the phone's rail), and a fixed layer inside one is placed against that
+// panel rather than the screen.
 export function Overlay({
   title,
   onClose,
@@ -22,7 +26,7 @@ export function Overlay({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       className="modal"
       onMouseDown={(e) => {
@@ -43,6 +47,7 @@ export function Overlay({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
