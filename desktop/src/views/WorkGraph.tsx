@@ -25,6 +25,7 @@ import {
   graphEdges,
   graphLayout,
   withBefore,
+  BEFORE,
   replayPath,
   replayPosition,
   type GraphInput,
@@ -116,6 +117,8 @@ function saveZoom(projectId: string, zoom: Zoom) {
 function useGraphNodes(projectId: string): GraphInput[] | null {
   const [nodes, setNodes] = useState<GraphInput[] | null>(null);
   const finished = useRef(new Map<string, Timing>());
+  // Kept from the last read that answered, so one that fails changes nothing.
+  const imported = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -169,7 +172,8 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
           };
         }),
       );
-      if (active) setNodes(project?.imported ? withBefore(read) : read);
+      if (project) imported.current = !!project.imported;
+      if (active) setNodes(imported.current ? withBefore(read) : read);
     };
     const tick = () => void load().catch(() => undefined);
     tick();
@@ -195,7 +199,8 @@ function useHandovers(running: string[], edges: { from: string; to: string }[]) 
     const before = known.current;
     known.current = now;
     if (!before) return;
-    const fresh = edges.filter((e) => now.has(e.to) && !before.has(e.to));
+    // Work hands over from work, not from what the project came with.
+    const fresh = edges.filter((e) => e.from !== BEFORE && now.has(e.to) && !before.has(e.to));
     if (fresh.length === 0) return;
     const stamp = Date.now();
     const added = fresh.map((e) => ({ ...e, key: `${e.from}-${e.to}-${stamp}` }));
@@ -584,7 +589,7 @@ export function WorkGraph({
                   className={`work-graph__card work-graph__card--${node.status} ${
                     node.root ? "work-graph__card--root" : ""
                   } ${entering.has(node.id) ? "work-graph__card--enter" : ""}`}
-                  disabled={node.root}
+                  aria-disabled={node.root || undefined}
                   style={
                     {
                       left: x,
@@ -594,7 +599,7 @@ export function WorkGraph({
                       "--delay": `${entering.get(node.id) ?? 0}ms`,
                     } as CSSProperties
                   }
-                  onClick={() => onOpen(node.id)}
+                  onClick={() => !node.root && onOpen(node.id)}
                   title={node.title}
                 >
                   <span className="work-graph__dot" aria-hidden />
