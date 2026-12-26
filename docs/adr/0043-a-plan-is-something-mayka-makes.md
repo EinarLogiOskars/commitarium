@@ -29,11 +29,18 @@ Two facts shaped the replacement:
 - **An open plan is still a state.** While it is open, her turns in that
   chat use the planning contract with its required plan, which is what keeps
   the plan written.
-- **The gate is real.** While a project's plan is open, the coordinator
-  refuses `create_work_order` and `start_work_order` that she proposes on her
-  own, and tells her why. What the user asked for in their message
-  (`asked`), the items of a goal they handed her, and work already running
-  are not held. A set-aside plan holds nothing.
+- **The gate is real.** While a project's plan is open, or she opens one
+  in the same reply, work she would take on her own there (a new or started
+  work order, a preview or stack set-up) is kept as a card for the user that
+  says why, whatever her say. Not held: what the user asked for in their
+  message (`asked`), a work order they asked her about before (its start
+  after a brief, or after it went back to Ready), the items of a goal they
+  handed her, and work already running. A set-aside plan holds nothing.
+  It becomes a card rather than a refusal so that nothing is lost or
+  retried in a loop, and the user can still say yes.
+- **One plan, where it is.** She opens a plan only while the project has
+  none open; a plan open in another chat is moved by the user, from the
+  Plan card. A "Plan this first?" card stored from before stays a card.
 - **The open plan is always in sight**, pinned above the message box with
   Open, Build it and a way to drop it, so a forgotten plan cannot quietly
   hold a project.
@@ -54,3 +61,5 @@ Two facts shaped the replacement:
   works.
 - The gate is checked when she proposes work, not when an earlier proposal
   is applied: work she queued before the plan opened still starts.
+- Her whole brief is cut at 64 KiB without a test to say so; the planning
+  brief now leaves about 9 KiB of room.

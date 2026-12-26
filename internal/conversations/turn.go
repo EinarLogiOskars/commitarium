@@ -246,8 +246,9 @@ func (service *Service) launchTurn(
 		contract = workerhttp.OutputContractAssistantPlanningTurn
 	} else {
 		extra += planning.instructions()
-		// A workspace's chat plans no project of its own.
-		if stored.Developer && inProject(scope) {
+		// A workspace's chat plans no project of its own, and a plan open
+		// in another chat is the one there is.
+		if stored.Developer && inProject(scope) && planning.elsewhere == "" {
 			extra += startPlanningInstructions
 		}
 	}
@@ -1076,9 +1077,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	if reason := service.checkProject(ctx, stored.Scope, stored.Chat, &proposed); reason != "" {
 		return reason
 	}
-	if reason := service.heldByPlan(ctx, stored, proposed, userTurn); reason != "" {
-		return reason
-	}
+	heldByPlan := service.heldByPlan(ctx, stored, proposed, messageID, userTurn)
 	action := Action{
 		ID: id, MessageID: messageID, AssistantAction: proposed, Status: ActionProposed, UpdatedAt: now,
 	}
@@ -1141,6 +1140,12 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		if service.RequiresApproval(ctx, model) {
 			action.Premium = append(action.Premium, model)
 		}
+	}
+	if heldByPlan && action.Take {
+		// An open plan holds what she would start on her own: it is the
+		// user's to approve, as a card that says why (ADR-043).
+		action.Take = false
+		action.LeftForUser, action.LeftReason = true, heldByPlanReason
 	}
 	if appliesAtOnce(proposed) {
 		// The user asked for exactly this: the host applies it once the

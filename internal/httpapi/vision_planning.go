@@ -14,7 +14,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
-// Planning mode (ONE_CONVERSATION_PLAN.md phase 2): in Developer mode a
+// Planning (ONE_CONVERSATION_PLAN.md phase 2, ADR-043): in Developer mode a
 // project's vision is planned with the assistant before anything is built.
 // The assistant updates the plan as they talk; Build it finishes it and
 // hands it to autopilot or to the user's own project flow.

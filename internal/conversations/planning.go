@@ -80,46 +80,65 @@ func (planning chatPlanning) instructions() string {
 		return planningInstructions
 	case planning.elsewhere != "":
 		return fmt.Sprintf("\n\nThe project is being planned with the user in their chat “%s”, not this one: "+
-			"talk the plan through there. Nothing new is built from the plan until the user presses Build it; "+
+			"talk the plan through there. Nothing new is built from the plan until the user presses Build it, "+
+			"and work you would start on your own in the project until then becomes a card that waits for them; "+
 			"work already running carries on.", planning.elsewhere)
 	}
 	return ""
 }
 
 // mayStartPlanning reports whether stored's chat may open a plan with
-// start_planning: a project's chat in Developer mode, which is not planning
-// the project already.
+// start_planning: a project's chat in Developer mode, while the project has
+// no open plan. A plan open in another chat is moved only by the user, from
+// the Plan card.
 func (service *Service) mayStartPlanning(ctx context.Context, stored record) bool {
-	return inProject(stored.Scope) && stored.Developer && !service.planningIn(ctx, stored).here
+	return inProject(stored.Scope) && stored.Developer && !service.planning(ctx, stored.Scope)
 }
 
-// heldByPlan says why work Mayka would start on her own waits while its
-// project's plan is open, or "" when nothing holds it (ADR-043). What the
-// user asked for in their message still starts, and so do the items of a
-// goal they handed her: those are the user's word, not hers.
-func (service *Service) heldByPlan(ctx context.Context, stored *record, proposed featureartifact.AssistantAction,
-	userTurn bool) string {
-	if proposed.Type != featureartifact.AssistantCreateWorkOrder &&
-		proposed.Type != featureartifact.AssistantStartWorkOrder {
-		return ""
-	}
-	if (proposed.Asked && userTurn) || stored.Goal.drivesItem(proposed) {
-		return ""
-	}
-	if !service.planning(ctx, projectOf(stored.Scope, proposed)) {
-		return ""
-	}
-	return "a plan is open for this project, so work you start on your own waits until the user builds or drops " +
-		"the plan: put it in the plan instead, or, when the user asked for exactly this in their message, " +
-		"propose it with asked true"
+// plannedWork are the actions that put new work in a project: while its
+// plan is open they are the user's to approve (ADR-043).
+var plannedWork = map[featureartifact.AssistantActionType]bool{
+	featureartifact.AssistantCreateWorkOrder: true,
+	featureartifact.AssistantStartWorkOrder:  true,
+	featureartifact.AssistantSetUpPreview:    true,
+	featureartifact.AssistantSetUpStack:      true,
 }
+
+// heldByPlan reports whether work Mayka would start on her own waits for
+// the user as a card, because its project's plan is open or she opens one
+// in this same reply (ADR-043). Not held: what the user asked for in their
+// message, a work order they asked her about before (its start after a
+// brief, or after it went back to Ready), and the items of a goal they
+// handed her. Those are the user's word, not hers.
+func (service *Service) heldByPlan(ctx context.Context, stored *record, proposed featureartifact.AssistantAction,
+	messageID string, userTurn bool) bool {
+	if !plannedWork[proposed.Type] || (proposed.Asked && userTurn) || stored.Goal.drivesItem(proposed) {
+		return false
+	}
+	project := projectOf(stored.Scope, proposed)
+	opening := false
+	for _, action := range stored.Actions {
+		if proposed.WorkOrderID != "" && action.WorkOrderID == proposed.WorkOrderID && action.Asked &&
+			projectOf(stored.Scope, action.AssistantAction) == project {
+			return false
+		}
+		if action.Type == featureartifact.AssistantStartPlanning && action.MessageID == messageID &&
+			action.Status == ActionProposed {
+			opening = true
+		}
+	}
+	return opening || service.planning(ctx, project)
+}
+
+// heldByPlanReason is what the user reads on a card an open plan holds.
+const heldByPlanReason = "A plan is open here, so new work waits for you."
 
 // startPlanningInstructions tell the assistant, in a Developer mode project
 // chat that is not planning, when to open a plan rather than start work
 // (ADR-043).
 const startPlanningInstructions = `
 
-Plans: you can make a written plan for a change with the user in this chat before anything is built. There is no mode for the user to switch on. When a request is big or vague enough that guessing would build the wrong thing (several screens or parts, an outside service, or open choices that change what gets built), or when the user asks for a plan, take start_planning instead of work orders: reason says why in one line, and description is the goal of the plan in a sentence (empty for the project's own). Commitarium opens the plan at once, without a card, and your next turn here plans it with the user; say in a line that you are planning it first, and why. It counts only in a turn answering the user's message. While the plan is open, Commitarium refuses work you start on your own in the project until the user builds or drops the plan; what they ask for directly still starts, with asked true. Build small, clear requests as usual, and when the user says to just build something, build it.`
+Plans: you can make a written plan for a change with the user in this chat before anything is built. There is no mode for the user to switch on. When a request is big or vague enough that guessing would build the wrong thing (several screens or parts, an outside service, or open choices that change what gets built), or when the user asks for a plan, take start_planning instead of work orders: reason says why in one line, and description is the goal of the plan in a sentence (empty for the project's own). Commitarium opens the plan at once, without a card, and your next turn here plans it with the user; say in a line that you are planning it first, and why. It counts only in a turn answering the user's message. While the plan is open, work you would start on your own in the project (a work order, a preview or stack set-up) becomes a card that waits for the user, until they build or drop the plan; what they ask for directly in their message still starts, with asked true. Build small, clear requests as usual, and when the user says to just build something, build it.`
 
 // noteResearch records the research helper's findings on the project's
 // vision when it is being planned.
@@ -142,11 +161,11 @@ func (service *Service) noteResearch(ctx context.Context, scope, title, findings
 // the user, building only when the user says so.
 const planningInstructions = `
 
-A plan is open. You're planning this new project with the user before anything is built. The plan is in the state under "Vision (being planned)" and pinned above the user's message box; nothing is built until the user presses Build it.
+A plan is open. You're planning this new project with the user before anything is built. The plan is in the state under "Vision (being planned)" and pinned above the user's message box; nothing is built until the user presses Build it, and work you would start on your own until then becomes a card that waits for them (what they ask for directly in their message still starts, with asked true).
 - Help the user think it through, and ask whatever you need to make a good plan. ` + talkAndAsk + `
 - ` + openingInstructions + `
 - A good plan covers: purpose (what it is for and who uses it), features (and what done means for each), data (what it reads and writes, outside systems, and where it runs), look (a direction of its own, never a generic one: research apps of its kind, what the good ones do and what their users complain about, and propose what it should feel like for the user to correct), details (empty states, errors, refreshing, notifications), priorities (what the first version needs and what can wait), and stack (mostly your call: suggest one, and ask only if it matters to them). ` + coverage + `
-- Write the plan as you go: every reply carries it in plan, Commitarium applies it at once, and the Plan card and Build it read it. goal is what the project is for in two or three sentences (empty keeps it). ` + decisionLines + ` items, when the build plan changes, is the whole build plan in order, P0 for the first version and P1 for what comes next, each a focused piece of work with a one-line outcome (empty keeps it); once the plan is written, they are its slices, an item each. stack_presets (by ID, from the state's stack or ones the user named) and frameworks set the stack once it is decided.
+- Write the plan as you go: every reply carries it in plan, Commitarium applies it at once, and the pinned plan and Build it read it. goal is what the project is for in two or three sentences (empty keeps it). ` + decisionLines + ` items, when the build plan changes, is the whole build plan in order, P0 for the first version and P1 for what comes next, each a focused piece of work with a one-line outcome (empty keeps it); once the plan is written, they are its slices, an item each. stack_presets (by ID, from the state's stack or ones the user named) and frameworks set the stack once it is decided.
 - ` + writtenPlan + `
 - ` + featureartifact.WidePlan + `
 - ` + settingsBySite + `
@@ -160,12 +179,12 @@ A plan is open. You're planning this new project with the user before anything i
 func roundInstructions(priority int) string {
 	return fmt.Sprintf(`
 
-A plan is open, for the next round. You're planning the next round of this project with the user: what is built stays as it is (items marked done or with a work order in the state's "Vision (being planned)"), and this round adds to it. Nothing new is built from the plan until the user presses Build it, and Commitarium refuses work you start on your own in the project until then; work already running carries on, and what the user asks for directly still starts, with asked true.
+A plan is open, for the next round. You're planning the next round of this project with the user: what is built stays as it is (items marked done or with a work order in the state's "Vision (being planned)"), and this round adds to it. Nothing new is built from the plan until the user presses Build it, and work you would start on your own in the project until then becomes a card that waits for them; work already running carries on, and what the user asks for directly in their message still starts, with asked true.
 - Help the user think it through, and ask whatever you need to make a good plan for the round. `+talkAndAsk+`
 - `+openingInstructions+`
 - A good round plan covers: round (what this round is for: the change, and the problem it solves), features (what it adds, and what done means for each), priorities (what the round needs first and what can wait), and, only where the round changes them, data (new data, outside systems, settings or secrets), look (new or changed screens, in the look the app already has), and details (empty states, errors, refreshing, notifications for what it adds). A part the round leaves alone is covered once you've said so in a line. The stack is settled. `+coverage+`
 - Ask about other people (who else uses the app, sharing, roles) only when the round's idea itself brings them in, such as a team view or sharing, and then concretely, naming the app.
-- Write the plan as you go: every reply carries it in plan, Commitarium applies it at once, and the Plan card and Build it read it. goal stays empty unless the round changes what the project is for. `+decisionLines+` items, when the build plan changes, are this round's items in order, from P%[1]d (what the round needs first) to P%[2]d and after (what can wait), each a focused piece of work with a one-line outcome (empty keeps them). Once the plan is written, they are its slices: a large change has an item per slice, a smaller one is one item with its slices in that item's items. The built items stay whatever you send, so leave them out; an item placed before P%[1]d goes in at P%[1]d. Leave stack_presets empty unless the round needs a runtime the project does not have.
+- Write the plan as you go: every reply carries it in plan, Commitarium applies it at once, and the pinned plan and Build it read it. goal stays empty unless the round changes what the project is for. `+decisionLines+` items, when the build plan changes, are this round's items in order, from P%[1]d (what the round needs first) to P%[2]d and after (what can wait), each a focused piece of work with a one-line outcome (empty keeps them). Once the plan is written, they are its slices: a large change has an item per slice, a smaller one is one item with its slices in that item's items. The built items stay whatever you send, so leave them out; an item placed before P%[1]d goes in at P%[1]d. Leave stack_presets empty unless the round needs a runtime the project does not have.
 - `+writtenPlan+`
 - Order the round's items so most can be built at the same time: shared new groundwork first, otherwise each item needs only what is built. When an item truly uses another's behaviour, end its description with "Needs: <that item's title>."
 - `+settingsBySite+`
