@@ -408,7 +408,22 @@ func (service *Service) refresh(ctx context.Context, stored record) (record, err
 		stored.linkActed(reply.ID)
 		stored.StateSeen, stored.StatePending = stored.StatePending, nil
 		if turn := attempt.Result.AssistantTurn; turn != nil {
+			// A plan opened in this reply is recorded first, whatever order
+			// she listed things in: it holds the reply's own work
+			// (heldByPlan).
+			order := make([]int, 0, len(turn.Actions))
 			for index, proposed := range turn.Actions {
+				if proposed.Type == featureartifact.AssistantStartPlanning {
+					order = append(order, index)
+				}
+			}
+			for index, proposed := range turn.Actions {
+				if proposed.Type != featureartifact.AssistantStartPlanning {
+					order = append(order, index)
+				}
+			}
+			for _, index := range order {
+				proposed := turn.Actions[index]
 				// Compared once project_id is settled, as her tool's
 				// actions were (recordAct).
 				keyed := proposed
