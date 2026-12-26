@@ -426,6 +426,23 @@ func TestTheScopesOwnCallsActOnTheMostRecentChat(t *testing.T) {
 	if conversation, _ := service.Get(t.Context(), "prj_test"); conversation.Chat != second.Chat {
 		t.Fatalf("after archiving, most recent = %q", conversation.Chat)
 	}
+	// Archived, it is listed only when asked for, and restoring it puts it
+	// back with its history.
+	if open, _ := service.Chats(t.Context(), "prj_test", false); len(open) != 1 {
+		t.Fatalf("open chats while one is archived = %+v", open)
+	}
+	if all, _ := service.Chats(t.Context(), "prj_test", true); len(all) != 2 {
+		t.Fatalf("chats with the archived one = %+v", all)
+	}
+	if restored, err := service.RestoreChat(t.Context(), "prj_test", first.Chat); err != nil || restored.Archived {
+		t.Fatalf("restored = %+v err=%v", restored, err)
+	}
+	if back, err := service.Get(InChat(t.Context(), first.Chat), "prj_test"); err != nil || len(back.Messages) == 0 {
+		t.Fatalf("the restored chat = %+v err=%v", back, err)
+	}
+	if _, err := service.ArchiveChat(t.Context(), "prj_test", first.Chat); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.Get(InChat(t.Context(), "chat_0000000000000000"), "prj_test"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a missing chat answered %v", err)
 	}

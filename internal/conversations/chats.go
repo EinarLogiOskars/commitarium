@@ -818,6 +818,11 @@ func (service *Service) ArchiveChat(ctx context.Context, scope, chat string) (Ch
 	return service.changeChat(ctx, scope, chat, func(stored *record) { stored.Archived = true })
 }
 
+// RestoreChat puts an archived chat back on the scope's list, as it was.
+func (service *Service) RestoreChat(ctx context.Context, scope, chat string) (Chat, error) {
+	return service.changeChat(ctx, scope, chat, func(stored *record) { stored.Archived = false })
+}
+
 // ScopeBusy reports whether a chat of the scope still answers, checked with
 // its agent as DeleteChat checks one, so a workspace is not deleted from
 // under a turn that would write its chat back.

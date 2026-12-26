@@ -8145,6 +8145,46 @@ button.shell-agent:hover {
 .chat-dialog {
   max-width: 440px;
 }
+/* The archived chats, each to restore or delete. */
+.archived {
+  min-width: min(520px, 80vw);
+}
+.archived__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.archived__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+}
+.archived__row + .archived__row {
+  border-top: 1px solid var(--border);
+}
+.archived__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.archived__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.archived__place {
+  font-size: var(--text-sm);
+}
+.archived__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
 .chat-dialog__actions {
   display: flex;
   justify-content: flex-end;

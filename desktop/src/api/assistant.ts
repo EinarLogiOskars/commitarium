@@ -464,8 +464,20 @@ export const searchChats = (query: string): Promise<ChatMatch[]> =>
     `/api/v1/assistant/chat-search?q=${encodeURIComponent(query)}`,
   ).then((r) => r.matches);
 
-export const listChats = (scope: string): Promise<ChatSummary[]> =>
-  request<{ chats: ChatSummary[] }>(`${conversationPath(scope)}/chats`).then((r) => r.chats);
+/** A scope's chats; with `archived`, the archived ones too. */
+export const listChats = (scope: string, archived = false): Promise<ChatSummary[]> =>
+  request<{ chats: ChatSummary[] }>(
+    `${conversationPath(scope)}/chats${archived ? "?archived=true" : ""}`,
+  ).then((r) => r.chats);
+
+/** Hides a chat from its scope's list. Its history stays, and writing in it
+ * or restoring it brings it back. */
+export const archiveChat = (scope: string, chat: string): Promise<ChatSummary> =>
+  request(`${conversationPath({ scope, chat })}/archive`, { method: "POST" });
+
+/** Puts an archived chat back on its scope's list. */
+export const restoreChat = (scope: string, chat: string): Promise<ChatSummary> =>
+  request(`${conversationPath({ scope, chat })}/restore`, { method: "POST" });
 
 /** Starts a chat in a scope; it is named after its first message. */
 export const createChat = (scope: string): Promise<Conversation> =>

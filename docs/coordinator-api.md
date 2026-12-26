@@ -2779,10 +2779,11 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   conversation; without a title, the chat is named after its first message.
   A scope's first chat is `main`; the others are `chat_` and 16 hex digits.
   `PATCH .../{scope}/chats/{chat}` with `{"title"}` (1 to 80 characters)
-  renames it, and `DELETE` archives it: it leaves the list, keeps its
-  history, finishes a turn it runs, and no longer receives events. Writing
-  in an archived chat brings it back. Each answers the chat; `404 not_found`
-  for a chat the scope does not have.
+  renames it. `POST .../{scope}/chats/{chat}/archive` archives it: it leaves
+  the list, keeps its history, finishes a turn it runs, and no longer
+  receives events. `POST .../restore` puts it back, as does writing in it.
+  Each answers the chat. `DELETE` removes it and its history for good (`409`
+  while its turn runs). `404 not_found` for a chat the scope does not have.
 - `GET .../{scope}/chats/{chat}` answers the chat as a conversation, and
   `POST .../{scope}/chats/{chat}/messages`, `.../retry`, `PUT` and `DELETE
   .../focus`, `POST .../actions/{actionID}/approve` and `.../dismiss`, and
