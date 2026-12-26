@@ -1,6 +1,6 @@
 # Coordinator API
 
-The coordinator listens on `http://127.0.0.1:8080` when started through Docker
+The coordinator listens on `http://127.0.0.1:47080` when started through Docker
 Compose. Every route but `GET /health` needs `Authorization: Bearer <token>`,
 with the owner token from `.commitarium/internal/coordinator-token`
 (COORDINATOR_ACCESS_PLAN.md); agents' run tokens open only their own work

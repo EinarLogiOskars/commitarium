@@ -74,7 +74,7 @@ with the implementation and public API documentation they describe.
 
 ### Public API conventions
 
-- The coordinator is local-only at `http://127.0.0.1:8080` in Compose.
+- The coordinator is local-only at `http://127.0.0.1:47080` in Compose.
 - Public routes are versioned under `/api/v1`; process health is `GET /health`.
 - Errors use `{"error":{"code":"...","message":"..."}}` with a stable
   machine-readable code and human-readable message.

@@ -45,8 +45,8 @@ for network in $networks; do
   gw=$(gateway "$network")
   # What must stay closed: Commitarium's ports on the host, its containers,
   # every other app's local port, and the metadata service.
-  targets="$gw:8080 $gw:3001 $gw:$host_port 169.254.169.254:80"
-  [ -n "$public" ] && targets="$targets $public:8080 $public:3001 $public:$host_port"
+  targets="$gw:47080 $gw:3001 $gw:$host_port 169.254.169.254:80"
+  [ -n "$public" ] && targets="$targets $public:47080 $public:3001 $public:$host_port"
   for container in commitarium-coordinator-1 commitarium-forgejo-1; do
     for ip in $(addresses "$container"); do targets="$targets $ip:8080 $ip:3000"; done
   done

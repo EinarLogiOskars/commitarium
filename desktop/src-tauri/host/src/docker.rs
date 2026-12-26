@@ -856,7 +856,7 @@ fn start_forgejo() -> Result<(), String> {
         args.push("--no-build");
     }
     args.push("forgejo");
-    compose(&[], &args).map(|_| ())
+    compose(&[], &args).map(|_| ()).map_err(port_taken)
 }
 
 fn start_core_services(force_recreate: bool) -> Result<(), String> {
@@ -868,7 +868,49 @@ fn start_core_services(force_recreate: bool) -> Result<(), String> {
         args.push("--force-recreate");
     }
     args.extend_from_slice(CORE_SERVICES);
-    compose(&[], &args).map(|_| ())
+    compose(&[], &args).map(|_| ()).map_err(port_taken)
+}
+
+/// The port Docker could not take on this computer, from its error:
+/// "Bind for 127.0.0.1:47080 failed: port is already allocated", or
+/// "listen tcp4 127.0.0.1:47080: bind: address already in use".
+fn taken_port(error: &str) -> Option<u16> {
+    if !error.contains("port is already allocated") && !error.contains("address already in use") {
+        return None;
+    }
+    error.split("127.0.0.1:").skip(1).find_map(|rest| {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok().filter(|port| *port != 0)
+    })
+}
+
+/// A start that failed because something else holds one of Commitarium's
+/// ports, said in plain words with what holds it; any other error as it is.
+fn port_taken(error: String) -> String {
+    let Some(port) = taken_port(&error) else {
+        return error;
+    };
+    let holder = probe_docker(&[
+        "ps",
+        "--filter",
+        &format!("publish={port}"),
+        "--format",
+        "{{.Names}}",
+    ])
+    .and_then(|names| names.lines().next().map(str::to_string))
+    .filter(|name| !name.is_empty());
+    port_taken_message(port, holder.as_deref())
+}
+
+fn port_taken_message(port: u16, holder: Option<&str>) -> String {
+    let who = match holder {
+        Some(name) => format!("the Docker container \"{name}\""),
+        None => "another program".to_string(),
+    };
+    format!(
+        "Commitarium could not start: port {port} on this computer is used by {who}. \
+         Stop it, then try again."
+    )
 }
 
 /// Give every agent its worker (ADR-016): read the agents from the running
@@ -1041,6 +1083,31 @@ fn stale_worker_containers(listing: &str, current: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_port_is_said_in_plain_words() {
+        let allocated = "Error response from daemon: driver failed programming external \
+            connectivity on endpoint commitarium-coordinator-1: Bind for 127.0.0.1:47080 failed: \
+            port is already allocated";
+        assert_eq!(taken_port(allocated), Some(47080));
+        let in_use = "Error response from daemon: ports are not available: exposing port TCP \
+            127.0.0.1:3001 -> 0.0.0.0:0: listen tcp4 127.0.0.1:3001: bind: address already in use";
+        assert_eq!(taken_port(in_use), Some(3001));
+        assert_eq!(
+            taken_port("pull access denied for 127.0.0.1:5000/image"),
+            None
+        );
+        assert_eq!(
+            port_taken_message(47080, Some("jitr-be")),
+            "Commitarium could not start: port 47080 on this computer is used by the Docker \
+             container \"jitr-be\". Stop it, then try again."
+        );
+        assert_eq!(
+            port_taken_message(3001, None),
+            "Commitarium could not start: port 3001 on this computer is used by another \
+             program. Stop it, then try again."
+        );
+    }
 
     fn service(name: &str, state: &str, health: Option<&str>) -> ServiceStatus {
         ServiceStatus {

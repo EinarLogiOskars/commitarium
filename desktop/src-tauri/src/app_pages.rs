@@ -20,7 +20,7 @@ use tauri::ipc::CapabilityBuilder;
 use tauri::{AppHandle, Manager, Url};
 
 /// The coordinator, which the page calls through the HTTP plugin.
-const COORDINATOR: &str = "http://127.0.0.1:8080/*";
+const COORDINATOR: &str = "http://127.0.0.1:47080/*";
 
 /// Where the app windows' pages are served from.
 pub(crate) struct AppPages {

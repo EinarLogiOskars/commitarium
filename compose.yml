@@ -46,7 +46,7 @@ services:
       - commitarium-toolchains:/var/lib/commitarium-toolchains
       - commitarium-credentials:/var/lib/commitarium-credentials
     ports:
-      - "127.0.0.1:${COMMITARIUM_COORDINATOR_PORT:-8080}:8080"
+      - "127.0.0.1:${COMMITARIUM_COORDINATOR_PORT:-47080}:8080"
 
   simulated-codex-worker:
     logging: *logging

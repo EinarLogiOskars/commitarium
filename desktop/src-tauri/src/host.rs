@@ -329,7 +329,7 @@ pub(crate) async fn coordinator(app: &AppHandle) -> Result<(String, Option<Strin
     let connection = connected(app).await?;
     Ok(match connection.coordinator_url {
         Some(url) => (url, connection.coordinator_token),
-        None => ("http://127.0.0.1:8080".into(), local_coordinator_token()),
+        None => ("http://127.0.0.1:47080".into(), local_coordinator_token()),
     })
 }
 
@@ -447,7 +447,7 @@ pub(crate) fn local_running_work() -> Vec<Value> {
                 .build()
                 .ok()?;
             let answer: Value = client
-                .get("http://127.0.0.1:8080/api/v1/attention")
+                .get("http://127.0.0.1:47080/api/v1/attention")
                 .bearer_auth(commitarium_host::bootstrap::coordinator_token())
                 .send()
                 .await
@@ -804,7 +804,7 @@ fn grant_main_window(app: &AppHandle, url: &str) -> Result<(), String> {
 pub fn coordinator_connection(app: AppHandle) -> Option<WindowConnection> {
     let Some(remote) = app.state::<Host>().remote() else {
         return local_coordinator_token().map(|token| WindowConnection {
-            coordinator_url: "http://127.0.0.1:8080".into(),
+            coordinator_url: "http://127.0.0.1:47080".into(),
             token,
         });
     };

@@ -16,7 +16,7 @@ const file = new URL("./captured.json", import.meta.url);
 const captured = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 for (const template of paths) {
   const path = template.replaceAll("{p}", real);
-  const response = await fetch(`http://localhost:8080${path}`, {
+  const response = await fetch(`http://localhost:47080${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
