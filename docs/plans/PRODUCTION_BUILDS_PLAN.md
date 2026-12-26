@@ -2,7 +2,7 @@
 
 **Status:** proposal written 2026-12-15, after Our Week was found serving a
 development build on the homelab. Open questions answered the same day, as
-proposed. Planned for 0.21.0. Not started.
+proposed. Built and released in 0.21.0 (#298).
 
 A deployed app should serve a production build: built output, no dev server,
 no live reload, no source folders mounted in. The preview should keep

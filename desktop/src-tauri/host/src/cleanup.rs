@@ -167,6 +167,7 @@ fn low(available: u64, total: u64) -> bool {
 }
 
 fn run(sweep: Sweep) {
+    crate::workspace_net::prune();
     // Environment derivatives are tagged before the overlay selects them;
     // waiting for the builds keeps a new one from looking unused.
     let _images = environment::environment_images_lock();

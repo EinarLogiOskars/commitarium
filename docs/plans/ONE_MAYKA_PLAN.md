@@ -212,6 +212,8 @@ notes and say. Projects stay as they are.
   be live.
 - Moving a project out while a cross-project `after` points at it: the link
   stays and the user is told.
+- The projects' running apps call each other on the workspace's private
+  network (WORKSPACE_NETWORK_PLAN.md).
 
 **Claude trial, 2026-12-05.** Claude Code 2.1.337 passes too: in plan mode
 with `--mcp-config`, `--strict-mcp-config` and `--json-schema`, tools marked
