@@ -1482,7 +1482,14 @@ impl Publishing {
         groups: Option<&str>,
         host: Option<&str>,
     ) -> Result<Option<Vec<CatalogApp>>, String> {
-        let settings = self.read()?;
+        let mut settings = self.read()?;
+        // An API has nothing to open, so the page leaves it out whatever
+        // its own choice says (WORKSPACE_NETWORK_PLAN.md, step 2).
+        for project_id in deployments.apis() {
+            if let Some(route) = settings.apps.get_mut(&project_id) {
+                route.listed = false;
+            }
+        }
         let tailnet = (settings.reach == Reach::Private).then(|| self.tailscale.status());
         let Some(base) = settings.base(tailnet.as_ref()) else {
             return Ok(None);

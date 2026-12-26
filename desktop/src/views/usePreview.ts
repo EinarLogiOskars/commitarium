@@ -29,9 +29,17 @@ export type PreviewHandle = ReturnType<typeof usePreview>;
 export const isStopped = (s: PreviewStatus | null, starting: boolean, error: string | null) =>
   s?.state === "stopped" && !starting && !error;
 
-/** The URL a preview opens in the browser: the `open` process, else the first. */
+/** Whether the project is an API: it runs and other projects call it, but it
+ * has no page to open (WORKSPACE_NETWORK_PLAN.md, step 2). */
+export const hasNoPage = (s: { page?: boolean } | null | undefined) => s?.page === false;
+
+/** What stands where "Open" would be, for an API that runs. */
+export const NO_PAGE = "Running. Nothing to open: this project is an API.";
+
+/** The URL a preview opens in the browser: the `open` process, else the
+ * first; none for an API. */
 export const primaryUrl = (s: PreviewStatus | null) =>
-  s?.urls.find((u) => u.open)?.url ?? s?.urls[0]?.url ?? null;
+  hasNoPage(s) ? null : (s?.urls.find((u) => u.open)?.url ?? s?.urls[0]?.url ?? null);
 
 /** One project's preview: live status from the backend, plus start/stop. A
  * user-started preview opens once it's running (the port changes on every
@@ -69,6 +77,7 @@ export function usePreview(projectId: string, featureId?: string, appName?: stri
     if (status?.state === "running" && openWhenRunning.current) {
       openWhenRunning.current = false;
       const url = primaryUrl(status);
+      if (hasNoPage(status)) return;
       if (appName && !featureId)
         void openAppWindow(projectId, appName, { preview: true }).catch(() => {});
       else if (url) void openExternal(url);

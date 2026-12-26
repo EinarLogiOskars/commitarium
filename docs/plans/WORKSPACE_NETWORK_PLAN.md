@@ -1,6 +1,6 @@
 # Projects in a Workspace Reach Each Other
 
-**Status:** agreed 2026-12-25. Step 1 built; step 2 planned.
+**Status:** agreed 2026-12-25. Both steps built.
 
 A workspace groups projects that belong together, such as an API and the web
 app that uses it. Their code could already be read across projects, and work
@@ -72,9 +72,16 @@ made again by the next start.
 
 1. **The network** (built). Host: `workspace_net.rs`. Coordinator: the note
    on the other projects gives each one's host name and how to call it.
-2. **A preview with nothing to open.** An API has no page. Its preview and
-   deployment still start and are checked, but no window opens on it and the
-   Apps page does not list it.
+2. **A preview with nothing to open** (built). An API has no page. Its
+   Compose file says so: `x-commitarium-preview: {service, port, page:
+   false}`. The service it names is the one other projects call, and wins
+   over a target the stack remembered before. The stack is built, started,
+   checked and published as any app: any HTTP answer on `/` counts. The
+   host carries `page` in the preview's status and keeps it on each deploy.
+   The app then shows "Running. Nothing to open: this project is an API."
+   where Open would be, opens no window, and the server's Apps page leaves
+   the project out. Its published address still works, for clients outside
+   the workspace.
 
 ## Not in this plan
 

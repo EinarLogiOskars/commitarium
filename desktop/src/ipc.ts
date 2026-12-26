@@ -1049,6 +1049,10 @@ export interface PreviewStatus {
   /** What each container did, when a preview failed after its containers
    * were created (ADR-028). */
   services?: ServiceEvidence[];
+  /** False for an API (`page: false` in its Compose file): it runs, but
+   * there is nothing to open. Absent from an older server, where every app
+   * has a page. */
+  page?: boolean;
 }
 
 /** Open an app's own window (APPS_PLAN.md), or bring it to the front: the
@@ -1102,6 +1106,8 @@ export interface RealApp {
    * server once it has one. */
   address: string | null;
   last: RealAppOpened | null;
+  /** False for an API, which has nothing to open. */
+  page?: boolean;
 }
 
 export const realApp = (projectId: string): Promise<RealApp> => invoke("real_app", { projectId });

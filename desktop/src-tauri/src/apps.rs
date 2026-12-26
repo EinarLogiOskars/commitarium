@@ -134,6 +134,9 @@ pub async fn open_app_window(
     // takes the test copy for the real app.
     if !preview && host::on_server(&app) {
         let real = find_real_app(&app, &project_id).await?;
+        if !real.page {
+            return Err(NO_PAGE.into());
+        }
         match real.address.filter(|_| real.deployed) {
             Some(address) => {
                 let address = Url::parse(&address).map_err(|e| e.to_string())?;
@@ -673,6 +676,18 @@ pub struct RealApp {
     address: Option<String>,
     /// The button the user used last for it.
     last: Option<Opened>,
+    /// False for an API, which has nothing to open: its Compose file
+    /// declares `page: false` (WORKSPACE_NETWORK_PLAN.md, step 2).
+    page: bool,
+}
+
+/// What opening an API answers, since it has no page.
+const NO_PAGE: &str = "Nothing to open: this project is an API.";
+
+/// Whether a deployment has a page, from its state while it runs or else
+/// from its last deploy. Unknown is yes: every app had one before.
+fn has_page(status: &Value, current: &Value) -> bool {
+    status["page"] != false && current["page"] != false
 }
 
 /// The address of a running preview's open port, as the windows pick it.
@@ -719,7 +734,7 @@ fn published_address(page: &Value) -> Option<String> {
 async fn find_real_app(app: &AppHandle, project_id: &str) -> Result<RealApp, String> {
     valid_project_id(project_id)?;
     let on_server = host::on_server(app);
-    let (deployed, address) = if on_server {
+    let (deployed, address, page) = if on_server {
         // The ID is checked above, so it goes in the query as it is. Only
         // the versions already kept: opening an app never waits on the
         // coordinator.
@@ -732,12 +747,22 @@ async fn find_real_app(app: &AppHandle, project_id: &str) -> Result<RealApp, Str
         (
             deployed,
             deployed.then(|| published_address(&page)).flatten(),
+            has_page(
+                &page["deployment"]["status"],
+                &page["deployment"]["current"],
+            ),
         )
     } else {
         let deployments = host::get(app, "/v1/deployments").await?;
+        let own = deployments
+            .as_array()
+            .and_then(|all| all.iter().find(|d| d["project_id"] == project_id))
+            .cloned()
+            .unwrap_or(Value::Null);
         (
             false,
-            local_address(&deployment_status(&deployments, project_id)),
+            local_address(&own["status"]),
+            has_page(&own["status"], &own["current"]),
         )
     };
     Ok(RealApp {
@@ -745,6 +770,7 @@ async fn find_real_app(app: &AppHandle, project_id: &str) -> Result<RealApp, Str
         deployed,
         address,
         last: last_opened(app, project_id),
+        page,
     })
 }
 
@@ -783,6 +809,9 @@ pub async fn start_real_app(app: AppHandle, project_id: String) -> Result<Value,
 #[tauri::command]
 pub async fn open_real_app_in_browser(app: AppHandle, project_id: String) -> Result<(), String> {
     let real = find_real_app(&app, &project_id).await?;
+    if !real.page {
+        return Err(NO_PAGE.into());
+    }
     let Some(address) = real.address else {
         return Err(if real.on_server {
             "The app has no address on the server yet.".into()
@@ -800,6 +829,26 @@ pub async fn open_real_app_in_browser(app: AppHandle, project_id: String) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_api_is_told_from_its_state_or_its_last_deploy() {
+        use serde_json::json;
+        // Unknown is a page: an older host says nothing.
+        assert!(has_page(&Value::Null, &Value::Null));
+        assert!(has_page(
+            &json!({"state": "running"}),
+            &json!({"commit_id": "a"})
+        ));
+        assert!(!has_page(
+            &json!({"state": "running", "page": false}),
+            &Value::Null
+        ));
+        // Stopped, the last deploy still says so.
+        assert!(!has_page(
+            &Value::Null,
+            &json!({"commit_id": "a", "page": false})
+        ));
+    }
 
     #[test]
     fn an_app_at_its_own_address_is_told_a_chosen_theme_only() {

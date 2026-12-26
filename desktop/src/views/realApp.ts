@@ -9,6 +9,7 @@ import {
   type RealApp,
   type RealAppOpened,
 } from "../ipc";
+import { NO_PAGE } from "./usePreview";
 
 // The real app, as the preview bar and the Apps page offer it
 // (HELPERS_PLAN.md H5): the app the user uses, with its real data, never the
@@ -24,6 +25,7 @@ export type RealAppOffer =
   { kind: "open"; buttons: RealAppOpened[] } | { kind: "missing"; text: string };
 
 export function realAppOffer(real: RealApp, isApp: boolean): RealAppOffer {
+  if (real.page === false) return { kind: "missing", text: NO_PAGE };
   if (real.on_server) {
     if (!real.deployed) return { kind: "missing", text: "Your real app isn't deployed yet." };
     if (!real.address)

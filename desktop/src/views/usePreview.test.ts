@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PreviewState, PreviewStatus } from "../ipc";
-import { isStopped } from "./usePreview";
+import { hasNoPage, isStopped, primaryUrl } from "./usePreview";
 
 const status = (state: PreviewState): PreviewStatus => ({
   projectId: "p1",
@@ -29,5 +29,24 @@ describe("isStopped", () => {
     for (const state of ["starting", "running", "failed"] as const) {
       expect(isStopped(status(state), false, null)).toBe(false);
     }
+  });
+});
+
+describe("an API's preview", () => {
+  const running: PreviewStatus = {
+    ...status("running"),
+    urls: [{ service: "api", url: "http://127.0.0.1:5001", open: true }],
+  };
+
+  it("has nothing to open, while a page opens as before", () => {
+    expect(primaryUrl(running)).toBe("http://127.0.0.1:5001");
+    expect(hasNoPage(running)).toBe(false);
+    expect(primaryUrl({ ...running, page: false })).toBeNull();
+    expect(hasNoPage({ ...running, page: false })).toBe(true);
+  });
+
+  it("is a page when an older server says nothing", () => {
+    expect(hasNoPage({ ...running, page: undefined })).toBe(false);
+    expect(hasNoPage(null)).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { getRepositoryOverview } from "../api/projects";
 import { updateProjectToolchain } from "../api/toolchains";
 import { ApiError } from "../api/client";
 import type { ProjectToolchain } from "../api/types";
-import { PREVIEW_STATE, type PreviewHandle } from "./usePreview";
+import { hasNoPage, NO_PAGE, PREVIEW_STATE, type PreviewHandle } from "./usePreview";
 import type { PreviewSetupHandle } from "./usePreviewSetup";
 import { startPreviewFixSession } from "../api/features";
 import { ContainerEvidence } from "./ContainerEvidence";
@@ -250,7 +250,8 @@ export function PreviewView({
             <ContainerEvidence services={status.services} />
           )}
 
-          {state === "running" && status && status.urls.length > 0 && (
+          {state === "running" && hasNoPage(status) && <p className="muted">{NO_PAGE}</p>}
+          {state === "running" && status && !hasNoPage(status) && status.urls.length > 0 && (
             <div className="preview__urls">
               {status.urls.map((u) => (
                 <button

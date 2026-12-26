@@ -27,6 +27,14 @@ describe("the real app's offer", () => {
     expect(realAppOffer({ ...here, address: null }, true).kind).toBe("open");
   });
 
+  it("offers nothing to open for an API, here or on a server", () => {
+    for (const real of [here, server])
+      expect(realAppOffer({ ...real, page: false }, true)).toEqual({
+        kind: "missing",
+        text: "Running. Nothing to open: this project is an API.",
+      });
+  });
+
   it("says a project not on the Apps page isn't installed yet", () => {
     expect(realAppOffer(here, false)).toEqual({
       kind: "missing",

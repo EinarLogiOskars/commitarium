@@ -115,6 +115,11 @@ pub(crate) struct PreparedCompose {
     /// The service and port the preview opens: the stack's, or the one the
     /// Compose file declares when the stack has none.
     pub(crate) open: OpenTarget,
+    /// Whether the open target is a page to look at. An API declares
+    /// `page: false`: it starts, is checked and is called by other projects
+    /// like any app, but no window opens on it
+    /// (WORKSPACE_NETWORK_PLAN.md, step 2).
+    pub(crate) page: bool,
 }
 
 /// The top-level extension field naming the service and container port a
@@ -364,9 +369,12 @@ pub(crate) fn validate_and_rewrite_with(
         service.insert("logging".into(), docker::log_limits());
     }
 
+    let page = declared_page(declared.as_ref())?;
     let open = match open {
-        Some(open) => open.clone(),
-        None => infer_open_target(declared.as_ref(), &published)?,
+        // An API's declaration names the service other projects call, so it
+        // wins over a target the stack remembers from before.
+        Some(open) if page => open.clone(),
+        _ => infer_open_target(declared.as_ref(), &published)?,
     };
     if !services.contains_key(&open.service) {
         return Err(format!(
@@ -388,7 +396,18 @@ pub(crate) fn validate_and_rewrite_with(
         model,
         published_ports: published,
         open,
+        page,
     })
+}
+
+/// Whether the declaration's target is a page: yes unless it says
+/// `page: false`.
+fn declared_page(declared: Option<&Value>) -> Result<bool, String> {
+    match declared.and_then(|declared| declared.get("page")) {
+        None => Ok(true),
+        Some(Value::Bool(page)) => Ok(*page),
+        Some(_) => Err(format!("{PREVIEW_DECLARATION} page must be true or false")),
+    }
 }
 
 /// The open target of a Compose file whose stack names none: its
@@ -1126,6 +1145,38 @@ mod tests {
             "volumes": {"data": {"name": "untrusted_data", "driver": "local", "labels": {"com.docker.compose.project": "victim"}}},
             "networks": {"default": {"name": "untrusted_default", "driver": "bridge", "labels": {"commitarium.preview": "victim"}}}
         })
+    }
+
+    #[test]
+    fn an_api_declares_that_it_has_no_page() {
+        let root = tempfile::tempdir().unwrap();
+        let web = OpenTarget {
+            service: "web".into(),
+            port: 5173,
+        };
+        // Without the flag the target is a page, and the stack's own
+        // target is kept.
+        let page =
+            validate_and_rewrite(root.path(), "prj_test", &web, full_stack(root.path())).unwrap();
+        assert!(page.page);
+        assert_eq!(page.open, web);
+        // An API's declaration is what other projects call: it wins over
+        // a target the stack remembers from before.
+        let mut model = full_stack(root.path());
+        model["x-commitarium-preview"] = json!({"service": "api", "port": 8000, "page": false});
+        let api = validate_and_rewrite(root.path(), "prj_test", &web, model).unwrap();
+        assert!(!api.page);
+        assert_eq!(
+            api.open,
+            OpenTarget {
+                service: "api".into(),
+                port: 8000
+            }
+        );
+        let mut model = full_stack(root.path());
+        model["x-commitarium-preview"] = json!({"service": "api", "port": 8000, "page": "no"});
+        let error = validate_and_rewrite(root.path(), "prj_test", &web, model).unwrap_err();
+        assert_eq!(error, "x-commitarium-preview page must be true or false");
     }
 
     #[test]

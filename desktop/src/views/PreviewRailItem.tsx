@@ -37,7 +37,9 @@ export function PreviewRailItem({
         </button>
       ) : (
         runnable &&
-        state !== "starting" && (
+        state !== "starting" &&
+        // An API that runs has nothing to open, and needs no start either.
+        state !== "running" && (
           <button className="rail__new" title="Run preview" onClick={() => void preview.start()}>
             ▶
           </button>
