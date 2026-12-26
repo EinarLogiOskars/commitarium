@@ -4,8 +4,9 @@ import { discardPlanning, pausePlanning, startPlanning, type PlanningStart } fro
 import { ASSISTANT_CHANGED, WORK_CHANGED } from "./chatEvents";
 import type { ChatPlanning } from "./planMode";
 
-// Plan mode's switch (ADR-039), shared by the cards' Plan mode button, the
-// composer's + menu and /plan, and the chat header.
+// Dropping an open plan and picking one up again (ADR-043), shared by the
+// plan pinned above the message box and the Plan card. Opening a plan is
+// Mayka's, when the user asks for one or the work needs it.
 
 /** Turns plan mode on in chat (planning starts, resumes, or moves there,
  * with goal seeding a project without a vision, and start saying whether

@@ -1566,7 +1566,6 @@ export function DevShell({
               void loadChats();
             }}
             onOpenChat={(chat) => select({ scope: selection.scope, chat })}
-            planSwitch={false}
             projectName={project?.name}
             projectNameOf={projectName}
             chatName={(chat) => {

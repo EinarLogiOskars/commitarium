@@ -249,7 +249,7 @@ export function appliedLine(
                     : action.type === "build_plan"
                       ? ["plan", "Building the plan"]
                       : action.type === "start_planning"
-                        ? ["plan", "Turning plan mode on"]
+                        ? ["plan", "Opening a plan"]
                         : action.how === "back_to_ready"
                           ? ["work", "Starting the work over"]
                           : ["work", "Picking the work back up"];
