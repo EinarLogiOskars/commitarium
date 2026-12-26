@@ -20,6 +20,25 @@ export interface GraphInput {
   after?: string;
   /** The work orders it builds on. */
   buildsOn?: string[];
+  /** The card for what was there before any work order: no work order. */
+  root?: boolean;
+}
+
+/** The ID of the card an imported project's work grows from. */
+export const BEFORE = "before-commitarium";
+
+/** The work of a project that arrived with code already written, growing
+ * from one "Before Commitarium" card: all that builds on no other work
+ * order here builds on it. */
+export function withBefore(nodes: GraphInput[]): GraphInput[] {
+  if (nodes.length === 0) return nodes;
+  const ids = new Set(nodes.map((n) => n.id));
+  return [
+    { id: BEFORE, title: "Before Commitarium", status: "done", root: true },
+    ...nodes.map((node) =>
+      buildsOn(node, ids).length > 0 ? node : { ...node, buildsOn: [BEFORE] },
+    ),
+  ];
 }
 
 export interface GraphColumn {

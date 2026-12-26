@@ -17,6 +17,7 @@ func TestProjectStoreCreateAndGetByID(t *testing.T) {
 		Name:           "Commitarium",
 		RecoveryPolicy: project.RecoveryPolicyApprovalRequired,
 		AssistantMode:  project.AssistantModeAssists,
+		Imported:       true,
 		MergePolicy:    project.DefaultMergePolicy(),
 		AutonomyPolicy: project.DefaultAutonomyPolicy(),
 		DialogueLimits: project.DialogueLimits{PlanningRounds: 0, ImplementationReviewRounds: 4},

@@ -128,6 +128,16 @@ func (s *ProjectStore) Create(
 		)
 	}
 
+	// Apart from the insert, which also runs on schemas from before the
+	// column in the migration tests.
+	if createdProject.Imported {
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE projects SET imported = 1 WHERE id = ?`, createdProject.ID,
+		); err != nil {
+			return fmt.Errorf("mark project %q as imported: %w", createdProject.ID, err)
+		}
+	}
+
 	return nil
 }
 
@@ -523,7 +533,7 @@ const projectColumns = `id, name, recovery_policy, merge_policy, autonomy_policy
 	planning_round_limit, implementation_review_round_limit,
 	lead_provider, reviewer_provider, lead_agent, reviewer_agent, lead_model, reviewer_model,
 	forgejo_owner, forgejo_repository, forgejo_default_branch, forgejo_bound_at,
-	created_at, group_id,
+	created_at, group_id, imported,
 	(SELECT groups.assistant_mode FROM groups WHERE groups.id = projects.group_id)`
 
 type projectScanner interface {
@@ -562,6 +572,7 @@ func scanProject(scanner projectScanner) (project.Project, error) {
 		&forgejoBoundAt,
 		&createdAt,
 		&groupID,
+		&storedProject.Imported,
 		&groupMode,
 	); err != nil {
 		return project.Project{}, err

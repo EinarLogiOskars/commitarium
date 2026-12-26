@@ -9,6 +9,8 @@ import {
   graphRows,
   replayPath,
   replayPosition,
+  withBefore,
+  BEFORE,
   type GraphInput,
 } from "./graphLayout";
 
@@ -346,5 +348,24 @@ describe("the tree", () => {
     const loop = [node("p", { buildsOn: ["q"] }), node("q", { buildsOn: ["p"] })];
     expect(graphRows(loop).flatMap((r) => r.nodes)).toHaveLength(2);
     expect(() => graphLayout(graphRows(loop), 100)).not.toThrow();
+  });
+});
+
+describe("withBefore", () => {
+  it("puts an imported project's work on one card for what it came with", () => {
+    const nodes = withBefore([
+      node("a"),
+      node("b", { buildsOn: ["a"] }),
+      node("c", { after: "gone" }),
+    ]);
+    // Only work that builds on nothing here grows from the card.
+    expect(ids(graphRows(nodes))).toEqual([[BEFORE], ["a", "c"], ["b"]]);
+    expect(graphEdges(graphRows(nodes)).map((e) => `${e.from}>${e.to}`)).toEqual(
+      expect.arrayContaining([`${BEFORE}>a`, `${BEFORE}>c`, "a>b"]),
+    );
+  });
+
+  it("adds nothing while there is no work", () => {
+    expect(withBefore([])).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import {
 import { listAttention } from "../api/attention";
 import { listFeatureRuns, listFeatures } from "../api/features";
 import type { Feature, Run } from "../api/types";
+import { getProject } from "../api/projects";
 import { getVision } from "../api/vision";
 import { orderDot, workSignals, type WorkSignals } from "./chatActivity";
 import { usePhone } from "../usePhone";
@@ -23,6 +24,7 @@ import {
   graphRows,
   graphEdges,
   graphLayout,
+  withBefore,
   replayPath,
   replayPosition,
   type GraphInput,
@@ -118,10 +120,11 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [features, vision, attention] = await Promise.all([
+      const [features, vision, attention, project] = await Promise.all([
         listFeatures(projectId),
         getVision(projectId).catch(() => null),
         listAttention(),
+        getProject(projectId).catch(() => null),
       ]);
       const places = new Map<string, { phase: number; label: string }>();
       for (const priority of vision?.plan.priorities ?? []) {
@@ -166,7 +169,7 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
           };
         }),
       );
-      if (active) setNodes(read);
+      if (active) setNodes(project?.imported ? withBefore(read) : read);
     };
     const tick = () => void load().catch(() => undefined);
     tick();
@@ -579,8 +582,9 @@ export function WorkGraph({
                   key={node.id}
                   data-node={node.id}
                   className={`work-graph__card work-graph__card--${node.status} ${
-                    entering.has(node.id) ? "work-graph__card--enter" : ""
-                  }`}
+                    node.root ? "work-graph__card--root" : ""
+                  } ${entering.has(node.id) ? "work-graph__card--enter" : ""}`}
+                  disabled={node.root}
                   style={
                     {
                       left: x,
@@ -596,7 +600,9 @@ export function WorkGraph({
                   <span className="work-graph__dot" aria-hidden />
                   <span className="work-graph__title">{node.title}</span>
                   {node.label && <span className="work-graph__badge">{node.label}</span>}
-                  <span className="work-graph__state">{STATUS_TEXT[node.status]}</span>
+                  <span className="work-graph__state">
+                    {node.root ? "What the project came with" : STATUS_TEXT[node.status]}
+                  </span>
                 </button>
               ))}
             </div>
