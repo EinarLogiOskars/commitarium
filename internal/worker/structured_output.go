@@ -766,7 +766,7 @@ func assistantTurnSchema(planning bool) map[string]any {
 	text := map[string]any{"type": "string"}
 	types := append([]string(nil), assistantActionTypes...)
 	if !planning {
-		// Plan mode is suggested only in a chat that is not planning.
+		// A plan is opened only in a chat that is not planning.
 		types = append(types, "start_planning")
 	}
 	action := assistantActionSchema(types)
@@ -972,7 +972,7 @@ func assistantActionSchema(types []string) map[string]any {
 			"app":          map[string]any{"type": "string", "description": "For set_app_access: the app's main address, such as notes.example.com, as the server's facts list it; empty is this project's app. Otherwise empty."},
 			"groups":       map[string]any{"type": "array", "items": text, "description": "For set_app_access or deploy_app with company: the groups that may open it; empty is anyone at the company. Otherwise empty."},
 			"test_app":     map[string]any{"type": "boolean", "description": "For delegate: true has the helper test the project's running app in a throwaway test copy of its main branch, with its test accounts and a browser; it reports with screenshots. Otherwise false."},
-			"asked":        map[string]any{"type": "boolean", "description": "True when the user's latest message asked for exactly this action and you guessed nothing it needs (such as an address, a domain or groups they did not give and the facts do not settle). For deploy_app, add_domain, install_authentik, set_app_access, set_apps_page and list_on_apps_page the app then applies it at once; for an action on a work order the user created, it lets you take it, and the work order becomes yours to drive; for continue_work_order on a round limit that is the user's, it says the guidance is the decision they just gave. Otherwise false."},
+			"asked":        map[string]any{"type": "boolean", "description": "True when the user's latest message asked for exactly this action and you guessed nothing it needs (such as an address, a domain or groups they did not give and the facts do not settle). For deploy_app, add_domain, install_authentik, set_app_access, set_apps_page and list_on_apps_page the app then applies it at once; for an action on a work order the user created, it lets you take it, and the work order becomes yours to drive; for continue_work_order on a round limit that is the user's, it says the guidance is the decision they just gave; while a plan is open, it lets work they asked for start instead of waiting as a card. Otherwise false."},
 			"take":         map[string]any{"type": "boolean", "description": "Your choice for this action: true takes it (Commitarium applies it right after your turn, unless a hard limit keeps it for the user), false asks for it as a card the user approves. When unsure, false."},
 			"level":        map[string]any{"type": "string", "enum": []string{"", "ask_first", "build_everything"}, "description": "For set_say: the new level of how much you do here; empty keeps it. Otherwise empty."},
 			"words":        map[string]any{"type": "string", "description": "For set_say: your own words, in full, for what the user told you about how much to do here beyond the level (\"advise only\", \"deploy after each change\"); empty keeps them. Otherwise empty."},

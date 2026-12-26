@@ -2950,7 +2950,11 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   it, and the coordinator applies it right after the turn through the same
   approval as the user's, unless a hard limit stops it; `false` asks for it,
   a card the user approves. `answer_helper`, `research`, `delegate`,
-  `revise`, `update_plan`, `set_say` and `drop_goal_item` are always taken; the server's cards
+  `revise`, `start_planning` (in a turn answering the user's message), `update_plan`, `set_say` and
+  `drop_goal_item` are always taken. While a project's plan is open, a `create_work_order`,
+  `start_work_order`, `set_up_preview` or `set_up_stack` she would take on her own is kept as a card
+  (`left_for_user` with `left_reason`), unless it is `asked` in a turn answering the user, acts on a
+  work order the user asked her about, or belongs to a goal the user handed her (ADR-043); the server's cards
   (`deploy_app`, the apps page's, `add_domain`, `install_authentik`,
   `set_app_access`, `set_homelab`) never are, the user's app applying the
   `asked` ones; an active goal's actions on its items are taken. The hard
@@ -2961,7 +2965,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   closing a work order the user created, even one a goal handed over,
   unless `asked` or the goal replaces it once its recovery ran out;
   `create_app`,
-  `plan_project`, `build_plan`, `start_planning` and `start_autopilot` (a goal
+  `plan_project`, `build_plan` and `start_autopilot` (a goal
   is only the user's to hand; the assistant's turns no longer offer it, and
   an older card waits for the user's approval); `back_to_ready` while the
   say is Ask first; and the loop bounds (16 running work orders, eight
@@ -3065,7 +3069,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   limits, queues, safety cap and apply lock. `409 not_in_workspace` when it
   names none or a project outside the workspace (one moved out since);
   `409 action_needs_project` for a goal (`start_autopilot`,
-  `drop_goal_item`) or plan mode, which stay in a project's own chat.
+  `drop_goal_item`) or a plan, which stay in a project's own chat.
   Research, `answer_helper`, `revise`, a `delegate` that does not test an
   app, and the server's cards name none; `create_app` and `plan_project`
   make the new project inside the workspace, and the chat stays there. In a

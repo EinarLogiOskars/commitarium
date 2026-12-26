@@ -12,7 +12,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 )
 
-// Planning mode (ONE_CONVERSATION_PLAN.md phase 2): in Developer mode, a
+// Planning (ONE_CONVERSATION_PLAN.md phase 2, ADR-043): in Developer mode, a
 // project can be planned with the assistant before anything is built. The
 // vision is the plan being written: its statement is the goal, its stack and
 // items the stack and build plan, and Planning holds the rest (decisions,

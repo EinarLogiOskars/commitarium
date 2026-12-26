@@ -44,11 +44,12 @@ func TestAPlannedProjectIsPlannedWithTheUser(t *testing.T) {
 	if worker.puts[0].OutputContract != workerhttp.OutputContractAssistantPlanningTurn {
 		t.Fatalf("contract = %q, want the planning turn's", worker.puts[0].OutputContract)
 	}
-	for _, want := range []string{"Planning mode.", "every reply carries it in plan", "propose build_plan", "ask whatever you need",
+	for _, want := range []string{"A plan is open.", "every reply carries it in plan", "propose build_plan", "ask whatever you need",
 		"This is a checklist, not an agenda", "plan.covered", "purpose (what it is for and who uses it)", "Cards are a tool, not a questionnaire",
 		"the card always offers the user's own answer", "Opening: Commitarium's note as planning starts", `"Suggest some ideas" (suggested)`,
 		"How apps run in Commitarium", "Where the app runs decides how it gets settings and secrets", "Never ask what the user, the vision, or earlier rounds already settled",
-		"don't push before then", "the plan being written in plan mode"} {
+		"don't push before then", "the plan being written.", "a mockup settles the look before any code changes",
+		"No mockup made; say if you want one"} {
 		if !strings.Contains(worker.puts[0].Instructions, want) {
 			t.Fatalf("the planning turn lacks %q", want)
 		}
@@ -152,12 +153,12 @@ func TestPlanningBelongsToItsChat(t *testing.T) {
 	}
 
 	put := send(planning.Chat, "msg-1")
-	if put.OutputContract != workerhttp.OutputContractAssistantPlanningTurn || !strings.Contains(put.Instructions, "Planning mode.") ||
+	if put.OutputContract != workerhttp.OutputContractAssistantPlanningTurn || !strings.Contains(put.Instructions, "A plan is open.") ||
 		strings.Contains(put.Instructions, "being planned with the user in their chat") {
 		t.Fatalf("the planning chat's turn: %s\n%s", put.OutputContract, put.Instructions)
 	}
 	put = send(other.Chat, "msg-2")
-	if put.OutputContract != workerhttp.OutputContractAssistantTurn || strings.Contains(put.Instructions, "Planning mode") ||
+	if put.OutputContract != workerhttp.OutputContractAssistantTurn || strings.Contains(put.Instructions, "A plan is open.") ||
 		!strings.Contains(put.Instructions, "being planned with the user in their chat “Plan the shop”") ||
 		!strings.Contains(put.Instructions, "until the user presses Build it") {
 		t.Fatalf("another chat's turn: %s\n%s", put.OutputContract, put.Instructions)
@@ -183,7 +184,7 @@ func TestPlanningBelongsToItsChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	put = send(fourth.Chat, "msg-round")
-	for _, want := range []string{"Planning mode, next round.", "round (what this round is for: the change",
+	for _, want := range []string{"A plan is open, for the next round.", "round (what this round is for: the change",
 		"from P2 (what the round needs first) to P3", "only where the round changes them", "This is a checklist, not an agenda",
 		"only when the round's idea itself brings them in", "Name the app in what you ask",
 		"Opening: Commitarium's note as planning starts", "three or four concrete directions"} {
@@ -196,10 +197,10 @@ func TestPlanningBelongsToItsChat(t *testing.T) {
 	}
 }
 
-// In Developer mode a project chat that is not planning may suggest plan
-// mode with start_planning; elsewhere the suggestion is neither described
-// nor kept.
-func TestPlanModeIsSuggestedOnlyOutsidePlanning(t *testing.T) {
+// In Developer mode a project chat that is not planning may open a plan
+// with start_planning, which is hers to take without a card (ADR-043);
+// elsewhere it is neither described nor kept.
+func TestAPlanIsOpenedOnlyOutsidePlanning(t *testing.T) {
 	service, worker := newTestService(t)
 	ctx := t.Context()
 	turn := func(key string) (string, []Action) {
@@ -225,24 +226,25 @@ func TestPlanModeIsSuggestedOnlyOutsidePlanning(t *testing.T) {
 		return instructions, suggested
 	}
 
-	if instructions, suggested := turn("msg-1"); strings.Contains(instructions, "propose start_planning") || len(suggested) != 0 {
+	if instructions, suggested := turn("msg-1"); strings.Contains(instructions, "take start_planning") || len(suggested) != 0 {
 		t.Fatalf("without Developer mode: suggested %v", suggested)
 	}
 	if err := service.SetDeveloperMode(ctx, "prj_test", true); err != nil {
 		t.Fatal(err)
 	}
 	instructions, suggested := turn("msg-2")
-	for _, want := range []string{"propose start_planning", "several screens or parts, an outside service",
-		"Build small, clear requests as usual", "do not propose it again for that request"} {
+	for _, want := range []string{"take start_planning", "several screens or parts, an outside service",
+		"Build small, clear requests as usual", "There is no mode for the user to switch on",
+		"becomes a card that waits for the user"} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("the turn lacks %q", want)
 		}
 	}
-	if len(suggested) != 1 || suggested[0].Status != ActionProposed {
+	if len(suggested) != 1 || suggested[0].Status != ActionProposed || !taken(suggested[0]) {
 		t.Fatalf("suggested = %+v", suggested)
 	}
 	service.config.Visions = &chatVision{}
-	if instructions, suggested := turn("msg-3"); strings.Contains(instructions, "propose start_planning") || len(suggested) != 0 {
+	if instructions, suggested := turn("msg-3"); strings.Contains(instructions, "take start_planning") || len(suggested) != 0 {
 		t.Fatalf("while this chat plans: suggested %v", suggested)
 	}
 }
@@ -257,7 +259,7 @@ func TestAToldNoteRidesAlongWithTheNextMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := service.TellChat(ctx, "prj_test", chat.Chat, "Planning the project with the assistant.",
-		"The user switched plan mode on."); err != nil {
+		"A plan is now open."); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -270,7 +272,7 @@ func TestAToldNoteRidesAlongWithTheNextMessage(t *testing.T) {
 	}
 	worker.mu.Lock()
 	defer worker.mu.Unlock()
-	if len(worker.puts) != 1 || !strings.Contains(worker.puts[0].Instructions, "The user switched plan mode on.") ||
+	if len(worker.puts) != 1 || !strings.Contains(worker.puts[0].Instructions, "A plan is now open.") ||
 		!strings.Contains(worker.puts[0].Instructions, "A weekly digest") {
 		t.Fatalf("puts = %d", len(worker.puts))
 	}
@@ -301,12 +303,80 @@ func TestPlanningBriefsAskForTheWrittenPlan(t *testing.T) {
 
 func TestAProjectProposalLeavesTheQuestionsToPlanning(t *testing.T) {
 	text := newAppInstructions(true)
-	for _, want := range []string{"a reply proposing plan_project asks no question cards", "plan mode"} {
+	for _, want := range []string{"a reply proposing plan_project asks no question cards", "until they press Build it"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Developer mode's new-app instructions lack %q", want)
 		}
 	}
 	if strings.Contains(text, "planning workspace") {
 		t.Fatal("the new-app instructions still send the user to the planning workspace")
+	}
+}
+
+// While a project's plan is open, work Mayka would start on her own waits
+// for the user as a card that says why (ADR-043); what the user asked for
+// in their message still starts.
+func TestAnOpenPlanHoldsWorkSheStartsOnHerOwn(t *testing.T) {
+	service, worker := newTestService(t)
+	ctx := t.Context()
+	if err := service.SetDeveloperMode(ctx, "prj_test", true); err != nil {
+		t.Fatal(err)
+	}
+	service.config.Visions = &chatVision{}
+	if _, err := service.Send(ctx, "prj_test", "Also fix the typo on the sign-in page now", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
+		Summary: "Fixing the typo; the dashboard stays in the plan.", AssistantTurn: &featureartifact.AssistantTurn{
+			Actions: []featureartifact.AssistantAction{
+				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Build the dashboard", Description: "The first slice.", Take: true},
+				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Fix the sign-in typo", Description: "One word.", Take: true, Asked: true},
+			}}})
+	conversation, err := service.Get(ctx, "prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]Action{}
+	for _, action := range conversation.Actions {
+		byTitle[action.Title] = action
+	}
+	if held := byTitle["Build the dashboard"]; held.Take || !held.LeftForUser || held.LeftReason != heldByPlanReason ||
+		held.Status != ActionProposed {
+		t.Fatalf("her own work while the plan is open = %+v", held)
+	}
+	if asked := byTitle["Fix the sign-in typo"]; !asked.Take || asked.LeftForUser {
+		t.Fatalf("what the user asked for = %+v", asked)
+	}
+}
+
+// A plan she opens holds the work of that same reply, and a "Plan this
+// first?" card stored from before plans opened by themselves stays a card.
+func TestOpeningAPlanHoldsThatReplysWork(t *testing.T) {
+	service, worker := newTestService(t)
+	ctx := t.Context()
+	if err := service.SetDeveloperMode(ctx, "prj_test", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Send(ctx, "prj_test", "Build a team dashboard with Slack alerts", "msg-1"); err != nil {
+		t.Fatal(err)
+	}
+	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
+		Summary: "Planning it first.", AssistantTurn: &featureartifact.AssistantTurn{
+			Actions: []featureartifact.AssistantAction{
+				// Listed before the plan: it is held all the same.
+				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Build the dashboard", Description: "All of it.", Take: true},
+				{Type: featureartifact.AssistantStartPlanning, Reason: "Several screens and an outside service"},
+			}}})
+	conversation, err := service.Get(ctx, "prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range conversation.Actions {
+		if action.Type == featureartifact.AssistantCreateWorkOrder && (action.Take || action.LeftReason != heldByPlanReason) {
+			t.Fatalf("work proposed with the plan = %+v", action)
+		}
+	}
+	if taken(Action{AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantStartPlanning}}) {
+		t.Fatal("a stored plan card that was never marked take counts as taken")
 	}
 }

@@ -139,8 +139,6 @@ func HardLimit(action Action, limits Limits) string {
 		return "a new app or project waits for your approval."
 	case featureartifact.AssistantBuildPlan:
 		return "building the plan waits for your approval."
-	case featureartifact.AssistantStartPlanning:
-		return "starting plan mode waits for your approval."
 	case featureartifact.AssistantStartAutopilot:
 		// A goal is only ever the user's to hand her (ADR-041), from the
 		// Vision page or by approving this card.
@@ -186,9 +184,11 @@ func HardLimit(action Action, limits Limits) string {
 }
 
 // taken reports whether Mayka takes an action: she marked it take, or it is
-// sent at once whatever she marked.
+// sent at once whatever she marked. A start_planning counts only as marked
+// (admit marks every new one): one stored as a card, from when opening a
+// plan waited for the user, stays theirs to press.
 func taken(action Action) bool {
-	return action.Take || sentAtOnce(action.Type)
+	return action.Take || (sentAtOnce(action.Type) && action.Type != featureartifact.AssistantStartPlanning)
 }
 
 // DoingOf says what a project's own chats are busy with, for Mayka's own
