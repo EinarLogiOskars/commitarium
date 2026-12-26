@@ -766,7 +766,7 @@ func assistantTurnSchema(planning bool) map[string]any {
 	text := map[string]any{"type": "string"}
 	types := append([]string(nil), assistantActionTypes...)
 	if !planning {
-		// Plan mode is suggested only in a chat that is not planning.
+		// A plan is opened only in a chat that is not planning.
 		types = append(types, "start_planning")
 	}
 	action := assistantActionSchema(types)

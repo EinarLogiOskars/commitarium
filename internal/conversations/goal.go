@@ -1147,12 +1147,14 @@ func (stored *record) addEvent(text string, at time.Time) {
 }
 
 // sentAtOnce reports whether an action is always taken, without a card: it
-// only talks to a helper, updates the plan being written, records her say,
+// only talks to a helper, opens a plan or updates the one being written
+// (nothing is built from a plan until the user builds it), records her say,
 // or drops an item the user said to skip from their goal.
 func sentAtOnce(kind featureartifact.AssistantActionType) bool {
 	return kind == featureartifact.AssistantAnswerHelper || kind == featureartifact.AssistantResearch ||
 		kind == featureartifact.AssistantDelegate || kind == featureartifact.AssistantRevise ||
-		kind == featureartifact.AssistantUpdatePlan || kind == featureartifact.AssistantSetSay ||
+		kind == featureartifact.AssistantStartPlanning || kind == featureartifact.AssistantUpdatePlan ||
+		kind == featureartifact.AssistantSetSay ||
 		kind == featureartifact.AssistantDropGoalItem
 }
 

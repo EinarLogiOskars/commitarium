@@ -67,7 +67,7 @@ func IsGroup(scope string) bool {
 // a plain delegate (its files are the workspace's), new apps and projects
 // (made inside the workspace) and the server's cards need none; set_say
 // names one only to set that project's say rather than the workspace's. A goal and
-// plan mode stay with each project, in its own chats.
+// plans stay with each project, in its own chats.
 func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	switch action.Type {
 	case featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,

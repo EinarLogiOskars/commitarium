@@ -248,11 +248,12 @@ const (
 	// Mayka, her say set to Build everything, as the planning workspace's
 	// Build it does.
 	AssistantBuildPlan AssistantActionType = "build_plan"
-	// AssistantStartPlanning suggests plan mode in the chat that proposed it
-	// (ADR-039), for a request too big or vague to build without planning:
-	// Reason says why in a line, and Description, when set, is the goal of
-	// the planning round. Applying it starts, resumes, or moves the
-	// project's planning to that chat, as the chat's plan switch does.
+	// AssistantStartPlanning opens a plan in the chat that proposed it
+	// (ADR-043), when the user asks for one or a request is too big or
+	// vague to build without planning: Reason says why in a line, and
+	// Description, when set, is the goal of the plan. Mayka takes it
+	// herself; applying it starts, resumes, or moves the project's planning
+	// to that chat.
 	AssistantStartPlanning AssistantActionType = "start_planning"
 	// AssistantSetSay records how much Mayka does in the project, as the
 	// user told her (ADR-041): Level, when set, is ask_first or

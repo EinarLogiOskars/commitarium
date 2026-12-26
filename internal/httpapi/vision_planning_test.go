@@ -118,7 +118,7 @@ func TestAVisionIsPlannedThroughTheAssistant(t *testing.T) {
 	if strings.Join(visions.chats, ",") != "main,main" {
 		t.Fatalf("planned in chats %v", visions.chats)
 	}
-	if len(stub.woken) != 1 || !strings.Contains(stub.woken["prj_shop"], "plan mode on") {
+	if len(stub.woken) != 1 || !strings.Contains(stub.woken["prj_shop"], "A plan is now open") {
 		t.Fatalf("woken = %v", stub.woken)
 	}
 	if recorder := call("/api/v1/projects/prj_shop/vision/planning/pause", ``); recorder.Code != http.StatusOK ||
@@ -160,10 +160,10 @@ func (stub *planningInChat) Get(_ context.Context, projectID string) (vision.Vis
 	return vision.Vision{ProjectID: projectID, Planning: &vision.Planning{Status: vision.PlanningOpen, Chat: stub.chat}}, nil
 }
 
-// The assistant's start_planning card turns plan mode on in the chat it is
-// in, as the plan switch does, with the project's name as the goal when it
-// names none; planning already open in that chat only settles the card.
-func TestStartPlanningTurnsPlanModeOnInItsChat(t *testing.T) {
+// The assistant's start_planning opens a plan in the chat it is in, with the
+// project's name as the goal when it names none; planning already open in
+// that chat only settles it.
+func TestStartPlanningOpensAPlanInItsChat(t *testing.T) {
 	stub := planningStub(featureartifact.AssistantAction{Type: featureartifact.AssistantStartPlanning, Reason: "Several screens to settle"})
 	stub.action.Chat = "chat_1"
 	visions := &planningInChat{planningVisions: &planningVisions{}, chat: "chat_2"}
@@ -184,7 +184,7 @@ func TestStartPlanningTurnsPlanModeOnInItsChat(t *testing.T) {
 	// Planned in another chat, it moves here.
 	approve()
 	if strings.Join(visions.chats, ",") != "chat_1" || strings.Join(visions.goals, ",") != "Shop sync" ||
-		stub.resolvedStatus != conversations.ActionApplied || stub.resolvedResult != "Started plan mode in this chat." {
+		stub.resolvedStatus != conversations.ActionApplied || stub.resolvedResult != "Opened a plan in this chat." {
 		t.Fatalf("chats=%v goals=%v result=%q %q", visions.chats, visions.goals, stub.resolvedStatus, stub.resolvedResult)
 	}
 	// The card had no goal: the assistant opens by asking what to plan.
@@ -206,7 +206,7 @@ func TestStartPlanningTurnsPlanModeOnInItsChat(t *testing.T) {
 	visions.chat = "chat_3"
 	approve()
 	if len(visions.goals) != 1 || stub.resolvedStatus != conversations.ActionApplied ||
-		stub.resolvedResult != "Plan mode was already on in this chat." {
+		stub.resolvedResult != "A plan was already open in this chat." {
 		t.Fatalf("goals=%v result=%q", visions.goals, stub.resolvedResult)
 	}
 }
@@ -245,7 +245,7 @@ func (stub *tellingConversations) TellChat(_ context.Context, _, chat, note, _ s
 	return nil
 }
 
-// Discard switches plan mode off without the plan: the vision comes back as
+// Discard drops the open plan: the vision comes back as
 // it was (or removed, when the session made it), and the planning chat's
 // assistant hears that the plan is gone.
 func TestDiscardingPlanningPutsTheVisionBack(t *testing.T) {

@@ -129,10 +129,10 @@ func (api *API) startPlanningHandler(w http.ResponseWriter, r *http.Request) {
 // something.
 func planningWake(round bool, idea string, withMessage bool) (note, text string) {
 	note, text = "Planning the project with Mayka.",
-		"The user switched plan mode on to plan this project with you before anything is built."
+		"A plan is now open: you plan this project with the user before anything is built."
 	if round {
 		note, text = "Planning the project's next round with Mayka.",
-			"The user switched plan mode on to plan the next round of this project with you: what is built stays, "+
+			"A plan is now open: you plan the next round of this project with the user. What is built stays, "+
 				"and nothing new is built until they press Build it."
 	}
 	resumed := " If the plan already has decisions, planning was stopped and is resumed: pick up where you left off instead."
@@ -198,7 +198,7 @@ type discardPlanningResponse struct {
 	Removed bool           `json:"removed"`
 }
 
-// discardPlanningHandler switches plan mode off without keeping the plan:
+// discardPlanningHandler drops the open plan without keeping it:
 // the session's draft, notes, and unbuilt plan changes are dropped and the
 // vision is put back as it was before it, built work kept. The planning
 // chat's assistant hears it, so it does not carry the dropped plan on.
@@ -221,7 +221,7 @@ func (api *API) discardPlanningHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if teller, ok := api.conversations.(chatTeller); ok && chat != "" {
 		if err := teller.TellChat(r.Context(), projectID, chat, "Discarded the plan.",
-			"The user switched plan mode off and discarded this planning session: its draft, decisions, open "+
+			"The user dropped this plan: its draft, decisions, open "+
 				"questions, research, and the plan changes it made are gone, and the vision is as it was before "+
 				"the session. Do not carry that plan on unless they ask for it again."); err != nil {
 			log.Printf("tell the planning chat of project %q that its plan was discarded: %v", projectID, err)
@@ -330,8 +330,8 @@ func (api *API) applyBuildPlan(w http.ResponseWriter, r *http.Request, projectID
 	return "Finished the plan. Mayka sets the project up and builds it.", true
 }
 
-// applyStartPlanning turns plan mode on in the chat that proposed it, as the
-// chat's plan switch does: planning starts, resumes, or moves there, and the
+// applyStartPlanning opens a plan in the chat that asked for it (ADR-043):
+// planning starts, resumes, or moves there, and the
 // assistant there is woken to plan with the user. Planning already open in
 // that chat leaves it as it is.
 func (api *API) applyStartPlanning(
@@ -340,7 +340,7 @@ func (api *API) applyStartPlanning(
 	if api.visions != nil {
 		current, err := api.visions.Get(r.Context(), projectID)
 		if err == nil && current.Planning.Open() && (current.Planning.Chat == "" || current.Planning.Chat == action.Chat) {
-			return "Plan mode was already on in this chat.", true
+			return "A plan was already open in this chat.", true
 		}
 	}
 	goal := action.Description
@@ -351,8 +351,8 @@ func (api *API) applyStartPlanning(
 	}
 	if err := api.callOwn(r.Context(), http.MethodPost, "/api/v1/projects/"+url.PathEscape(projectID)+"/vision/planning",
 		"", startPlanningRequest{Goal: goal, Chat: action.Chat, Idea: action.Description}, nil); err != nil {
-		writeError(w, http.StatusConflict, "planning_not_started", "plan mode could not start: "+err.Error())
+		writeError(w, http.StatusConflict, "planning_not_started", "the plan could not be opened: "+err.Error())
 		return "", false
 	}
-	return "Started plan mode in this chat.", true
+	return "Opened a plan in this chat.", true
 }
