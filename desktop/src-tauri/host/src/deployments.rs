@@ -292,7 +292,11 @@ impl Deployments {
         self.read()
             .unwrap_or_default()
             .into_iter()
-            .filter(|(_, record)| record.current.as_ref().is_some_and(|deploy| !deploy.page))
+            .filter(|(_, record)| {
+                // Stopped, its last deploy still says so.
+                let last = record.current.as_ref().or(record.history.first());
+                last.is_some_and(|deploy| !deploy.page)
+            })
             .map(|(project_id, _)| project_id)
             .collect()
     }
@@ -425,6 +429,9 @@ mod tests {
                     ..deploy("abc", 5)
                 })
             })
+            .unwrap();
+        deployments
+            .change("prj_api", |record| record.current = None)
             .unwrap();
         let again = Deployments::new(dir.path());
         assert_eq!(again.apis(), BTreeSet::from(["prj_api".to_string()]));

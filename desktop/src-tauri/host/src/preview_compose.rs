@@ -374,6 +374,8 @@ pub(crate) fn validate_and_rewrite_with(
         // An API's declaration names the service other projects call, so it
         // wins over a target the stack remembers from before.
         Some(open) if page => open.clone(),
+        // An API that names no service keeps the remembered one.
+        Some(open) if !names_a_service(declared.as_ref()) => open.clone(),
         _ => infer_open_target(declared.as_ref(), &published)?,
     };
     if !services.contains_key(&open.service) {
@@ -402,6 +404,10 @@ pub(crate) fn validate_and_rewrite_with(
 
 /// Whether the declaration's target is a page: yes unless it says
 /// `page: false`.
+fn names_a_service(declared: Option<&Value>) -> bool {
+    declared.is_some_and(|declared| declared.get("service").is_some())
+}
+
 fn declared_page(declared: Option<&Value>) -> Result<bool, String> {
     match declared.and_then(|declared| declared.get("page")) {
         None => Ok(true),
