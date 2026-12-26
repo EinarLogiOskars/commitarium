@@ -10,6 +10,7 @@ import {
 import { listAttention } from "../api/attention";
 import { listFeatureRuns, listFeatures } from "../api/features";
 import type { Feature, Run } from "../api/types";
+import { getProject } from "../api/projects";
 import { getVision } from "../api/vision";
 import { orderDot, workSignals, type WorkSignals } from "./chatActivity";
 import { usePhone } from "../usePhone";
@@ -23,6 +24,8 @@ import {
   graphRows,
   graphEdges,
   graphLayout,
+  withBefore,
+  BEFORE,
   replayPath,
   replayPosition,
   type GraphInput,
@@ -114,14 +117,17 @@ function saveZoom(projectId: string, zoom: Zoom) {
 function useGraphNodes(projectId: string): GraphInput[] | null {
   const [nodes, setNodes] = useState<GraphInput[] | null>(null);
   const finished = useRef(new Map<string, Timing>());
+  // Kept from the last read that answered, so one that fails changes nothing.
+  const imported = useRef(false);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [features, vision, attention] = await Promise.all([
+      const [features, vision, attention, project] = await Promise.all([
         listFeatures(projectId),
         getVision(projectId).catch(() => null),
         listAttention(),
+        getProject(projectId).catch(() => null),
       ]);
       const places = new Map<string, { phase: number; label: string }>();
       for (const priority of vision?.plan.priorities ?? []) {
@@ -166,7 +172,8 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
           };
         }),
       );
-      if (active) setNodes(read);
+      if (project) imported.current = !!project.imported;
+      if (active) setNodes(imported.current ? withBefore(read) : read);
     };
     const tick = () => void load().catch(() => undefined);
     tick();
@@ -192,7 +199,8 @@ function useHandovers(running: string[], edges: { from: string; to: string }[]) 
     const before = known.current;
     known.current = now;
     if (!before) return;
-    const fresh = edges.filter((e) => now.has(e.to) && !before.has(e.to));
+    // Work hands over from work, not from what the project came with.
+    const fresh = edges.filter((e) => e.from !== BEFORE && now.has(e.to) && !before.has(e.to));
     if (fresh.length === 0) return;
     const stamp = Date.now();
     const added = fresh.map((e) => ({ ...e, key: `${e.from}-${e.to}-${stamp}` }));
@@ -579,8 +587,9 @@ export function WorkGraph({
                   key={node.id}
                   data-node={node.id}
                   className={`work-graph__card work-graph__card--${node.status} ${
-                    entering.has(node.id) ? "work-graph__card--enter" : ""
-                  }`}
+                    node.root ? "work-graph__card--root" : ""
+                  } ${entering.has(node.id) ? "work-graph__card--enter" : ""}`}
+                  aria-disabled={node.root || undefined}
                   style={
                     {
                       left: x,
@@ -590,13 +599,15 @@ export function WorkGraph({
                       "--delay": `${entering.get(node.id) ?? 0}ms`,
                     } as CSSProperties
                   }
-                  onClick={() => onOpen(node.id)}
+                  onClick={() => !node.root && onOpen(node.id)}
                   title={node.title}
                 >
                   <span className="work-graph__dot" aria-hidden />
                   <span className="work-graph__title">{node.title}</span>
                   {node.label && <span className="work-graph__badge">{node.label}</span>}
-                  <span className="work-graph__state">{STATUS_TEXT[node.status]}</span>
+                  <span className="work-graph__state">
+                    {node.root ? "What the project came with" : STATUS_TEXT[node.status]}
+                  </span>
                 </button>
               ))}
             </div>

@@ -10,6 +10,9 @@ type Project struct {
 	AutonomyPolicy AutonomyPolicy
 	// App marks a project the user uses as an app (APPS_PLAN.md).
 	App bool
+	// Imported marks a project that arrived with code already written:
+	// imported, or installed from the Marketplace.
+	Imported bool
 	// AssistantMode is how the assistant works here (ADR-027); read it through
 	// Assistant, which fills in the default for an unset one. Empty is unset:
 	// the project follows its workspace's say.

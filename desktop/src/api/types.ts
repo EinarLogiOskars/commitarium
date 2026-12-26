@@ -135,6 +135,9 @@ export interface Project {
   autonomy_policy?: AutonomyPolicy;
   /** The user uses it as an app (APPS_PLAN.md). */
   app?: boolean;
+  /** It arrived with code already written: imported, or installed from the
+   * Marketplace. */
+  imported?: boolean;
   /** Absent on older coordinators: read it through assistantMode(). The
    * level that holds: its own, or its workspace's when it set none. */
   assistant_mode?: AssistantMode;

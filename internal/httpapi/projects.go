@@ -38,6 +38,8 @@ type projectResponse struct {
 	MergePolicy    project.MergePolicy    `json:"merge_policy"`
 	AutonomyPolicy project.AutonomyPolicy `json:"autonomy_policy"`
 	App            bool                   `json:"app"`
+	// Imported: the project arrived with code already written.
+	Imported bool `json:"imported,omitempty"`
 	// AssistantMode is the level of Mayka's say that holds in the project:
 	// its own, or its workspace's when it set none (W3). OwnAssistantMode is
 	// its own, null when it follows its workspace ("Same as workspace") or,
@@ -972,6 +974,7 @@ func newProjectResponse(storedProject project.Project) projectResponse {
 		MergePolicy:    storedProject.MergePolicy,
 		AutonomyPolicy: storedProject.AutonomyPolicy,
 		App:            storedProject.App,
+		Imported:       storedProject.Imported,
 		AssistantMode:  storedProject.Assistant(),
 		GroupID:        storedProject.GroupID,
 		DialogueLimits: dialogueLimitsResponse{

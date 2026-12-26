@@ -1254,6 +1254,17 @@ progress {
   border-style: dashed;
   color: var(--muted);
 }
+/* Where an imported project's work grows from: no work order, so it reads
+   as ground and opens nothing. */
+.work-graph__card.work-graph__card--root,
+.work-graph__card.work-graph__card--root:hover {
+  color: var(--muted);
+  border-color: var(--border-strong);
+  cursor: default;
+}
+.work-graph__card--root .work-graph__dot {
+  background: var(--idle);
+}
 @keyframes work-pulse {
   0%,
   100% {

@@ -227,6 +227,7 @@ func (s *Service) Import(ctx context.Context, spec ImportSpec, bundle io.Reader)
 		DialogueLimits: normalized.DialogueLimits, AgentProviders: normalized.AgentProviders,
 		AgentModels:       normalized.AgentModels,
 		ForgejoRepository: &repository, CreatedAt: s.now().UTC(),
+		Imported: true,
 	}
 	if err := s.store.Create(ctx, created); err != nil {
 		if errors.Is(err, ErrAlreadyExists) {
