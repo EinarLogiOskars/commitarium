@@ -129,6 +129,7 @@ import {
   appliedLine,
   dropRepeats,
   eventLine,
+  settledLine,
   foldQuiet,
   groupLine,
   orderLine,
@@ -1347,7 +1348,10 @@ export function ChatView({
   // let Mayka build everything, under her reply to it, while her say is Ask
   // first.
   let firstLookPending = false;
-  for (const message of conversation?.messages ?? []) {
+  const messages = conversation?.messages ?? [];
+  // Notes before Mayka's latest reply are settled: the chat has moved on.
+  const lastReply = messages.map((message) => message.role).lastIndexOf("assistant");
+  for (const [at, message] of messages.entries()) {
     if (message.role === "event" && message.text === FIRST_LOOK_NOTE) firstLookPending = true;
     if (message.role === "event") {
       if (foldedEvent(message.text, groupedTitles)) continue;
@@ -1386,7 +1390,8 @@ export function ChatView({
           ),
         });
       } else {
-        const line = eventLine(message.text);
+        const line =
+          at < lastReply ? settledLine(eventLine(message.text)) : eventLine(message.text);
         chatEntries.push({ quiet: line, node: <QuietText key={message.id} line={line} /> });
       }
     } else {
