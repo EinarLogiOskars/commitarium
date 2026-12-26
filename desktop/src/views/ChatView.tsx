@@ -569,7 +569,6 @@ export function ChatView({
     onChanged: (vision) => (vision ? showVision(vision) : setPlanned(null)),
     onError: setError,
   });
-  // Shown whatever the mode: an open plan holds her work either way.
   const planHere = inProject && planning.kind === "here";
   // The project's cards beside the chat follow a plan she opened, or built
   // on the user's spoken yes: each such step that lands reloads them.
@@ -1720,7 +1719,7 @@ export function ChatView({
           ) : (
             chatName?.(planning.chat) || "another chat"
           )}
-          . Nothing new is built from the plan until you press Build it there.
+          . It is built when you press Build it there.
         </p>
       )}
       <RunningStrip items={runningNow} />
@@ -2015,7 +2014,7 @@ function PlanBar({
   return (
     <div
       className="plan-bar"
-      title="Nothing new is built from the plan until you press Build it. Work Mayka would start on her own waits; what you ask for directly still starts."
+      title="The plan is built when you press Build it. Until then everything else works as always."
     >
       <span className="plan-bar__what">
         <strong>{round ? "Planning the next round" : "Planning"}</strong>
