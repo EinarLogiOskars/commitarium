@@ -45,7 +45,8 @@ const previewRules = `- Put two compose files at the repository root. compose.ya
 - Publish the port the user opens in a browser, and name it at the top level of the compose file:
   x-commitarium-preview:
     service: <the service the user opens>
-    port: <its container port>`
+    port: <its container port>
+  A project with no page of its own, only an API that other projects call, names the service and port they call there, in compose.yaml, publishes that port, and adds page: false. It is built, started and checked like any app (any HTTP answer on / counts as started), and no window opens on it.`
 
 func previewSetupDescription() string {
 	return "Add compose files that run this project: compose.yaml for the deployed production build, and compose.override.yaml for Commitarium's preview and `docker compose up` in development.\n\n" +

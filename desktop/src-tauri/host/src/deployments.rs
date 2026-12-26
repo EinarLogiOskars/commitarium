@@ -11,7 +11,7 @@
 use crate::events::Events;
 use crate::preview::{self, PreviewManager, PreviewState, PreviewStatus, PreviewTarget};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,18 @@ pub struct Deploy {
     pub commit_id: String,
     /// Seconds since the Unix epoch.
     pub deployed_at: u64,
+    /// False for an API, which has no page to open (`page: false` in its
+    /// Compose file). Kept here so the Apps page knows while it is stopped.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub page: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -156,13 +168,14 @@ impl Deployments {
                 .flatten();
             match status
                 .as_ref()
-                .map(|status| (status.state(), status.commit_id()))
+                .map(|status| (status.state(), status.commit_id(), status.page()))
             {
-                Some((PreviewState::Starting, commit)) if commit == commit_id => {}
-                Some((PreviewState::Running, commit)) if commit == commit_id => {
+                Some((PreviewState::Starting, commit, _)) if commit == commit_id => {}
+                Some((PreviewState::Running, commit, page)) if commit == commit_id => {
                     let deploy = Deploy {
                         commit_id,
                         deployed_at: now(),
+                        page,
                     };
                     if let Err(error) = self.change(&project_id, |record| record.deployed(deploy)) {
                         eprintln!("[deploy] record the deploy of {project_id}: {error}");
@@ -273,6 +286,21 @@ impl Deployments {
             .collect()
     }
 
+    /// The deployed projects that are APIs: nothing to open, so the Apps
+    /// page leaves them out.
+    pub fn apis(&self) -> BTreeSet<String> {
+        self.read()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, record)| {
+                // Stopped, its last deploy still says so.
+                let last = record.current.as_ref().or(record.history.first());
+                last.is_some_and(|deploy| !deploy.page)
+            })
+            .map(|(project_id, _)| project_id)
+            .collect()
+    }
+
     /// Starts again what was deployed, for a host that has just started.
     pub async fn restore(&self, events: Events) {
         let Ok(records) = self.read() else {
@@ -348,6 +376,7 @@ mod tests {
         Deploy {
             commit_id: commit.into(),
             deployed_at: at,
+            page: true,
         }
     }
 
@@ -384,6 +413,31 @@ mod tests {
         let records = again.read().unwrap();
         assert_eq!(records["prj_one"].current, None);
         assert_eq!(records["prj_one"].history, vec![deploy("abc", 5)]);
+    }
+
+    #[test]
+    fn a_deployed_api_is_known_while_it_is_stopped_and_an_old_record_is_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let deployments = Deployments::new(dir.path());
+        deployments
+            .change("prj_web", |record| record.deployed(deploy("abc", 5)))
+            .unwrap();
+        deployments
+            .change("prj_api", |record| {
+                record.deployed(Deploy {
+                    page: false,
+                    ..deploy("abc", 5)
+                })
+            })
+            .unwrap();
+        deployments
+            .change("prj_api", |record| record.current = None)
+            .unwrap();
+        let again = Deployments::new(dir.path());
+        assert_eq!(again.apis(), BTreeSet::from(["prj_api".to_string()]));
+        // A record written before the flag existed has a page.
+        let old: Deploy = serde_json::from_str(r#"{"commit_id":"abc","deployed_at":5}"#).unwrap();
+        assert!(old.page);
     }
 
     #[test]

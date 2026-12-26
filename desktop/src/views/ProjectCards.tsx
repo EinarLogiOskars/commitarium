@@ -40,7 +40,7 @@ import {
 } from "./projectCardData";
 import type { PageMode, PageTarget } from "./pageTarget";
 import { useModelName } from "./useModelName";
-import { PREVIEW_STATE, primaryUrl, usePreview } from "./usePreview";
+import { hasNoPage, NO_PAGE, PREVIEW_STATE, primaryUrl, usePreview } from "./usePreview";
 
 const POLL_MS = 10_000;
 
@@ -551,6 +551,9 @@ function PreviewCard({
         <p className="muted shell-card__text shell-preview__url" title={url}>
           {url}
         </p>
+      )}
+      {state === "running" && hasNoPage(preview.status) && (
+        <p className="muted shell-card__text">{NO_PAGE}</p>
       )}
       {!runnable && !active && (
         <p className="muted shell-card__text">The preview runs once the project is set up.</p>

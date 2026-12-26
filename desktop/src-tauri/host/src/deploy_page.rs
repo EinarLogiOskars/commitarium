@@ -452,6 +452,7 @@ mod tests {
         Deploy {
             commit_id: commit.into(),
             deployed_at: at,
+            page: true,
         }
     }
 

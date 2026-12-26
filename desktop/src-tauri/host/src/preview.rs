@@ -159,9 +159,17 @@ pub struct PreviewStatus {
     /// containers were created (ADR-028).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     services: Vec<ServiceEvidence>,
+    /// False for an API, whose Compose file declares `page: false`: it
+    /// runs and is called, but there is nothing to open. Known once it runs.
+    page: bool,
 }
 
 impl PreviewStatus {
+    /// Whether there is a page to open; an API has none.
+    pub(crate) fn page(&self) -> bool {
+        self.page
+    }
+
     pub(crate) fn commit_id(&self) -> &str {
         &self.commit_id
     }
@@ -501,6 +509,7 @@ impl PreviewManager {
         project_id: &str,
         generation: u64,
         urls: Vec<PreviewUrl>,
+        page: bool,
     ) -> Option<PreviewStatus> {
         let mut registry = self.inner.lock().ok()?;
         let record = registry.projects.get_mut(project_id)?;
@@ -509,6 +518,7 @@ impl PreviewManager {
         }
         record.status.state = PreviewState::Running;
         record.status.urls = urls;
+        record.status.page = page;
         Some(record.status.clone())
     }
 
@@ -755,6 +765,7 @@ pub async fn start_preview(
         urls: Vec::new(),
         error: None,
         services: Vec::new(),
+        page: true,
     };
     let generation = if deployment {
         let (generation, replaced) = owned.begin_keeping(&key, status.clone())?;
@@ -1423,7 +1434,7 @@ fn launch_preview(
         fail_preview(&events, &manager, &project_id, generation, &error, None);
         return None;
     }
-    if let Some(status) = manager.running(&project_id, generation, urls) {
+    if let Some(status) = manager.running(&project_id, generation, urls, prepared.page) {
         events.publish(STATUS_EVENT, &status);
         watch_stack(
             events,
@@ -2483,6 +2494,7 @@ mod tests {
             urls: Vec::new(),
             error: None,
             services: Vec::new(),
+            page: true,
         };
         assert!(status(PreviewState::Starting).is_up());
         assert!(status(PreviewState::Running).is_up());
@@ -2503,6 +2515,7 @@ mod tests {
             }],
             error: None,
             services: Vec::new(),
+            page: true,
         }
     }
 
@@ -2527,7 +2540,7 @@ mod tests {
             .begin(&key, deployment("aaa", PreviewState::Starting))
             .unwrap();
         assert!(manager.attach(&key, first, stack("serving")));
-        assert!(manager.running(&key, first, Vec::new()).is_some());
+        assert!(manager.running(&key, first, Vec::new(), true).is_some());
 
         // The new version does not build: the serving one is back.
         let (second, replaced) = manager
@@ -2582,7 +2595,7 @@ mod tests {
             .begin(&key, deployment("aaa", PreviewState::Starting))
             .unwrap();
         assert!(manager.attach(&key, first, stack("serving")));
-        manager.running(&key, first, Vec::new()).unwrap();
+        manager.running(&key, first, Vec::new(), true).unwrap();
         let (building, _) = manager
             .begin_keeping(&key, deployment("bbb", PreviewState::Starting))
             .unwrap();

@@ -16,7 +16,7 @@ import {
   startRealApp,
   type PreviewStatus,
 } from "../ipc";
-import { isStopped, primaryUrl } from "./usePreview";
+import { hasNoPage, isStopped, NO_PAGE, primaryUrl } from "./usePreview";
 import { AssistantDrawer, SignInNotice } from "./AssistantDrawer";
 import { RippleField } from "./RippleField";
 import { shownTheme } from "../settings/theme";
@@ -112,7 +112,9 @@ export function AppWindow({
       if (opening) return;
       try {
         const real = await readRealApp(projectId);
-        if (!live || !real.deployed || !real.address) return;
+        // An API is deployed with nothing to open: the window says so.
+        if (live && real.deployed && hasNoPage(real)) setNothingToOpen(true);
+        if (!live || !real.deployed || !real.address || hasNoPage(real)) return;
         opening = true;
         const name = (await getProject(projectId).catch(() => null))?.name ?? "";
         await openAppWindow(projectId, name);
@@ -226,6 +228,8 @@ export function AppWindow({
   // The app comes in once its page has loaded: the waiting screen fades
   // out over it, so it never blinks in, nor flashes white half-loaded.
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  // A waiting window whose app turned out to be an API.
+  const [nothingToOpen, setNothingToOpen] = useState(false);
   const [faded, setFaded] = useState<string | null>(null);
   const [showProgress, setShowProgress] = useState(false);
 
@@ -304,6 +308,8 @@ export function AppWindow({
                   : "It opens here as soon as it can be used. Mayka asks if anything needs you."}
               </p>
             </>
+          ) : waiting && nothingToOpen ? (
+            <p className="muted">{NO_PAGE}</p>
           ) : waiting ? (
             <>
               <p className="muted app-window__starting">Getting it ready to go live…</p>
@@ -349,6 +355,8 @@ export function AppWindow({
                 </button>
               </div>
             </>
+          ) : status?.state === "running" && hasNoPage(status) ? (
+            <p className="muted">{NO_PAGE}</p>
           ) : (
             <p className="muted app-window__starting">Starting {name}…</p>
           )}
