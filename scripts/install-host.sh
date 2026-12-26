@@ -142,7 +142,7 @@ UNIT_FILE
 }
 
 stack_is_ready() {
-  curl -fs -o /dev/null http://127.0.0.1:47080/health || return 1
+  curl -fs -o /dev/null http://127.0.0.1:28080/health || return 1
   running=$("$BINARY" status --data-dir "$DATA_DIR" 2>/dev/null | grep -c '"state": "running"') || return 1
   [ "$running" -ge 3 ]
 }

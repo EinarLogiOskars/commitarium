@@ -82,19 +82,6 @@ function statusOf(feature: Feature, signals: WorkSignals): GraphStatus {
   return dot;
 }
 
-/** A card's label: its place in the plan (P3.2); else "Manual" for the
- * user's own work order, and "Extra" for one Mayka added outside a plan
- * that has work in it. */
-export function orderLabel(
-  place: string | undefined,
-  createdBy: Feature["created_by"],
-  planned: boolean,
-): string | undefined {
-  if (place) return place;
-  if (createdBy === "user") return "Manual";
-  return createdBy === "assistant" && planned ? "Extra" : undefined;
-}
-
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Whether this is the project's first time in the graph, which then it isn't. */
@@ -176,7 +163,9 @@ function useGraphNodes(projectId: string): GraphInput[] | null {
             // A paused or reopened run has ended, but the work hasn't.
             end: feature.state === "completed" ? timing?.end : undefined,
             phase: places.get(feature.id)?.phase,
-            label: orderLabel(places.get(feature.id)?.label, feature.created_by, places.size > 0),
+            label:
+              places.get(feature.id)?.label ??
+              (feature.created_by === "user" ? "Manual" : undefined),
             // Work in another project has no node here.
             after: feature.queued_project ? undefined : feature.queued_after,
             buildsOn: feature.builds_on,

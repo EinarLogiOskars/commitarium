@@ -14,7 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-const COORDINATOR_BASE: &str = "http://127.0.0.1:47080";
+const COORDINATOR_BASE: &str = "http://127.0.0.1:28080";
 const IMPORT_AUTHOR: &str = "Commitarium Import";
 const IMPORT_EMAIL: &str = "import@commitarium.local";
 // Rough estimate only (the real import honors .gitignore); skip obvious noise.

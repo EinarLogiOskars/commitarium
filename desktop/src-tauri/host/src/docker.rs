@@ -872,8 +872,8 @@ fn start_core_services(force_recreate: bool) -> Result<(), String> {
 }
 
 /// The port Docker could not take on this computer, from its error:
-/// "Bind for 127.0.0.1:47080 failed: port is already allocated", or
-/// "listen tcp4 127.0.0.1:47080: bind: address already in use".
+/// "Bind for 127.0.0.1:28080 failed: port is already allocated", or
+/// "listen tcp4 127.0.0.1:28080: bind: address already in use".
 fn taken_port(error: &str) -> Option<u16> {
     if !error.contains("port is already allocated") && !error.contains("address already in use") {
         return None;
@@ -908,7 +908,7 @@ fn port_taken_message(port: u16, holder: Option<&str>) -> String {
         None => "another program".to_string(),
     };
     format!(
-        "Commitarium could not start: port {port} on this computer is used by {who}. \
+        "Commitarium could not start: port {port} is used by {who}. \
          Stop it, then try again."
     )
 }
@@ -1087,9 +1087,9 @@ mod tests {
     #[test]
     fn a_taken_port_is_said_in_plain_words() {
         let allocated = "Error response from daemon: driver failed programming external \
-            connectivity on endpoint commitarium-coordinator-1: Bind for 127.0.0.1:47080 failed: \
+            connectivity on endpoint commitarium-coordinator-1: Bind for 127.0.0.1:28080 failed: \
             port is already allocated";
-        assert_eq!(taken_port(allocated), Some(47080));
+        assert_eq!(taken_port(allocated), Some(28080));
         let in_use = "Error response from daemon: ports are not available: exposing port TCP \
             127.0.0.1:3001 -> 0.0.0.0:0: listen tcp4 127.0.0.1:3001: bind: address already in use";
         assert_eq!(taken_port(in_use), Some(3001));
@@ -1098,13 +1098,13 @@ mod tests {
             None
         );
         assert_eq!(
-            port_taken_message(47080, Some("jitr-be")),
-            "Commitarium could not start: port 47080 on this computer is used by the Docker \
+            port_taken_message(28080, Some("jitr-be")),
+            "Commitarium could not start: port 28080 is used by the Docker \
              container \"jitr-be\". Stop it, then try again."
         );
         assert_eq!(
             port_taken_message(3001, None),
-            "Commitarium could not start: port 3001 on this computer is used by another \
+            "Commitarium could not start: port 3001 is used by another \
              program. Stop it, then try again."
         );
     }

@@ -10,7 +10,7 @@ import { connectedServer, TAILSCALE_HINT, throughTailscale } from "../connection
 // The coordinator listens here under Compose. Loopback only, by design. In
 // remote mode this is the app's bridge, also on loopback (ADR-040). Both want
 // the token below (COORDINATOR_ACCESS_PLAN.md).
-export let COORDINATOR_BASE = "http://127.0.0.1:47080";
+export let COORDINATOR_BASE = "http://127.0.0.1:28080";
 let coordinatorToken: string | null = null;
 
 /** Points every coordinator call at the bridge to a paired server. */

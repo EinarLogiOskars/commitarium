@@ -318,7 +318,7 @@ it can create the private local credentials, then run from the repository root:
 
 ```sh
 docker compose up --build -d
-curl http://127.0.0.1:47080/health
+curl http://127.0.0.1:28080/health
 ```
 
 ## Development checks

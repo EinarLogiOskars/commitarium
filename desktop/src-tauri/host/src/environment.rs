@@ -173,7 +173,7 @@ struct ValidationCompletion<'a> {
 }
 
 pub fn coordinator_url(path: &str) -> String {
-    let port = std::env::var("COMMITARIUM_COORDINATOR_PORT").unwrap_or_else(|_| "47080".into());
+    let port = std::env::var("COMMITARIUM_COORDINATOR_PORT").unwrap_or_else(|_| "28080".into());
     format!("http://127.0.0.1:{port}{path}")
 }
 

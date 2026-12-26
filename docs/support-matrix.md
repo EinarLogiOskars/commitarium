@@ -69,7 +69,7 @@ The stack binds to loopback only:
 
 | Port | Service |
 | --- | --- |
-| 47080 | Coordinator HTTP API (`COMMITARIUM_COORDINATOR_PORT`) |
+| 28080 | Coordinator HTTP API (`COMMITARIUM_COORDINATOR_PORT`) |
 | 3001 | Forgejo web interface (`COMMITARIUM_FORGEJO_PORT`) |
 
 Neither is reachable from outside the machine. See
