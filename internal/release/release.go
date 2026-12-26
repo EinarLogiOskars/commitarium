@@ -155,10 +155,9 @@ func (service *Service) Status(ctx context.Context, projectID string) (Status, e
 }
 
 // Source answers the marketplace app the project was released as, empty for
-// a project never released from this Commitarium.
+// a project never released from this Commitarium. It does not wait for a
+// release under way: the record is replaced whole, by a rename.
 func (service *Service) Source(projectID string) (owner, name string) {
-	service.mu.Lock()
-	defer service.mu.Unlock()
 	saved, err := service.read(projectID)
 	if err != nil {
 		return "", ""

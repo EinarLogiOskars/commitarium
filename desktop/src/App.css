@@ -6562,8 +6562,7 @@ select:focus {
 .market__tile {
   cursor: default;
 }
-.market__tile > button,
-.market__mark {
+.market__tile > button {
   margin-top: auto;
 }
 
