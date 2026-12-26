@@ -320,7 +320,8 @@ export function DevShell({
     renaming !== null ||
     deleting !== null ||
     deletingGroup !== null ||
-    deletingProject !== null;
+    deletingProject !== null ||
+    showArchived;
   const opened = useRef(dialogOpen);
   useEffect(() => {
     const was = opened.current;
@@ -911,12 +912,19 @@ export function DevShell({
   };
   // Archived, a chat is hidden, not gone: no question asked, and it comes
   // back from the Archived list.
+  // Not while it works or waits for the user: that would go out of sight.
   const archive = async (chat: ChatSummary) => {
+    const unsettled =
+      "This chat is still working or waits for you. Archive it once that is settled.";
+    if (activityOf(chat) !== "idle") {
+      setError(unsettled);
+      return;
+    }
     try {
       await archiveChat(chat.scope, chat.id);
       leftTheList(chat);
     } catch (e) {
-      setError(describe(e));
+      setError(e instanceof ApiError && e.status === 409 ? unsettled : describe(e));
     }
   };
   const remove = async () => {
@@ -1692,6 +1700,7 @@ export function DevShell({
           onRestored={(chat) => {
             setShowArchived(false);
             void loadChats();
+            expand(chat.scope);
             select({ scope: chat.scope, chat: chat.id });
           }}
           onClose={() => setShowArchived(false)}

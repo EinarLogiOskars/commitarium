@@ -9,6 +9,9 @@ export interface ChatPlace {
   name: string;
 }
 
+// A scope's first chat is "main" in every scope, so a chat is told by both.
+const keyOf = (chat: ChatSummary) => `${chat.scope}/${chat.id}`;
+
 /** The archived chats among every place's chats, the latest used first. */
 export function archivedOf(lists: ChatSummary[][]): ChatSummary[] {
   return lists
@@ -50,11 +53,11 @@ export function ArchivedChats({
   }, [load]);
 
   const act = async (chat: ChatSummary, what: () => Promise<unknown>, then?: () => void) => {
-    setBusy(chat.id);
+    setBusy(keyOf(chat));
     setError(null);
     try {
       await what();
-      setChats((current) => current?.filter((c) => c.id !== chat.id) ?? null);
+      setChats((current) => current?.filter((c) => keyOf(c) !== keyOf(chat)) ?? null);
       then?.();
     } catch (e) {
       setError(
@@ -84,7 +87,7 @@ export function ArchivedChats({
         {error && <p className="chat-view__error">{error}</p>}
         <ul className="archived__list">
           {chats?.map((chat) => (
-            <li key={`${chat.scope}/${chat.id}`} className="archived__row">
+            <li key={keyOf(chat)} className="archived__row">
               <div className="archived__text">
                 <span className="archived__title">{chat.title || "New chat"}</span>
                 <span className="muted archived__place">
@@ -107,7 +110,7 @@ export function ArchivedChats({
                 >
                   Restore
                 </button>
-                {confirming === chat.id ? (
+                {confirming === keyOf(chat) ? (
                   <button
                     className="danger"
                     disabled={busy !== null}
@@ -119,7 +122,7 @@ export function ArchivedChats({
                   <button
                     className="ghost"
                     disabled={busy !== null}
-                    onClick={() => setConfirming(chat.id)}
+                    onClick={() => setConfirming(keyOf(chat))}
                   >
                     Delete
                   </button>
