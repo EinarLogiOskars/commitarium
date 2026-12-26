@@ -9079,6 +9079,8 @@ button.shell-agent:hover {
 /* A card the chat has moved past, kept above the message box while it waits. */
 .chat-pin {
   flex: none;
+  max-height: 40vh;
+  overflow-y: auto;
   margin: 8px 0 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-m);

@@ -115,7 +115,7 @@ Cut: "Next video: planning a bigger change with Mayka."
 
 Opens with: "For something bigger than a tweak, think it through first."
 
-1. In the plant app's chat, switch on plan mode (`/plan`): "Let me share
+1. In the plant app's chat, ask for a plan: "Plan this with me: let me share
    plants with my partner, so we both see what needs water."
 2. Mayka asks what she needs, then writes a plan in commit-sized slices.
 3. Build it: autopilot starts the slices; two run side by side.

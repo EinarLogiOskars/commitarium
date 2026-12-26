@@ -260,7 +260,7 @@ export function ChatView({
   onOpenChat?: (chat: string) => void;
   /** Another chat's title, by its ID. */
   chatName?: (chat: string) => string | undefined;
-  /** The project's name, the goal of a plan picked up again here. */
+  /** The project's name. */
   projectName?: string;
   /** While a screenshot is taken, so the drawer's button hides too. */
   onCapturingChange?: (capturing: boolean) => void;
@@ -569,15 +569,24 @@ export function ChatView({
     onChanged: (vision) => (vision ? showVision(vision) : setPlanned(null)),
     onError: setError,
   });
-  const planHere = inProject && developerModeOn() && planning.kind === "here";
-  // The project's cards beside the chat follow a plan she opened or built.
-  const planKind = planning.kind;
-  const planKindSeen = useRef(planKind);
+  // Shown whatever the mode: an open plan holds her work either way.
+  const planHere = inProject && planning.kind === "here";
+  // The project's cards beside the chat follow a plan she opened, or built
+  // on the user's spoken yes: each such step that lands reloads them.
+  const planSteps = (conversation?.actions ?? []).filter(
+    (action) =>
+      (action.type === "start_planning" || action.type === "build_plan") &&
+      action.status === "applied",
+  ).length;
+  const planStepsSeen = useRef<{ chat: string; steps: number } | null>(null);
   useEffect(() => {
-    if (planKindSeen.current === planKind) return;
-    planKindSeen.current = planKind;
-    window.dispatchEvent(new Event(WORK_CHANGED));
-  }, [planKind]);
+    if (!conversation) return;
+    const seen = planStepsSeen.current;
+    planStepsSeen.current = { chat: targetKey, steps: planSteps };
+    if (seen && seen.chat === targetKey && planSteps > seen.steps) {
+      window.dispatchEvent(new Event(WORK_CHANGED));
+    }
+  }, [conversation, targetKey, planSteps]);
 
   useEffect(() => {
     const reload = () => void load();
@@ -1318,24 +1327,29 @@ export function ChatView({
       (action) => !action.queued && !asLine(action) && !held.has(action.id),
     ),
   );
-  const showCard = (id: string) =>
-    chatRef.current
-      ?.querySelector(`[data-message="${CSS.escape(id)}"]`)
-      ?.scrollIntoView({ block: "start", behavior: "smooth" });
+  const showCard = (id: string) => {
+    const card = chatRef.current?.querySelector(`[data-action="${CSS.escape(id)}"]`);
+    if (!card) return;
+    // Leaves the end of the chat, so new lines do not pull it back.
+    pinned.current = false;
+    (card.firstElementChild ?? card).scrollIntoView({ block: "center", behavior: "smooth" });
+  };
   // A card for what is not a quiet line: an action card.
   const renderAction = (action: AssistantAction) => (
-    <ActionCard
-      key={action.id}
-      scope={target}
-      action={action}
-      onChanged={setConversation}
-      onMoved={onMoved}
-      onOpenOrder={onOpenOrder}
-      visionLabel={visionItems.get(action.vision_item_id)}
-      project={projectOf(action)}
-      plain={buildsEverything}
-      held={held.get(action.id)}
-    />
+    // Named for "Show in the chat"; it adds no box of its own.
+    <div key={action.id} data-action={action.id} style={{ display: "contents" }}>
+      <ActionCard
+        scope={target}
+        action={action}
+        onChanged={setConversation}
+        onMoved={onMoved}
+        onOpenOrder={onOpenOrder}
+        visionLabel={visionItems.get(action.vision_item_id)}
+        project={projectOf(action)}
+        plain={buildsEverything}
+        held={held.get(action.id)}
+      />
+    </div>
   );
 
   // The chat's rows in order: messages and cards as they are, and the quiet
@@ -1725,11 +1739,13 @@ export function ChatView({
         <div className="chat-pin">
           <p className="chat-pin__head muted note">
             {pinnedHere.count > 1 ? `Waits for you · 1 of ${pinnedHere.count}` : "Waits for you"}
-            <button className="linkish" onClick={() => showCard(pinnedHere.action.message_id)}>
+            <button className="linkish" onClick={() => showCard(pinnedHere.action.id)}>
               Show in the chat
             </button>
           </p>
+          {/* As in the chat, so nothing it lets the user choose is left out. */}
           <ActionCard
+            key={pinnedHere.action.id}
             scope={target}
             action={pinnedHere.action}
             onChanged={setConversation}
@@ -1737,7 +1753,7 @@ export function ChatView({
             onOpenOrder={onOpenOrder}
             visionLabel={visionItems.get(pinnedHere.action.vision_item_id)}
             project={projectOf(pinnedHere.action)}
-            plain
+            plain={buildsEverything}
           />
         </div>
       )}
