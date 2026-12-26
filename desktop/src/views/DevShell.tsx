@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { usePhone } from "../usePhone";
 import { useEdgeSwipe, useSwipeToClose } from "../swipe";
 import {
+  archiveChat,
   createChat,
   deleteChat,
   getConversation,
@@ -65,6 +66,7 @@ import { BrandMark } from "./BrandMark";
 import { ContextMenu, type MenuAt } from "./ContextMenu";
 import { useRowMenu } from "./useRowMenu";
 import { deleteProject } from "../ipc";
+import { ArchivedChats } from "./ArchivedChats";
 import { Overlay } from "./Overlay";
 import { WorkspaceCard, WorkspaceSettings } from "./WorkspaceViews";
 
@@ -233,6 +235,7 @@ export function DevShell({
     }
   });
   const [searching, setSearching] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [query, setQuery] = useState("");
   const cardRail = useRail(CARDS_HIDDEN_KEY, CARDS_FOLD_BELOW);
   // While a file is open beside the chat the cards fold, unless the user
@@ -700,6 +703,7 @@ export function DevShell({
     ...(chat.scope === TOP
       ? [{ label: "Make it a project", onSelect: () => void makeProject(chat.id) }]
       : []),
+    { label: "Archive", onSelect: () => void archive(chat) },
     {
       label: "Delete",
       danger: true,
@@ -891,8 +895,30 @@ export function DevShell({
       setDialogBusy(false);
     }
   };
-  // A deleted chat that was on screen gives way to its project's most recent
-  // other chat, or, with none left, to a new one, written once it is used.
+  // A chat that leaves the list while on screen gives way to its project's
+  // most recent other chat, or, with none left, to a new one, written once
+  // it is used.
+  const leftTheList = (gone: ChatSummary) => {
+    if (selection.scope === gone.scope && currentChat === gone.id) {
+      const next = (chats[gone.scope] ?? []).find((c) => c.id !== gone.id);
+      select(next ? { scope: gone.scope, chat: next.id } : { scope: gone.scope });
+    }
+    setChats((current) => ({
+      ...current,
+      [gone.scope]: (current[gone.scope] ?? []).filter((c) => c.id !== gone.id),
+    }));
+    void loadChats();
+  };
+  // Archived, a chat is hidden, not gone: no question asked, and it comes
+  // back from the Archived list.
+  const archive = async (chat: ChatSummary) => {
+    try {
+      await archiveChat(chat.scope, chat.id);
+      leftTheList(chat);
+    } catch (e) {
+      setError(describe(e));
+    }
+  };
   const remove = async () => {
     if (!deleting) return;
     const gone = deleting;
@@ -901,15 +927,7 @@ export function DevShell({
     try {
       await deleteChat(gone.scope, gone.id);
       setDeleting(null);
-      if (selection.scope === gone.scope && currentChat === gone.id) {
-        const next = (chats[gone.scope] ?? []).find((c) => c.id !== gone.id);
-        select(next ? { scope: gone.scope, chat: next.id } : { scope: gone.scope });
-      }
-      setChats((current) => ({
-        ...current,
-        [gone.scope]: (current[gone.scope] ?? []).filter((c) => c.id !== gone.id),
-      }));
-      void loadChats();
+      leftTheList(gone);
     } catch (e) {
       setDialogError(
         e instanceof ApiError && e.status === 409
@@ -1326,6 +1344,10 @@ export function DevShell({
           Search
         </button>
       )}
+      <button className="chat-side__item" onClick={() => setShowArchived(true)}>
+        <ArchiveIcon />
+        Archived
+      </button>
 
       {/* Projects and chats scroll; New chat above and the app's own
             controls below stay put. */}
@@ -1660,6 +1682,21 @@ export function DevShell({
           </form>
         </Overlay>
       )}
+      {showArchived && (
+        <ArchivedChats
+          places={[
+            { scope: TOP, name: "" },
+            ...(projects ?? []).map((p) => ({ scope: p.id, name: p.name })),
+            ...(groups ?? []).map((g) => ({ scope: g.id, name: g.name })),
+          ]}
+          onRestored={(chat) => {
+            setShowArchived(false);
+            void loadChats();
+            select({ scope: chat.scope, chat: chat.id });
+          }}
+          onClose={() => setShowArchived(false)}
+        />
+      )}
       {deleting && (
         <Overlay title="Delete chat?" onClose={() => !dialogBusy && setDeleting(null)}>
           <div className="chat-dialog">
@@ -1894,6 +1931,21 @@ function WorkspaceIcon() {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"
+      />
+    </svg>
+  );
+}
+
+function ArchiveIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+      <path
+        d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9h3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
     </svg>
   );

@@ -17,6 +17,7 @@ type chatManager interface {
 	CreateChat(ctx context.Context, scope, title string) (conversations.Conversation, error)
 	RenameChat(ctx context.Context, scope, chat, title string) (conversations.Chat, error)
 	ArchiveChat(ctx context.Context, scope, chat string) (conversations.Chat, error)
+	RestoreChat(ctx context.Context, scope, chat string) (conversations.Chat, error)
 	DeleteChat(ctx context.Context, scope, chat string) error
 	SearchChats(ctx context.Context, query string) ([]conversations.ChatMatch, error)
 }
@@ -32,6 +33,7 @@ func (api *API) registerChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+chat, api.renameChatHandler)
 	mux.HandleFunc("DELETE "+chat, api.deleteChatHandler)
 	mux.HandleFunc("POST "+chat+"/archive", api.archiveChatHandler)
+	mux.HandleFunc("POST "+chat+"/restore", api.restoreChatHandler)
 	mux.HandleFunc("POST "+chat+"/messages", inChat(api.sendConversationHandler))
 	mux.HandleFunc("POST "+chat+"/retry", inChat(api.retryConversationTurnHandler))
 	mux.HandleFunc("POST "+chat+"/messages/{messageID}/questions/{questionID}/answer", inChat(api.answerQuestionHandler))
@@ -157,6 +159,20 @@ func (api *API) archiveChatHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, archived, "assistant chat")
+}
+
+// restoreChatHandler puts an archived chat back on its scope's list.
+func (api *API) restoreChatHandler(w http.ResponseWriter, r *http.Request) {
+	manager, ok := api.chats(w)
+	if !ok {
+		return
+	}
+	restored, err := manager.RestoreChat(r.Context(), r.PathValue("scope"), r.PathValue("chat"))
+	if err != nil {
+		writeConversationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, restored, "assistant chat")
 }
 
 // questionAnswerer answers the assistant's question cards (ADR-039).
