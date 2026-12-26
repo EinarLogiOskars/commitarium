@@ -254,6 +254,7 @@ export function WorkGraph({
     return delays;
   }, [columns, entering]);
   const placed = useMemo(() => new Map(layout.nodes.map((p) => [p.node.id, p])), [layout]);
+  const beforeSlot = placed.get(BEFORE);
   const running = useMemo(
     () => (nodes ?? []).filter((n) => n.status === "running").map((n) => n.id),
     [nodes],
@@ -538,6 +539,22 @@ export function WorkGraph({
             ))}
             <div className="work-graph__rows" style={{ width: layout.width }}>
               <svg width={layout.width} height={layout.height} aria-hidden>
+                {beforeSlot && (
+                  // The lines out of the words fade in on their way up.
+                  <defs>
+                    <linearGradient
+                      id="work-graph-before"
+                      gradientUnits="userSpaceOnUse"
+                      x1={0}
+                      x2={0}
+                      y1={beforeSlot.y}
+                      y2={beforeSlot.y - layout.gapY / 2}
+                    >
+                      <stop offset="0" className="work-graph__fade-from" />
+                      <stop offset="1" className="work-graph__fade-to" />
+                    </linearGradient>
+                  </defs>
+                )}
                 {edges.map((edge) => {
                   const from = placed.get(edge.from);
                   const to = placed.get(edge.to);
@@ -550,14 +567,24 @@ export function WorkGraph({
                       className={`work-graph__edge ${
                         edge.waits ? "work-graph__edge--waits" : ""
                       } ${delay === undefined || edge.waits ? "" : "work-graph__draw"}`}
-                      style={{ "--delay": `${delay ?? 0}ms` } as CSSProperties}
+                      style={
+                        {
+                          "--delay": `${delay ?? 0}ms`,
+                          // Here, not in the stylesheet: a built app's
+                          // stylesheet is a file of its own, and a fragment
+                          // there may not find this document's gradient.
+                          ...(edge.from === BEFORE
+                            ? { stroke: "url(#work-graph-before) var(--border-strong)" }
+                            : {}),
+                        } as CSSProperties
+                      }
                       d={edgePath(from, to, layout, edge.waits)}
                     />
                   );
                 })}
                 {layout.nodes.flatMap((card) => {
                   const delay = entering.get(card.node.id);
-                  if (delay === undefined) return [];
+                  if (delay === undefined || card.node.root) return [];
                   return cardOutline(card, layout).map((d, side) => (
                     <path
                       key={`${card.node.id}-${side}`}
@@ -582,34 +609,43 @@ export function WorkGraph({
                   );
                 })}
               </svg>
-              {layout.nodes.map(({ node, x, y }) => (
-                <button
-                  key={node.id}
-                  data-node={node.id}
-                  className={`work-graph__card work-graph__card--${node.status} ${
-                    node.root ? "work-graph__card--root" : ""
-                  } ${entering.has(node.id) ? "work-graph__card--enter" : ""}`}
-                  aria-disabled={node.root || undefined}
-                  style={
-                    {
-                      left: x,
-                      top: y,
-                      width: layout.cardWidth,
-                      height: layout.cardHeight,
-                      "--delay": `${entering.get(node.id) ?? 0}ms`,
-                    } as CSSProperties
-                  }
-                  onClick={() => !node.root && onOpen(node.id)}
-                  title={node.title}
-                >
-                  <span className="work-graph__dot" aria-hidden />
-                  <span className="work-graph__title">{node.title}</span>
-                  {node.label && <span className="work-graph__badge">{node.label}</span>}
-                  <span className="work-graph__state">
-                    {node.root ? "What the project came with" : STATUS_TEXT[node.status]}
-                  </span>
-                </button>
-              ))}
+              {layout.nodes.map(({ node, x, y }) =>
+                node.root ? (
+                  // What an imported project came with: no card, only words
+                  // the first work grows out of.
+                  <p
+                    key={node.id}
+                    className="work-graph__before"
+                    style={{ left: x, top: y, width: layout.cardWidth, height: layout.cardHeight }}
+                  >
+                    Work prior to Commitarium
+                  </p>
+                ) : (
+                  <button
+                    key={node.id}
+                    data-node={node.id}
+                    className={`work-graph__card work-graph__card--${node.status} ${
+                      entering.has(node.id) ? "work-graph__card--enter" : ""
+                    }`}
+                    style={
+                      {
+                        left: x,
+                        top: y,
+                        width: layout.cardWidth,
+                        height: layout.cardHeight,
+                        "--delay": `${entering.get(node.id) ?? 0}ms`,
+                      } as CSSProperties
+                    }
+                    onClick={() => onOpen(node.id)}
+                    title={node.title}
+                  >
+                    <span className="work-graph__dot" aria-hidden />
+                    <span className="work-graph__title">{node.title}</span>
+                    {node.label && <span className="work-graph__badge">{node.label}</span>}
+                    <span className="work-graph__state">{STATUS_TEXT[node.status]}</span>
+                  </button>
+                ),
+              )}
             </div>
           </div>
         </div>
