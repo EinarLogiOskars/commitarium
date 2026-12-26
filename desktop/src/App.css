@@ -1270,9 +1270,6 @@ progress {
 .work-graph__canvas--25 .work-graph__before {
   font-size: var(--text-xs);
 }
-.work-graph__edge--before {
-  stroke: url(#work-graph-before);
-}
 .work-graph__fade-from {
   stop-color: var(--border-strong);
   stop-opacity: 0;

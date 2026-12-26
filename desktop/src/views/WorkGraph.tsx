@@ -254,7 +254,7 @@ export function WorkGraph({
     return delays;
   }, [columns, entering]);
   const placed = useMemo(() => new Map(layout.nodes.map((p) => [p.node.id, p])), [layout]);
-  const before = placed.get(BEFORE);
+  const beforeSlot = placed.get(BEFORE);
   const running = useMemo(
     () => (nodes ?? []).filter((n) => n.status === "running").map((n) => n.id),
     [nodes],
@@ -539,7 +539,7 @@ export function WorkGraph({
             ))}
             <div className="work-graph__rows" style={{ width: layout.width }}>
               <svg width={layout.width} height={layout.height} aria-hidden>
-                {before && (
+                {beforeSlot && (
                   // The lines out of the words fade in on their way up.
                   <defs>
                     <linearGradient
@@ -547,8 +547,8 @@ export function WorkGraph({
                       gradientUnits="userSpaceOnUse"
                       x1={0}
                       x2={0}
-                      y1={before.y}
-                      y2={before.y - layout.gapY / 2}
+                      y1={beforeSlot.y}
+                      y2={beforeSlot.y - layout.gapY / 2}
                     >
                       <stop offset="0" className="work-graph__fade-from" />
                       <stop offset="1" className="work-graph__fade-to" />
@@ -566,8 +566,18 @@ export function WorkGraph({
                       pathLength={delay === undefined || edge.waits ? undefined : 1}
                       className={`work-graph__edge ${
                         edge.waits ? "work-graph__edge--waits" : ""
-                      } ${edge.from === BEFORE ? "work-graph__edge--before" : ""} ${delay === undefined || edge.waits ? "" : "work-graph__draw"}`}
-                      style={{ "--delay": `${delay ?? 0}ms` } as CSSProperties}
+                      } ${delay === undefined || edge.waits ? "" : "work-graph__draw"}`}
+                      style={
+                        {
+                          "--delay": `${delay ?? 0}ms`,
+                          // Here, not in the stylesheet: a built app's
+                          // stylesheet is a file of its own, and a fragment
+                          // there may not find this document's gradient.
+                          ...(edge.from === BEFORE
+                            ? { stroke: "url(#work-graph-before) var(--border-strong)" }
+                            : {}),
+                        } as CSSProperties
+                      }
                       d={edgePath(from, to, layout, edge.waits)}
                     />
                   );
