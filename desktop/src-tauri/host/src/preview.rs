@@ -2226,7 +2226,7 @@ pub(crate) async fn coordinator_json<T: for<'de> Deserialize<'de>>(
 }
 
 pub(crate) fn coordinator_url(path: &str) -> String {
-    let port = std::env::var("COMMITARIUM_COORDINATOR_PORT").unwrap_or_else(|_| "8080".into());
+    let port = std::env::var("COMMITARIUM_COORDINATOR_PORT").unwrap_or_else(|_| "28080".into());
     format!("http://127.0.0.1:{port}{path}")
 }
 

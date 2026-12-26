@@ -18,7 +18,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
-const COORDINATOR_BASE: &str = "http://127.0.0.1:8080";
+const COORDINATOR_BASE: &str = "http://127.0.0.1:28080";
 const FORGEJO_BASE: &str = "http://127.0.0.1:3001";
 const RECEIPTS_FILE: &str = "handoff-receipts.json";
 static HANDOFF_LOCK: Mutex<()> = Mutex::new(());
