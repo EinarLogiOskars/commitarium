@@ -94,6 +94,13 @@ export function eventLine(text: string): QuietLine {
   return { tone: "info", kind: "note", count: 1, text };
 }
 
+/** A note the chat has moved on from: Mayka has replied since. What it asked
+ * for or said went wrong is no longer news, so it loses its colour and folds
+ * with the routine lines; what still needs the user shows on the work itself. */
+export function settledLine(line: QuietLine): QuietLine {
+  return line.tone === "needs" || line.tone === "failed" ? { ...line, tone: "info" } : line;
+}
+
 /** What Mayka set going, said in a line (without its glyph). */
 export function appliedLine(
   action: AssistantAction,

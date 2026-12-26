@@ -129,6 +129,7 @@ import {
   appliedLine,
   dropRepeats,
   eventLine,
+  settledLine,
   foldQuiet,
   groupLine,
   orderLine,
@@ -1347,8 +1348,15 @@ export function ChatView({
   // let Mayka build everything, under her reply to it, while her say is Ask
   // first.
   let firstLookPending = false;
-  for (const message of conversation?.messages ?? []) {
+  const messages = conversation?.messages ?? [];
+  // Notes two of Mayka's replies back are settled: the chat has moved on.
+  // Two, not one: a note that lands while she writes a reply sits before
+  // that reply, which never heard it; the next one has.
+  const replies = messages.flatMap((message, at) => (message.role === "assistant" ? [at] : []));
+  const settledBefore = replies.length > 1 ? replies[replies.length - 2] : -1;
+  for (const [at, message] of messages.entries()) {
     if (message.role === "event" && message.text === FIRST_LOOK_NOTE) firstLookPending = true;
+    const settle = (line: QuietLine) => (at < settledBefore ? settledLine(line) : line);
     if (message.role === "event") {
       if (foldedEvent(message.text, groupedTitles)) continue;
       if (conversation?.failure?.message_id === message.id) {
@@ -1375,7 +1383,7 @@ export function ChatView({
         chatEntries.push({
           block: (
             <div key={message.id}>
-              <QuietText line={eventLine(message.text)} />
+              <QuietText line={settle(eventLine(message.text))} />
               <OutputChips
                 owner={scope}
                 names={message.outputs}
@@ -1386,7 +1394,7 @@ export function ChatView({
           ),
         });
       } else {
-        const line = eventLine(message.text);
+        const line = settle(eventLine(message.text));
         chatEntries.push({ quiet: line, node: <QuietText key={message.id} line={line} /> });
       }
     } else {

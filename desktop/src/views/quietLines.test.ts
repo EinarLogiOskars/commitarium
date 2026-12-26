@@ -5,6 +5,7 @@ import {
   appliedLine,
   dropRepeats,
   eventLine,
+  settledLine,
   foldQuiet,
   groupLine,
   orderLine,
@@ -307,5 +308,24 @@ describe("a helper's question", () => {
   it("is counted in a folded run's summary", () => {
     const ask = eventLine("The stack designer asks: Postgres or SQLite?");
     expect(runSummary([ask, ask])).toBe("Helpers asked Mayka 2 things");
+  });
+});
+
+describe("settledLine", () => {
+  it("takes the colour off a note the chat has moved on from, so it folds", () => {
+    const failed = eventLine("The run for “Add search” failed.");
+    const needs = eventLine("“Add search” needs you: approve the merge.");
+    expect(failed.tone).toBe("failed");
+    expect(needs.tone).toBe("needs");
+    for (const line of [failed, needs]) {
+      expect(staysInView(line)).toBe(true);
+      expect(settledLine(line)).toEqual({ ...line, tone: "info" });
+      expect(staysInView(settledLine(line))).toBe(false);
+    }
+  });
+
+  it("leaves routine lines as they are", () => {
+    const merged = eventLine("“Add search” merged.");
+    expect(settledLine(merged)).toBe(merged);
   });
 });
