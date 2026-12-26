@@ -363,8 +363,9 @@ func TestOpeningAPlanHoldsThatReplysWork(t *testing.T) {
 	worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
 		Summary: "Planning it first.", AssistantTurn: &featureartifact.AssistantTurn{
 			Actions: []featureartifact.AssistantAction{
-				{Type: featureartifact.AssistantStartPlanning, Reason: "Several screens and an outside service"},
+				// Listed before the plan: it is held all the same.
 				{Type: featureartifact.AssistantCreateWorkOrder, Title: "Build the dashboard", Description: "All of it.", Take: true},
+				{Type: featureartifact.AssistantStartPlanning, Reason: "Several screens and an outside service"},
 			}}})
 	conversation, err := service.Get(ctx, "prj_test")
 	if err != nil {
