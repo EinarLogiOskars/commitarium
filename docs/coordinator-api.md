@@ -3826,9 +3826,11 @@ Present when `COMMITARIUM_MARKETPLACE_URL` is set (MARKETPLACE_PLAN.md).
 ### Browsing and installing apps
 
 - `GET /api/v1/marketplace/apps` answers `{"apps": [{"owner", "name", "title",
-  "version", "stars", "updated_at", "yours", "installed_project_id",
-  "installed_version"}]}`: released apps (the `commitarium-app` topic with a
-  `vN` tag). `401 marketplace_not_signed_in` when signed out.
+  "version", "stars", "updated_at", "yours", "yours_project_id",
+  "installed_project_id", "installed_version"}]}`: released apps (the
+  `commitarium-app` topic with a `vN` tag). `yours` is an app released from
+  a project of this Commitarium, named by `yours_project_id`; the account's
+  own app released elsewhere installs like any other. `401 marketplace_not_signed_in` when signed out.
 - `POST /api/v1/marketplace/apps/{owner}/{name}/install` fetches the latest
   release with its history, imports it as a new app project (stack and vision
   from `.commitarium`), records the install, and answers `201 {"project_id",

@@ -45,6 +45,10 @@ describe("event lines", () => {
       kind: "autopilot",
     });
     expect(eventLine("“Sort” merged.")).toMatchObject({ tone: "done", kind: "merged" });
+    // What Mayka noted is no failure, whatever words the note holds.
+    expect(eventLine("Remembered: The dashboard couldn't reach the apps.")).toMatchObject({
+      tone: "info",
+    });
     expect(eventLine("“Sort” is ready to merge and waits for the user's approval.").tone).toBe(
       "needs",
     );

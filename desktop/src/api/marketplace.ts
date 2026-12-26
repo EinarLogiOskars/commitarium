@@ -58,8 +58,10 @@ export interface MarketplaceApp {
   version: string;
   stars: number;
   updated_at: string;
-  /** Released by the signed-in user. */
+  /** Released from a project on this Commitarium, which `yours_project_id`
+   * names. The user's own app from another computer installs like any other. */
   yours: boolean;
+  yours_project_id?: string;
   installed_project_id?: string;
   installed_version?: string;
 }

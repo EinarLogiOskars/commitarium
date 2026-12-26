@@ -154,6 +154,17 @@ func (service *Service) Status(ctx context.Context, projectID string) (Status, e
 	return status, nil
 }
 
+// Source answers the marketplace app the project was released as, empty for
+// a project never released from this Commitarium. It does not wait for a
+// release under way: the record is replaced whole, by a rename.
+func (service *Service) Source(projectID string) (owner, name string) {
+	saved, err := service.read(projectID)
+	if err != nil {
+		return "", ""
+	}
+	return saved.Owner, saved.Name
+}
+
 // Release puts the app's default branch on the marketplace as the next
 // version.
 func (service *Service) Release(ctx context.Context, projectID string) (Version, error) {

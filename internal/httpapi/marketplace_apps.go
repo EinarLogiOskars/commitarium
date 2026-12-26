@@ -26,7 +26,11 @@ type InstallService interface {
 
 type marketplaceAppResponse struct {
 	marketplace.App
+	// Yours is an app released from a project of this Commitarium, which
+	// YoursProjectID names. The same account's app is installable anywhere
+	// else, as on the user's other computer or server.
 	Yours              bool   `json:"yours"`
+	YoursProjectID     string `json:"yours_project_id,omitempty"`
 	InstalledProjectID string `json:"installed_project_id,omitempty"`
 	InstalledVersion   string `json:"installed_version,omitempty"`
 }
@@ -54,9 +58,12 @@ func (api *API) listMarketplaceAppsHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	installed := api.installedApps(ctx)
+	released := api.releasedApps(ctx)
 	response := make([]marketplaceAppResponse, 0, len(apps))
 	for _, app := range apps {
-		item := marketplaceAppResponse{App: app, Yours: strings.EqualFold(app.Owner, status.Account.Username)}
+		key := strings.ToLower(app.Owner + "/" + app.Name)
+		item := marketplaceAppResponse{App: app}
+		item.YoursProjectID, item.Yours = released[key]
 		if origin, ok := installed[strings.ToLower(app.Owner+"/"+app.Name)]; ok {
 			item.InstalledProjectID, item.InstalledVersion = origin.ProjectID, origin.Version
 		}
@@ -73,6 +80,28 @@ func (api *API) listMarketplaceInstallsHandler(w http.ResponseWriter, r *http.Re
 		installs = append(installs, origin)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"installs": installs}, "marketplace installs")
+}
+
+// releasedApps answers the project each marketplace app was released from,
+// for the projects here, keyed by "owner/name".
+func (api *API) releasedApps(ctx context.Context) map[string]string {
+	released := map[string]string{}
+	sources, ok := api.releases.(interface {
+		Source(projectID string) (owner, name string)
+	})
+	if !ok {
+		return released
+	}
+	projects, err := api.projects.List(ctx)
+	if err != nil {
+		return released
+	}
+	for _, stored := range projects {
+		if owner, name := sources.Source(stored.ID); owner != "" && name != "" {
+			released[strings.ToLower(owner+"/"+name)] = stored.ID
+		}
+	}
+	return released
 }
 
 // installedApps answers the installs whose project still exists, newest per

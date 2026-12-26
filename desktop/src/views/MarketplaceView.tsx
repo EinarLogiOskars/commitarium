@@ -62,9 +62,9 @@ export function MarketplaceView({ reachable }: { reachable: boolean }) {
     }
   };
 
-  const open = (app: MarketplaceApp) => {
-    if (!app.installed_project_id) return;
-    openAppWindow(app.installed_project_id, app.title).catch((e) => setError(String(e)));
+  const open = (app: MarketplaceApp, projectId = app.installed_project_id) => {
+    if (!projectId) return;
+    openAppWindow(projectId, app.title).catch((e) => setError(String(e)));
   };
 
   return (
@@ -104,8 +104,8 @@ export function MarketplaceView({ reachable }: { reachable: boolean }) {
                   by {app.owner} · {app.version}
                   {app.stars > 0 && ` · ★ ${app.stars}`}
                 </span>
-                {app.yours ? (
-                  <span className="muted market__mark">Yours</span>
+                {app.yours && app.yours_project_id ? (
+                  <button onClick={() => open(app, app.yours_project_id)}>Open yours</button>
                 ) : app.installed_project_id ? (
                   <button onClick={() => open(app)}>
                     Open{app.installed_version ? ` (${app.installed_version})` : ""}
