@@ -174,24 +174,22 @@ export function answerText(question: AssistantQuestion): string | null {
   return answer.text;
 }
 
-/** What the composer's + menu offers for plan mode in a chat. */
-export function planMenuLabel(planning: ChatPlanning): string {
-  switch (planning.kind) {
-    case "here":
-      return "Stop plan mode";
-    case "elsewhere":
-      return "Plan in this chat";
-    default:
-      return "Plan mode";
-  }
-}
-
-/** A /plan command typed in the composer: null when the text is not one;
- * otherwise the message to send once plan mode is on, empty for /plan alone,
- * which switches plan mode on or off. */
-export function planCommand(text: string): { message: string } | null {
-  const match = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  return match ? { message: (match[1] ?? "").trim() } : null;
+/** The oldest of cards (proposed action cards the user can act on) to keep
+ * above the message box, with how many such cards wait: one the chat has
+ * moved past, by a later message of the user's or of Mayka's. A card under
+ * the chat's last message is in sight already, so it is not repeated. */
+export function pinnedCard(
+  messages: AssistantMessage[],
+  cards: AssistantAction[],
+): { action: AssistantAction; count: number } | null {
+  const position = new Map(messages.map((message, index) => [message.id, index]));
+  const last = messages.map((message) => message.role !== "event").lastIndexOf(true);
+  const waiting = cards
+    .filter((action) => action.status === "proposed")
+    .map((action) => ({ action, at: position.get(action.message_id) ?? -1 }))
+    .filter((card) => card.at >= 0 && card.at < last)
+    .sort((a, b) => a.at - b.at);
+  return waiting.length > 0 ? { action: waiting[0].action, count: waiting.length } : null;
 }
 
 /** The assistant's messages whose questions the user has since passed over

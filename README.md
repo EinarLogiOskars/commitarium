@@ -77,7 +77,7 @@ company. Each part stands on its own.
 | 2. Agents | Signing in Claude and Codex, usage limits |
 | 3. An app from a sentence | New app, the build, asking for a change |
 | 4. Developer mode | Projects, Mayka's chat, the cards, the two modes |
-| 5. Planning with Mayka | Plan mode, a written plan, autopilot |
+| 5. Planning with Mayka | Asking for a plan, a written plan, autopilot |
 | 6. Your own code | Importing a project, the first look, syncing |
 | 7. A server of your own | Installing, pairing, switching |
 | 8. Projects on a server, and GitHub | Import by URL, pull and push |
@@ -125,10 +125,10 @@ Forgejo instance keeping the history.
 - **Independent review.** A lead agent builds and a reviewer, ideally from
   another provider, checks the plan and the code, as separate sessions, so no
   model signs off on its own work. Every change goes through a pull request.
-- **Plan mode.** To think a change through before anything is built, switch
-  on plan mode on the Plan card (or type `/plan`): Mayka asks what she needs,
-  then writes a plan in commit-sized slices, and **Build it** hands them to
-  autopilot.
+- **Plans.** To think a change through before anything is built, ask Mayka
+  for a plan; she also opens one herself when the work is big or vague. She
+  asks what she needs, can mock up what you will see, then writes a plan in
+  commit-sized slices, and **Build it** hands them to autopilot.
 - **Work that fits the task.** A work order can run in full (clarify, plan,
   implement, review), planned, or as a quick change. Sessions let you steer an
   agent turn by turn for small edits.

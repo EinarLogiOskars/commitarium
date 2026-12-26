@@ -9,8 +9,7 @@ import {
   pickedByKey,
   planChanges,
   planChangeShows,
-  planCommand,
-  planMenuLabel,
+  pinnedCard,
   planPhase,
   someOf,
 } from "./planMode";
@@ -219,38 +218,6 @@ describe("a question's answer", () => {
   });
 });
 
-describe("plan mode in the composer", () => {
-  it("names the + menu's entry by where the chat stands", () => {
-    expect(planMenuLabel({ kind: "none" })).toBe("Plan mode");
-    expect(planMenuLabel({ kind: "off" })).toBe("Plan mode");
-    expect(planMenuLabel({ kind: "paused" })).toBe("Plan mode");
-    expect(planMenuLabel({ kind: "here", round: false })).toBe("Stop plan mode");
-    expect(planMenuLabel({ kind: "elsewhere", chat: "other" })).toBe("Plan in this chat");
-  });
-
-  it("reads /plan alone as the switch", () => {
-    expect(planCommand("/plan")).toEqual({ message: "" });
-    expect(planCommand("  /plan  ")).toEqual({ message: "" });
-    expect(planCommand("/PLAN")).toEqual({ message: "" });
-  });
-
-  it("reads /plan with a message as plan mode and the message", () => {
-    expect(planCommand("/plan a weekly digest for the team")).toEqual({
-      message: "a weekly digest for the team",
-    });
-    expect(planCommand("/plan\nfirst line\nsecond line")).toEqual({
-      message: "first line\nsecond line",
-    });
-  });
-
-  it("leaves other text alone", () => {
-    expect(planCommand("plan it")).toBeNull();
-    expect(planCommand("/planet")).toBeNull();
-    expect(planCommand("let's /plan")).toBeNull();
-    expect(planCommand("/help")).toBeNull();
-  });
-});
-
 describe("questions passed over", () => {
   const message = (id: string, role: AssistantMessage["role"], asks = false): AssistantMessage => ({
     id,
@@ -314,5 +281,35 @@ describe("heldCards", () => {
     const asked = messages.slice(0, 2);
     expect(heldCards(asked, [card("a", "m1", "create_app")], true).get("a")).toMatch(/Waiting/);
     expect(heldCards(asked, [card("a", "m1", "create_app")], false).size).toBe(0);
+  });
+});
+
+describe("pinnedCard", () => {
+  const message = (id: string, role: "user" | "assistant" | "event") =>
+    ({ id, role, text: "" }) as AssistantMessage;
+  const card = (id: string, message_id: string, status: AssistantAction["status"] = "proposed") =>
+    ({ id, message_id, type: "create_work_order", status }) as AssistantAction;
+
+  it("leaves a card under the chat's last message where it is", () => {
+    const messages = [message("m1", "user"), message("m2", "assistant"), message("e1", "event")];
+    expect(pinnedCard(messages, [card("a", "m2")])).toBeNull();
+  });
+
+  it("pins the oldest waiting card once the chat has moved past it", () => {
+    const messages = [
+      message("m1", "assistant"),
+      message("m2", "user"),
+      message("m3", "assistant"),
+      message("m4", "user"),
+      message("m5", "assistant"),
+    ];
+    const pinned = pinnedCard(messages, [
+      card("settled", "m1", "applied"),
+      card("b", "m3"),
+      card("a", "m1"),
+      card("latest", "m5"),
+    ]);
+    expect(pinned?.action.id).toBe("a");
+    expect(pinned?.count).toBe(2);
   });
 });

@@ -87,7 +87,7 @@ import {
 } from "../api/assistant";
 import { ApiError } from "../api/client";
 import { openAppWindow, webviewSnapshot, webviewSnapshotSupported } from "../ipc";
-import { getVision } from "../api/vision";
+import { finishPlanning, getVision } from "../api/vision";
 import { developerModeOn } from "../devMode";
 import { getProject } from "../api/projects";
 import { getGroup, isGroupScope } from "../api/groups";
@@ -145,8 +145,7 @@ import {
   planChangeShows,
   passedOverQuestions,
   heldCards,
-  planCommand,
-  planMenuLabel,
+  pinnedCard,
   planPhase,
   WRITE_THE_PLAN,
   someOf,
@@ -213,7 +212,6 @@ export function ChatView({
   onMoved,
   onOpenChat,
   chatName,
-  planSwitch = true,
   projectName,
   onCapturingChange,
   screenshot = false,
@@ -262,11 +260,7 @@ export function ChatView({
   onOpenChat?: (chat: string) => void;
   /** Another chat's title, by its ID. */
   chatName?: (chat: string) => string | undefined;
-  /** The header carries the plan switch; the chat shell has it on its
-   * cards instead. */
-  planSwitch?: boolean;
-  /** The project's name, which starts its vision when plan mode is turned
-   * on without one. */
+  /** The project's name. */
   projectName?: string;
   /** While a screenshot is taken, so the drawer's button hides too. */
   onCapturingChange?: (capturing: boolean) => void;
@@ -567,19 +561,32 @@ export function ChatView({
     }
   }, [scope, inProject, inGroup, target, targetKey, live, setConversation, showVision]);
 
-  // In Developer mode, planning is a switch on the chat (ADR-039): it
-  // starts, resumes, or moves here, and stops with the plan kept as it is.
-  // The chat stays where it is.
+  // A plan is Mayka's to open (ADR-043); the chat it is open in pins it
+  // above the message box, with the ways to build it or drop it.
   const chatId = chat ?? conversation?.chat;
   const planning = chatPlanning(planned, chatId);
   const plan = usePlanSwitch(scope, projectName ?? "", chatId, planning, {
     onChanged: (vision) => (vision ? showVision(vision) : setPlanned(null)),
     onError: setError,
   });
-  // The composer's + menu and /plan switch plan mode in a Developer mode
-  // project's chat, as the cards' Plan mode button does.
-  const planInComposer =
-    inProject && developerModeOn() && (planning.kind !== "none" || !!projectName);
+  // Shown whatever the mode: an open plan holds her work either way.
+  const planHere = inProject && planning.kind === "here";
+  // The project's cards beside the chat follow a plan she opened, or built
+  // on the user's spoken yes: each such step that lands reloads them.
+  const planSteps = (conversation?.actions ?? []).filter(
+    (action) =>
+      (action.type === "start_planning" || action.type === "build_plan") &&
+      action.status === "applied",
+  ).length;
+  const planStepsSeen = useRef<{ chat: string; steps: number } | null>(null);
+  useEffect(() => {
+    if (!conversation) return;
+    const seen = planStepsSeen.current;
+    planStepsSeen.current = { chat: targetKey, steps: planSteps };
+    if (seen && seen.chat === targetKey && planSteps > seen.steps) {
+      window.dispatchEvent(new Event(WORK_CHANGED));
+    }
+  }, [conversation, targetKey, planSteps]);
 
   useEffect(() => {
     const reload = () => void load();
@@ -910,21 +917,8 @@ export function ChatView({
   };
   const send = async (fixed?: string) => {
     const sentFrom = draftKey;
-    let text = fixed ?? draft.trim();
+    const text = fixed ?? draft.trim();
     if (!fixed && !canSend) return;
-    // /plan switches plan mode; /plan with a message turns it on and sends
-    // the message (ADR-039).
-    const command = planInComposer && !fixed ? planCommand(text) : null;
-    if (command) {
-      setError(null);
-      if (!command.message) {
-        if (await plan.toggle()) clearDraft(sentFrom, false);
-        return;
-      }
-      // The message says what to plan, and its turn hears planning start.
-      if (!(await plan.start({ withMessage: true }))) return;
-      text = command.message;
-    }
     setSending(true);
     setError(null);
     try {
@@ -1325,20 +1319,37 @@ export function ChatView({
       })
       .filter((entry): entry is QuietEntry<ReactElement> => entry !== null);
 
+  // The oldest card that waits for the user stays above the message box
+  // once the chat has moved past it, so it is not lost up the thread.
+  const pinnedHere = pinnedCard(
+    conversation?.messages ?? [],
+    (conversation?.actions ?? []).filter(
+      (action) => !action.queued && !asLine(action) && !held.has(action.id),
+    ),
+  );
+  const showCard = (id: string) => {
+    const card = chatRef.current?.querySelector(`[data-action="${CSS.escape(id)}"]`);
+    if (!card) return;
+    // Leaves the end of the chat, so new lines do not pull it back.
+    pinned.current = false;
+    (card.firstElementChild ?? card).scrollIntoView({ block: "center", behavior: "smooth" });
+  };
   // A card for what is not a quiet line: an action card.
   const renderAction = (action: AssistantAction) => (
-    <ActionCard
-      key={action.id}
-      scope={target}
-      action={action}
-      onChanged={setConversation}
-      onMoved={onMoved}
-      onOpenOrder={onOpenOrder}
-      visionLabel={visionItems.get(action.vision_item_id)}
-      project={projectOf(action)}
-      plain={buildsEverything}
-      held={held.get(action.id)}
-    />
+    // Named for "Show in the chat"; it adds no box of its own.
+    <div key={action.id} data-action={action.id} style={{ display: "contents" }}>
+      <ActionCard
+        scope={target}
+        action={action}
+        onChanged={setConversation}
+        onMoved={onMoved}
+        onOpenOrder={onOpenOrder}
+        visionLabel={visionItems.get(action.vision_item_id)}
+        project={projectOf(action)}
+        plain={buildsEverything}
+        held={held.get(action.id)}
+      />
+    </div>
   );
 
   // The chat's rows in order: messages and cards as they are, and the quiet
@@ -1484,7 +1495,7 @@ export function ChatView({
   }
   flushQuiet();
 
-  // Her say's level and the planning pill, and the planning toggle.
+  // Her say's level.
   const meta = (
     <>
       {level && (
@@ -1494,40 +1505,6 @@ export function ChatView({
         >
           {sayLevelInWords(level).label}
         </span>
-      )}
-      {planning.kind === "here" && (
-        <span
-          className="pill pill--planning assistant-drawer__mode"
-          title={
-            planning.round
-              ? "You're planning this project's next round with Mayka in this chat. What is built stays, and nothing new is built until you press Build it."
-              : "You're planning this project with Mayka in this chat. Nothing is built until you press Build it."
-          }
-        >
-          {planning.round ? "Planning next round" : "Planning"}
-        </span>
-      )}
-      {planSwitch && planning.kind !== "none" && developerModeOn() && (
-        <button
-          className="ghost"
-          onClick={() => void plan.toggle()}
-          disabled={plan.busy}
-          title={
-            planning.kind === "here"
-              ? "Stop planning: keep the plan for next time, or discard it. Nothing is built."
-              : planning.kind === "elsewhere"
-                ? "Move planning to this chat. The plan stays as it is; the other chat stops planning."
-                : "Plan this project with Mayka in this chat. Nothing is built until you press Build it."
-          }
-        >
-          {planning.kind === "here"
-            ? "Stop planning"
-            : planning.kind === "elsewhere"
-              ? "Plan here"
-              : planning.kind === "paused"
-                ? "Resume planning"
-                : "Plan"}
-        </button>
       )}
     </>
   );
@@ -1584,9 +1561,7 @@ export function ChatView({
           </strong>
           {notesButton}
         </div>
-        {(level || planning.kind !== "none") && (
-          <div className="assistant-drawer__meta">{meta}</div>
-        )}
+        {level && <div className="assistant-drawer__meta">{meta}</div>}
       </header>
     );
 
@@ -1749,6 +1724,39 @@ export function ChatView({
         </p>
       )}
       <RunningStrip items={runningNow} />
+      {planHere && (
+        <PlanBar
+          projectId={scope}
+          round={planning.kind === "here" && planning.round}
+          drafted={planPhase(planned?.planning) === "drafted"}
+          busy={sending || plan.busy}
+          onWrite={() => void send(WRITE_THE_PLAN)}
+          onDrop={() => void plan.toggle()}
+          onError={setError}
+        />
+      )}
+      {pinnedHere && (
+        <div className="chat-pin">
+          <p className="chat-pin__head muted note">
+            {pinnedHere.count > 1 ? `Waits for you · 1 of ${pinnedHere.count}` : "Waits for you"}
+            <button className="linkish" onClick={() => showCard(pinnedHere.action.id)}>
+              Show in the chat
+            </button>
+          </p>
+          {/* As in the chat, so nothing it lets the user choose is left out. */}
+          <ActionCard
+            key={pinnedHere.action.id}
+            scope={target}
+            action={pinnedHere.action}
+            onChanged={setConversation}
+            onMoved={onMoved}
+            onOpenOrder={onOpenOrder}
+            visionLabel={visionItems.get(pinnedHere.action.vision_item_id)}
+            project={projectOf(pinnedHere.action)}
+            plain={buildsEverything}
+          />
+        </div>
+      )}
       <div
         className={`composer${attachments.dragging ? " composer--drop" : ""}`}
         {...attachments.dropProps}
@@ -1784,12 +1792,6 @@ export function ChatView({
         {sending && attachments.items.length > 0 && (
           <p className="muted note composer__hint" aria-live="polite">
             {uploadProgress(attachments.items)}
-          </p>
-        )}
-        {planInComposer && draft.startsWith("/") && (
-          <p className="muted note composer__hint">
-            <code>/plan</code> turns plan mode {planning.kind === "here" ? "off" : "on"};{" "}
-            <code>/plan</code> and a message plans it in this chat.
           </p>
         )}
         {call.problem && <p className="note composer__problem">{call.problem}</p>}
@@ -1852,19 +1854,7 @@ export function ChatView({
                   },
                 ]
               : []),
-            ...(planInComposer
-              ? [
-                  {
-                    label: planMenuLabel(planning),
-                    hint:
-                      planning.kind === "here"
-                        ? "Keep the plan for next time, or discard it"
-                        : "Plan it with Mayka before anything is built",
-                    onSelect: () => void plan.toggle(),
-                  },
-                ]
-              : []),
-            ...(planInComposer && planning.kind === "here"
+            ...(planHere
               ? [
                   planPhase(planned?.planning) === "drafted"
                     ? {
@@ -1987,6 +1977,83 @@ export function ChatView({
 // A work order the assistant created or started, as it is now (ADR-038): it
 // pulses while it runs, shows amber while it waits for the user, and opens
 // the work order's page.
+/** The open plan, pinned above the message box (ADR-043): a plan is open
+ * until the user builds it or drops it, so it stays in sight and a
+ * forgotten one cannot quietly hold the project's work. */
+function PlanBar({
+  projectId,
+  round,
+  drafted,
+  busy,
+  onWrite,
+  onDrop,
+  onError,
+}: {
+  projectId: string;
+  round: boolean;
+  /** The written plan exists, to open and build. */
+  drafted: boolean;
+  busy: boolean;
+  onWrite: () => void;
+  onDrop: () => void;
+  onError: (message: string) => void;
+}) {
+  const [building, setBuilding] = useState(false);
+  // Build it: the plan locks and its slices go to autopilot.
+  const build = async () => {
+    setBuilding(true);
+    try {
+      await finishPlanning(projectId, true);
+      window.dispatchEvent(new Event(WORK_CHANGED));
+      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
+    } catch (e) {
+      onError(describe(e));
+    } finally {
+      setBuilding(false);
+    }
+  };
+  return (
+    <div
+      className="plan-bar"
+      title="Nothing new is built from the plan until you press Build it. Work Mayka would start on her own waits; what you ask for directly still starts."
+    >
+      <span className="plan-bar__what">
+        <strong>{round ? "Planning the next round" : "Planning"}</strong>
+        <span className="muted">{drafted ? "The plan is written" : "No written plan yet"}</span>
+      </span>
+      <span className="plan-bar__actions">
+        {drafted ? (
+          <>
+            <button className="ghost" onClick={() => window.dispatchEvent(new Event(OPEN_PLAN))}>
+              Open
+            </button>
+            <button className="primary" onClick={() => void build()} disabled={busy || building}>
+              {building ? "Starting…" : "Build it"}
+            </button>
+          </>
+        ) : (
+          <button
+            className="ghost"
+            onClick={onWrite}
+            disabled={busy}
+            title="Have Mayka write the plan's first draft now"
+          >
+            Write the plan
+          </button>
+        )}
+        <button
+          className="ghost"
+          onClick={onDrop}
+          disabled={busy || building}
+          title="Set the plan aside for later, or discard it. Nothing is built."
+        >
+          Drop
+        </button>
+      </span>
+    </div>
+  );
+}
+
 function ActionCard({
   scope,
   action,
@@ -2081,7 +2148,7 @@ function ActionCard({
         } else if (applied?.type === "plan_project" && applied.project_id) {
           window.dispatchEvent(new CustomEvent(OPEN_PROJECT, { detail: applied.project_id }));
         } else if (applied?.type === "start_planning") {
-          // Plan mode is on in this chat: the cards and the chat show it.
+          // A plan is open in this chat: the cards and the chat show it.
           window.dispatchEvent(new Event(ASSISTANT_CHANGED));
         } else if (applied?.type === "add_vision_item") {
           // From a workspace's chat, the vision is the named project's.
@@ -2256,6 +2323,9 @@ function ActionCard({
         </p>
         {error && <div className="banner banner--error">{error}</div>}
         {held && <p className="muted assistant-action__held">{held}</p>}
+        {!held && action.left_for_user && action.left_reason && (
+          <p className="muted assistant-action__left">{action.left_reason}</p>
+        )}
         <div className="row" hidden={!!held}>
           <button
             className="primary"
@@ -2595,7 +2665,7 @@ const APPLY_LABEL: Record<AssistantAction["type"], string> = {
   install_authentik: "Set up authentik",
   set_app_access: "Change",
   set_homelab: "Change",
-  start_planning: "Start plan mode",
+  start_planning: "Plan it first",
 };
 
 const STATUS_LABEL: Record<AssistantAction["status"], string> = {

@@ -5559,12 +5559,6 @@ button.danger:not(.ghost) {
   cursor: default;
   user-select: none;
 }
-/* While the project is planned (planning mode). */
-.assistant-drawer__mode.pill--planning {
-  color: var(--text);
-  border-color: var(--lavender);
-  background: var(--selected);
-}
 .assistant-drawer__close {
   font-size: var(--text-lg);
   line-height: 1;
@@ -7857,8 +7851,8 @@ button.shell-agent:hover {
   margin-bottom: 16px;
 }
 
-/* The Plan card, at the top of the chat shell's cards (ADR-039): plan mode
-   as a switch, and the plan, Insights, and Build it while it is on. */
+/* The Plan card, at the top of the chat shell's cards while the project has
+   a plan (ADR-043): the plan, Insights, and Build it while it is open. */
 .plan-card--on {
   border-color: var(--border-strong);
   background: var(--panel);
@@ -7906,44 +7900,6 @@ button.shell-agent:hover {
   padding: 4px 12px;
   font-size: var(--text-sm);
 }
-/* An on/off switch. */
-.plan-switch {
-  position: relative;
-  flex: none;
-  width: 30px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid var(--hairline);
-  border-radius: 9999px;
-  background: var(--surface-2);
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-.plan-switch:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.plan-switch__knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition:
-    transform 0.15s ease,
-    background 0.15s ease;
-}
-.plan-switch--on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.plan-switch--on .plan-switch__knob {
-  transform: translateX(12px);
-  background: var(--accent-text);
-}
-
 /* Insights: the assistant's working notes while planning, in an overlay. */
 .plan-insights {
   display: flex;
@@ -7993,7 +7949,7 @@ button.shell-agent:hover {
   margin-left: 8px;
 }
 
-/* Turning plan mode off: keep the plan for next time, or discard it. */
+/* Dropping the open plan: set it aside for later, or discard it. */
 .stop-plan {
   display: flex;
   flex-direction: column;
@@ -9089,6 +9045,59 @@ button.shell-agent:hover {
 }
 
 /* What runs right now, pinned above the chat box (RunningStrip). */
+/* The open plan, pinned above the message box until it is built or dropped. */
+.plan-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--lavender);
+  border-radius: var(--radius-m);
+  background: var(--selected);
+  font-size: var(--text-sm);
+}
+.plan-bar__what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.plan-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.plan-bar__actions button {
+  padding: 4px 12px;
+  font-size: var(--text-sm);
+}
+/* A card the chat has moved past, kept above the message box while it waits. */
+.chat-pin {
+  flex: none;
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: 8px 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--panel);
+}
+.chat-pin__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 6px 12px 0;
+}
+.chat-pin .assistant-action {
+  margin: 0;
+  border: 0;
+}
 .running-strip {
   flex: none;
   margin: 6px 0 0;

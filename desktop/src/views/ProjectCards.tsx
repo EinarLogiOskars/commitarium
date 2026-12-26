@@ -58,7 +58,7 @@ export function ProjectCards({
   projectId: string;
   /** The project from the shell's list; undefined while it loads. */
   project: Project | undefined;
-  /** The chat on screen, which the plan switch plans in. */
+  /** The chat on screen, where a set-aside plan is picked up. */
   chat: string | undefined;
   attention: { items: AttentionItem[]; running: RunningWorkOrder[] };
   /** Opens one of the project's pages in the centre, over the chat. */
@@ -594,13 +594,11 @@ function PreviewCard({
   );
 }
 
-/** The Plan card (ADR-039, PLAN_MODE_PLAN.md PM4 reshaped): plan mode is a
- * switch on the chat on screen. Switching it on starts, resumes, or moves
- * planning here (a project with no vision yet starts its plan from its
- * name); switching it off asks whether to keep the plan for next time or
- * discard it. While planning, the plan opens over the page (its draft, or
- * Write the plan while still talking), Insights shows the assistant's
- * working notes, and Build it hands a drafted plan to autopilot. */
+/** The Plan card (ADR-043): shown while the project has a plan, open or set
+ * aside. Mayka opens a plan when the user asks for one or the work needs
+ * it; here the user reads it (its draft, or Write the plan while still
+ * talking), sees her working notes in Insights, builds it, drops it, or
+ * picks a set-aside one up again in the chat on screen. */
 function PlanCard({
   projectId,
   name,
@@ -638,41 +636,35 @@ function PlanCard({
       setBuilding(false);
     }
   };
+  if (planning.kind === "none" || planning.kind === "off") return null;
   const state =
     planning.kind === "here"
       ? planning.round
         ? "Planning next round"
         : "Planning"
       : planning.kind === "elsewhere"
-        ? "In another chat — move here"
-        : planning.kind === "paused"
-          ? "Off · plan kept"
-          : "Off";
+        ? "In another chat"
+        : "Set aside";
   return (
     <section className={`shell-card plan-card ${on ? "plan-card--on" : ""}`}>
       <div className="plan-card__row">
         <span className="plan-card__label">
-          <span className="plan-card__name">Plan mode</span>
+          <span className="plan-card__name">Plan</span>
           <span className="plan-card__state">{state}</span>
         </span>
         <button
-          role="switch"
-          aria-checked={on}
-          aria-label="Plan mode"
-          className={`plan-switch ${on ? "plan-switch--on" : ""}`}
+          className="shell-card__link"
           onClick={() => void plan.toggle()}
           disabled={plan.busy}
           title={
             on
-              ? "Turn plan mode off: keep the plan for next time, or discard it. Nothing is built."
+              ? "Set the plan aside for later, or discard it. Nothing is built."
               : planning.kind === "elsewhere"
                 ? "Move planning to this chat. The plan stays as it is; the other chat stops planning."
-                : planning.kind === "paused"
-                  ? "Pick the kept plan up again in this chat."
-                  : "Plan with Mayka in this chat. Nothing new is built until you press Build it."
+                : "Pick the plan up again in this chat."
           }
         >
-          <span className="plan-switch__knob" aria-hidden />
+          {on ? "Drop" : planning.kind === "elsewhere" ? "Move it here" : "Pick it up here"}
         </button>
       </div>
       {on && (

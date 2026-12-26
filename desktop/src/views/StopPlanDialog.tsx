@@ -5,12 +5,11 @@ import { Overlay } from "./Overlay";
 import type { usePlanSwitch } from "./usePlanSwitch";
 import { discardEffect, discardSummary } from "./visionPlans";
 
-/** Turning plan mode off asks how (PLAN_MODE_PLAN.md PM4/PM5, reshaped):
- * keep this plan for next time, as it is, or discard it, which drops the
+/** Dropping the open plan asks how (PLAN_MODE_PLAN.md PM4/PM5, ADR-043):
+ * set it aside for later, as it is, or discard it, which drops the
  * session's draft, notes, and unbuilt plan changes and puts the vision back
- * as it was; built work is never touched. Shown while plan.stopping, for
- * every way plan mode turns off (the Plan card's switch, the composer's +
- * menu, /plan). */
+ * as it was; built work is never touched. Shown while plan.stopping, from
+ * the plan pinned above the message box and the Plan card. */
 export function StopPlanDialog({
   projectId,
   plan,
@@ -40,7 +39,7 @@ function StopPlan({
   const { cancel } = plan;
 
   return (
-    <Overlay title="Turn plan mode off?" onClose={cancel}>
+    <Overlay title="Drop this plan?" onClose={cancel}>
       <div className="stop-plan">
         <button
           className="stop-plan__choice"
@@ -48,9 +47,10 @@ function StopPlan({
           disabled={plan.busy}
           autoFocus
         >
-          <strong>Keep this plan for next time</strong>
+          <strong>Set it aside for later</strong>
           <span className="muted note">
-            Nothing is built. The plan stays as it is, and turning plan mode on again picks it up.
+            Nothing is built. The plan stays as it is; ask Mayka to pick it up again, or use the
+            Plan card.
           </span>
         </button>
         <button
