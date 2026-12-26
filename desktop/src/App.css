@@ -1254,16 +1254,31 @@ progress {
   border-style: dashed;
   color: var(--muted);
 }
-/* Where an imported project's work grows from: no work order, so it reads
-   as ground and opens nothing. */
-.work-graph__card.work-graph__card--root,
-.work-graph__card.work-graph__card--root:hover {
+/* Where an imported project's work grows from: no work order, so only
+   words at the foot, and lines that fade in above them. */
+.work-graph__before {
+  position: absolute;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  margin: 0;
+  padding-top: 8px;
+  font-size: var(--text-sm);
   color: var(--muted);
-  border-color: var(--border-strong);
-  cursor: default;
+  white-space: nowrap;
 }
-.work-graph__card--root .work-graph__dot {
-  background: var(--idle);
+.work-graph__canvas--25 .work-graph__before {
+  font-size: var(--text-xs);
+}
+.work-graph__edge--before {
+  stroke: url(#work-graph-before);
+}
+.work-graph__fade-from {
+  stop-color: var(--border-strong);
+  stop-opacity: 0;
+}
+.work-graph__fade-to {
+  stop-color: var(--border-strong);
 }
 @keyframes work-pulse {
   0%,
