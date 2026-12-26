@@ -145,6 +145,12 @@ func TestReleasesBuildOnEachOtherWithoutTouchingTheApp(t *testing.T) {
 	if strings.Contains(git(t, f.work, "ls-tree", "-r", "--name-only", "HEAD"), ".commitarium") {
 		t.Fatal("the app's own branch got the release files")
 	}
+	if owner, name := f.service.Source("prj_test"); owner == "" || name == "" {
+		t.Fatalf("the released project's app = %q/%q", owner, name)
+	}
+	if owner, name := f.service.Source("prj_other"); owner != "" || name != "" {
+		t.Fatalf("a project never released answered %q/%q", owner, name)
+	}
 	if status, err := f.service.Status(t.Context(), "prj_test"); err != nil || status.Unreleased || status.Latest.Version != "v1" {
 		t.Fatalf("status after release=%+v err=%v", status, err)
 	}
