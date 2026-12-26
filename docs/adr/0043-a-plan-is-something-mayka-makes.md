@@ -56,7 +56,7 @@ Two facts shaped the replacement:
 - Her judgement decides when a plan is in order. She will sometimes build
   what the user wanted to talk through first; "stop, let's plan this" always
   works.
-- The gate is checked when she proposes work, not when an earlier proposal
-  is applied: work she queued before the plan opened still starts.
+- Nothing in the coordinator stops her building the plan's own items before
+  Build it; her brief tells her they wait for it.
 - Her whole brief is cut at 64 KiB without a test to say so; the planning
   brief now leaves about 9 KiB of room.
