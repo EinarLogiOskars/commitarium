@@ -133,7 +133,7 @@ func planningWake(round bool, idea string, withMessage bool) (note, text string)
 	if round {
 		note, text = "Planning the project's next round with Mayka.",
 			"A plan is now open: you plan the next round of this project with the user. What is built stays, "+
-				"and nothing new is built until they press Build it."
+				"and the plan is built when they press Build it; other work goes on as always."
 	}
 	resumed := " If the plan already has decisions, planning was stopped and is resumed: pick up where you left off instead."
 	idea = strings.Join(strings.Fields(idea), " ")

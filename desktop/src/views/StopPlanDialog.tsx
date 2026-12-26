@@ -49,8 +49,7 @@ function StopPlan({
         >
           <strong>Set it aside for later</strong>
           <span className="muted note">
-            Nothing is built. The plan stays as it is; ask Mayka to pick it up again, or use the
-            Plan card.
+            The plan stays as it is, unbuilt; ask Mayka to pick it up again, or use the Plan card.
           </span>
         </button>
         <button

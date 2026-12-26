@@ -2951,8 +2951,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   approval as the user's, unless a hard limit stops it; `false` asks for it,
   a card the user approves. `answer_helper`, `research`, `delegate`,
   `revise`, `start_planning` (in a turn answering the user's message), `update_plan`, `set_say` and
-  `drop_goal_item` are always taken. An open plan holds no other work back
-  (ADR-043); the server's cards
+  `drop_goal_item` are always taken; the server's cards
   (`deploy_app`, the apps page's, `add_domain`, `install_authentik`,
   `set_app_access`, `set_homelab`) never are, the user's app applying the
   `asked` ones; an active goal's actions on its items are taken. The hard

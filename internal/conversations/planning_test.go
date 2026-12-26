@@ -314,7 +314,7 @@ func TestAProjectProposalLeavesTheQuestionsToPlanning(t *testing.T) {
 }
 
 // An open plan blocks nothing (ADR-043): work she takes on her own while
-// one is open, or in the reply that opens it, stays taken.
+// one is open stays taken.
 func TestAnOpenPlanBlocksNothing(t *testing.T) {
 	service, worker := newTestService(t)
 	ctx := t.Context()

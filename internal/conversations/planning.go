@@ -14,9 +14,8 @@ import (
 // project's vision can be planned with the assistant before anything is
 // built. There is no mode to switch on: she opens a plan when the user asks
 // for one or the work needs one, and while it is open her every turn in
-// that chat carries the plan as they talk, research she starts is recorded
-// on it with its sources, and work she would start on her own waits until
-// the user builds or drops it.
+// that chat carries the plan as they talk, and research she starts is
+// recorded on it with its sources. The plan holds no other work back.
 
 // ResearchNoter records research on a vision being planned.
 type ResearchNoter interface {
@@ -119,10 +118,10 @@ func (service *Service) noteResearch(ctx context.Context, scope, title, findings
 // assistant's call.
 
 // planningInstructions brief the assistant on planning a new project with
-// the user, building only when the user says so.
+// the user; the plan is built when the user says so.
 const planningInstructions = `
 
-A plan is open. You're planning this new project with the user before anything is built. The plan is in the state under "Vision (being planned)" and pinned above the user's message box; the plan's items are built when the user presses Build it. The plan blocks nothing: its own items are built when the user presses Build it, whenever that is, or never, and everything else in the project goes on as always, so do other work exactly as you would without a plan.
+A plan is open. You're planning this new project with the user before anything is built. The plan is in the state under "Vision (being planned)" and pinned above the user's message box. The plan blocks nothing: its own items are built when the user presses Build it, whenever that is, or never, and everything else in the project goes on as always, so do other work exactly as you would without a plan.
 - Help the user think it through, and ask whatever you need to make a good plan. ` + talkAndAsk + `
 - ` + openingInstructions + `
 - A good plan covers: purpose (what it is for and who uses it), features (and what done means for each), data (what it reads and writes, outside systems, and where it runs), look (a direction of its own, never a generic one: research apps of its kind, what the good ones do and what their users complain about, and propose what it should feel like for the user to correct), details (empty states, errors, refreshing, notifications), priorities (what the first version needs and what can wait), and stack (mostly your call: suggest one, and ask only if it matters to them). ` + coverage + `

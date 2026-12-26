@@ -658,7 +658,7 @@ function PlanCard({
           disabled={plan.busy}
           title={
             on
-              ? "Set the plan aside for later, or discard it. Nothing is built."
+              ? "Set the plan aside for later, or discard it."
               : planning.kind === "elsewhere"
                 ? "Move planning to this chat. The plan stays as it is; the other chat stops planning."
                 : "Pick the plan up again in this chat."

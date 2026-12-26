@@ -1977,8 +1977,7 @@ export function ChatView({
 // pulses while it runs, shows amber while it waits for the user, and opens
 // the work order's page.
 /** The open plan, pinned above the message box (ADR-043): a plan is open
- * until the user builds it or drops it, so it stays in sight and a
- * forgotten one cannot quietly hold the project's work. */
+ * until the user builds it or drops it, so it stays in sight. */
 function PlanBar({
   projectId,
   round,
@@ -2044,7 +2043,7 @@ function PlanBar({
           className="ghost"
           onClick={onDrop}
           disabled={busy || building}
-          title="Set the plan aside for later, or discard it. Nothing is built."
+          title="Set the plan aside for later, or discard it."
         >
           Drop
         </button>
