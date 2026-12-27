@@ -1164,7 +1164,7 @@ function PriorityAutopilot({
 }: {
   projectId: string;
   level: number;
-  /** How many of the priority's items are done. */
+  /** How many of the priority's slices are done. */
   progress?: PriorityProgress;
   /** Whether to offer handing the priority to Mayka as a goal. */
   offer: boolean;
