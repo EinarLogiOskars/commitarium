@@ -1200,6 +1200,23 @@ func TestRemoteLeadStartsPlanningInManagedWorkspace(t *testing.T) {
 		t.Fatalf("publication retry count = %d, want one failed and one successful attempt", workspaceStub.publishCalls)
 	}
 
+	// A revised plan starts implementing a second time, and the caller's key
+	// repeats across plan versions: the earlier use must not swallow this one.
+	transitions := workflow.NewService(database.NewWorkflowStore(db))
+	coordinator := workflow.Actor{Kind: workflow.ActorKindCoordinator, ID: coordinatorActorID}
+	for _, earlier := range []struct {
+		state feature.State
+		key   string
+	}{
+		{feature.StateImplementing, "start-implementation-1"},
+		{feature.StatePlanning, "earlier-plan-replanning"},
+	} {
+		if _, err := transitions.TransitionFeature(
+			t.Context(), storedFeature.ID, earlier.state, coordinator, earlier.key,
+		); err != nil {
+			t.Fatalf("model the earlier plan version: %v", err)
+		}
+	}
 	workspaceStub.publicationVerifyErr = errors.New("Forgejo comment lookup unavailable")
 	implementationRun, admitted, err := starter.StartImplementation(
 		t.Context(), runID, "start-implementation-1",

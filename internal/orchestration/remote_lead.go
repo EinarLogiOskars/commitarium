@@ -3490,7 +3490,9 @@ func (starter *RemoteLeadStarter) StartImplementation(
 		if _, err := starter.planning.TransitionFeature(
 			ctx, storedFeature.ID, feature.StateImplementing,
 			workflow.Actor{Kind: workflow.ActorKindCoordinator, ID: coordinatorActorID},
-			idempotencyKey,
+			// Keyed by the plan version's attempt: a revised plan starts
+			// implementing again, and the caller's key repeats across versions.
+			attemptID+":start-implementing",
 		); err != nil {
 			starter.release(run.ID)
 			return execution.Run{}, false, err
