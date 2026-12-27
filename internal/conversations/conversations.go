@@ -1008,6 +1008,13 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 			// ID now, or goes when the plan was not written.
 			stored.dropUnboundOffers(service.now())
 		}
+		// A build the user asked for with the plan starts now that the
+		// plan is written, rather than at the watcher's next look.
+		buildsNow := action.Type == featureartifact.AssistantUpdatePlan && action.PlanID != "" &&
+			slices.ContainsFunc(stored.Actions, func(offer Action) bool {
+				return offer.Type == featureartifact.AssistantBuildPlan && offer.PlanID == action.PlanID &&
+					offer.Status == ActionProposed && taken(offer) && !offer.AutoTried
+			})
 		if status == ActionApplied && created.Helper != nil {
 			// Its questions and results come back to this chat.
 			helper := *created.Helper
@@ -1040,7 +1047,7 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 		if err := service.write(stored); err != nil {
 			return Conversation{}, err
 		}
-		if woken {
+		if woken || buildsNow {
 			service.nudgeWatcher()
 		}
 		return stored.Conversation, nil

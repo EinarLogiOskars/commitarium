@@ -2962,7 +2962,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   closing a work order the user created, even one a goal handed over,
   unless `asked` or the goal replaces it once its recovery ran out;
   `create_app`,
-  `plan_project`, `build_plan` and `start_autopilot` (a goal
+  `plan_project`, `build_plan` unless `asked`, and `start_autopilot` (a goal
   is only the user's to hand; the assistant's turns no longer offer it, and
   an older card waits for the user's approval); `back_to_ready` while the
   say is Ask first; and the loop bounds (16 running work orders, eight
@@ -3055,8 +3055,9 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   mode, in a project's own chat or, naming the project in `project_id`, in
   a workspace's chat or Mayka's own; changing nothing else in the project,
   it is always taken; applied, its `plan_id` is the plan's, which her act
-  tool's answer names. `build_plan` is a card that builds the plan its
-  `plan_id` names with autopilot, as Build it does. A card always builds one
+  tool's answer names. `build_plan` builds the plan its
+  `plan_id` names with autopilot, as Build it does: at once when the
+  user's message asked for it (`asked`), a card otherwise. It always builds one
   plan it can name: proposed with no `plan_id`, it is for the plan an
   `update_plan` of the same reply writes for the same project, and takes
   that plan's ID at once when the plan is written already (by her tool,

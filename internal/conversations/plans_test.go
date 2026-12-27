@@ -78,7 +78,7 @@ func TestAPlanIsWrittenInAnOrdinaryTurn(t *testing.T) {
 		"Build small, clear requests as usual", "these are tools you offer or the user asks for, not steps",
 		"Want me to mock this up first?", "suggest writing the plan, in words; the user may say no",
 		"ask whether to talk it through first", "Write the whole plan in one update_plan",
-		"offer to build it with build_plan", "Never ask them to press Build it without that card",
+		"set asked and it is built at once, no card", "never ask them to press Build it without that card",
 		"Plans block nothing", "its plan_id, sending the plan in full", "A plan marked stale",
 		"Where the app runs decides how it gets settings and secrets"} {
 		if !strings.Contains(put.SystemPrompt, want) {
@@ -99,7 +99,7 @@ func TestAPlanIsWrittenInAnOrdinaryTurn(t *testing.T) {
 		t.Fatalf("actions = %+v, %v", conversation.Actions, err)
 	}
 	write, build := conversation.Actions[0], conversation.Actions[1]
-	if !taken(write) || HardLimit(write, Limits{}) != "" || HardLimit(build, Limits{Builds: true}) == "" {
+	if !taken(write) || HardLimit(write, Limits{}) != "" || taken(build) || HardLimit(build, Limits{Builds: true}) == "" {
 		t.Fatalf("the plan = %+v, its Build it = %+v", write, build)
 	}
 	// On a call, a spoken yes approves Build it.
@@ -127,6 +127,72 @@ func TestAPlanIsWrittenInAnOrdinaryTurn(t *testing.T) {
 	}
 	if len(visions.research) != 1 || !strings.Contains(visions.research[0], "prj_test: Sharing in other apps: By link.") {
 		t.Fatalf("research = %v", visions.research)
+	}
+}
+
+// "Plan it and build it" builds the plan without a card: a build_plan the
+// user's own message asked for is hers to take, and one from a turn events
+// woke is a card whatever she marked.
+func TestAnAskedBuildItIsTaken(t *testing.T) {
+	service, _ := newTestService(t)
+	now := time.Now()
+	asked := featureartifact.AssistantAction{Type: featureartifact.AssistantBuildPlan, Reason: "They said build it", PlanID: "plan-a", Asked: true}
+	stored := record{Conversation: Conversation{Scope: "prj_test", Developer: true}, LastTurn: &turnInput{Role: "user"}}
+	if reason := service.admit(t.Context(), &stored, asked, "act_1", "msg_1", now); reason != "" {
+		t.Fatal(reason)
+	}
+	if build := stored.Actions[0]; !taken(build) || HardLimit(build, Limits{}) != "" {
+		t.Fatalf("asked for by the user: %+v", build)
+	}
+	woken := record{Conversation: Conversation{Scope: "prj_test", Developer: true}, LastTurn: &turnInput{Role: "event"}}
+	asked.Take = true
+	if reason := service.admit(t.Context(), &woken, asked, "act_2", "msg_2", now); reason != "" {
+		t.Fatal(reason)
+	}
+	if build := woken.Actions[0]; taken(build) || build.Asked || HardLimit(build, Limits{Builds: true}) == "" {
+		t.Fatalf("from a turn events woke: %+v", build)
+	}
+
+	// Asked for with the plan in one reply, it waits until the plan is
+	// written and is applied then.
+	kept, err := service.read("prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.Developer, kept.LastTurn = true, &turnInput{Role: "user"}
+	asked.PlanID, asked.Take = "", false
+	if reason := service.admit(t.Context(), &kept, sharingPlan(), "act_write", "msg_3", now); reason != "" {
+		t.Fatal(reason)
+	}
+	if reason := service.admit(t.Context(), &kept, asked, "act_build", "msg_3", now); reason != "" {
+		t.Fatal(reason)
+	}
+	if err := service.write(kept); err != nil {
+		t.Fatal(err)
+	}
+	apply, err := service.autopilotActions(t.Context(), "prj_test")
+	if err != nil || len(apply) != 1 || apply[0].ID != "act_write" {
+		t.Fatalf("before the plan is written: %+v, %v", apply, err)
+	}
+	if _, err := service.Resolve(t.Context(), "prj_test", "act_write", ActionApplied, "Wrote the plan.", Created{PlanID: "plan-1a2b3c"}); err != nil {
+		t.Fatal(err)
+	}
+	apply, err = service.autopilotActions(t.Context(), "prj_test")
+	if err != nil || len(apply) != 1 || apply[0].ID != "act_build" || apply[0].PlanID != "plan-1a2b3c" {
+		t.Fatalf("once the plan is written: %+v, %v", apply, err)
+	}
+
+	// A plan that could not be written leaves no build waiting on it.
+	failed := record{Conversation: Conversation{Scope: "prj_test", Developer: true}, LastTurn: &turnInput{Role: "user"}}
+	if reason := service.admit(t.Context(), &failed, sharingPlan(), "act_write", "msg_4", now); reason != "" {
+		t.Fatal(reason)
+	}
+	if reason := service.admit(t.Context(), &failed, asked, "act_build", "msg_4", now); reason != "" {
+		t.Fatal(reason)
+	}
+	failed.Actions[0].LeftForUser = true
+	if !failed.dropUnboundOffers(now) || failed.Actions[1].Status != ActionDismissed {
+		t.Fatalf("after the plan failed: %+v", failed.Actions[1])
 	}
 }
 

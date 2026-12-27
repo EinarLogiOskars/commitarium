@@ -129,8 +129,9 @@ Forgejo instance keeping the history.
   over with Mayka; she also suggests it herself when the work is big or
   vague. She asks what she needs, can look things up and mock up what you
   will see, then writes a plan in commit-sized slices. The plan is kept with
-  the project, on its Vision page, and holds nothing back: **Build it** hands
-  its slices to autopilot now, later, or never.
+  the project, on its Vision page, and holds nothing back: **Build it**, or
+  telling her to build it, hands its slices to autopilot now, later, or
+  never.
 - **Work that fits the task.** A work order can run in full (clarify, plan,
   implement, review), planned, or as a quick change. Sessions let you steer an
   agent turn by turn for small edits.

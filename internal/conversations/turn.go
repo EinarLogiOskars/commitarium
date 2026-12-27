@@ -1135,6 +1135,11 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// (HardLimit); shown as one from the start.
 		proposed.Take = false
 	}
+	if proposed.Type == featureartifact.AssistantBuildPlan {
+		// The user's word builds a plan: taken when their message said to
+		// build it, a Build it card otherwise (HardLimit).
+		proposed.Take = proposed.Asked
+	}
 	if stored.Scope == TopLevel && proposed.ProjectID == "" && (proposed.Type == featureartifact.AssistantSetSay ||
 		proposed.Type == featureartifact.AssistantDropGoalItem) {
 		// A say and a goal belong to a project; outside one
@@ -1165,7 +1170,9 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 			if older.Type == proposed.Type && older.ProjectID == proposed.ProjectID && older.PlanID == proposed.PlanID &&
 				(proposed.Type != featureartifact.AssistantBuildPlan || proposed.PlanID != "") &&
 				older.Status == ActionProposed && !older.Queued && older.MessageID != messageID &&
-				!(taken(*older) && older.AutoTried && !older.LeftForUser) {
+				!(taken(*older) && older.AutoTried && !older.LeftForUser) &&
+				// A build the user asked for stands until it is applied.
+				!(older.Type == featureartifact.AssistantBuildPlan && taken(*older) && !older.LeftForUser) {
 				older.Status, older.Result, older.UpdatedAt = ActionDismissed, "A newer proposal replaced it.", now
 			}
 		}
