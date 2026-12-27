@@ -55,7 +55,7 @@ func (stub *toldStub) Wake(_ context.Context, _, note, text string) error {
 	return nil
 }
 
-func (stub *toldStub) HandOver(context.Context, string) error { return nil }
+func (stub *toldStub) Driving(context.Context, string) bool { return false }
 
 func (stub *toldStub) Settings(context.Context) (conversations.Settings, error) {
 	return conversations.Settings{}, errors.New("no settings here")

@@ -84,6 +84,8 @@ func (stub *planningVisions) BuildPlan(_ context.Context, projectID, planID stri
 			return vision.Vision{}, vision.ErrPlanBuilt
 		}
 		stub.plans[index].Status = vision.PlanBuilt
+		// The vision items its slices became.
+		stub.plans[index].Slices = []string{planID + "-read", planID + "-write"}
 		stub.built = append(stub.built, planID)
 		return vision.Vision{ProjectID: projectID, Plans: stub.plans}, nil
 	}
@@ -126,14 +128,14 @@ type planServer struct {
 	handler http.Handler
 	stub    *launchingConversations
 	visions *planningVisions
-	modes   *assistantModeProjects
+	// projects records what building a plan changes on the project.
+	projects *recordingProjectService
 }
 
 func newPlanServer(action featureartifact.AssistantAction, features *recordingFeatureService) planServer {
 	server := planServer{stub: planningStub(action), visions: &planningVisions{}}
-	server.modes = &assistantModeProjects{recordingProjectService: &recordingProjectService{
-		getByIDResult: project.Project{ID: "prj_shop", Name: "Shop sync"}}}
-	server.handler = NewWithWorkspaceRealWorkflowDeletionAndModels(server.modes, features,
+	server.projects = &recordingProjectService{getByIDResult: project.Project{ID: "prj_shop", Name: "Shop sync"}}
+	server.handler = NewWithWorkspaceRealWorkflowDeletionAndModels(server.projects, features,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, server.stub, testAgents(), server.visions)
 	return server
 }
@@ -156,7 +158,8 @@ func (server planServer) approve(t *testing.T, action featureartifact.AssistantA
 
 // Her update_plan writes a plan through the plans route, a new one or by
 // its ID the revision of one; build_plan builds the plan it names and hands
-// it to autopilot. Many plans may wait, and building one leaves the others.
+// its slices to Mayka as a goal, with no mode set on the project (ADR-044).
+// Many plans may wait, and building one leaves the others.
 func TestPlansAreWrittenAndBuiltThroughTheAssistant(t *testing.T) {
 	write := featureartifact.AssistantAction{
 		Type: featureartifact.AssistantUpdatePlan, Reason: "The user asked for a plan", Title: "Stock sync",
@@ -195,10 +198,20 @@ func TestPlansAreWrittenAndBuiltThroughTheAssistant(t *testing.T) {
 	server.visions.plans = append(server.visions.plans, vision.PlanRecord{ID: "plan-other", Title: "Digest", Status: vision.PlanNotStarted})
 	build.PlanID = "plan-new"
 	server.approve(t, build)
-	if strings.Join(server.visions.built, ",") != "plan-new" || server.modes.received != project.AssistantModeBuilds ||
+	if strings.Join(server.visions.built, ",") != "plan-new" ||
 		strings.Join(server.stub.launched, ",") != "prj_shop" || server.visions.plans[1].Built() ||
 		server.stub.resolvedResult != "Building the plan “Stock sync, nightly”. Mayka sets the project up and builds it." {
-		t.Fatalf("built=%v mode=%q launched=%v result=%q", server.visions.built, server.modes.received, server.stub.launched, server.stub.resolvedResult)
+		t.Fatalf("built=%v launched=%v result=%q", server.visions.built, server.stub.launched, server.stub.resolvedResult)
+	}
+	// The plan's slices, and only they, are handed to her as a goal named
+	// for the plan; the project's own policies stay as they were.
+	if server.stub.handedScope != "prj_shop" || server.stub.handedTitle != "Stock sync, nightly" ||
+		strings.Join(server.stub.handedItems, ",") != "plan-new-read,plan-new-write" {
+		t.Fatalf("handed %q in %q: %v", server.stub.handedTitle, server.stub.handedScope, server.stub.handedItems)
+	}
+	if server.projects.receivedMergePolicy != "" || server.projects.receivedAutonomyPolicy != "" {
+		t.Fatalf("building the plan set the project's policies: merge %q, autonomy %q",
+			server.projects.receivedMergePolicy, server.projects.receivedAutonomyPolicy)
 	}
 	// Pressed again, or for a plan the user deleted, the card settles.
 	server.approve(t, build)
@@ -250,15 +263,46 @@ func TestThePlansRoutes(t *testing.T) {
 		t.Fatalf("revising a plan that is not there: status %d: %s", recorder.Code, recorder.Body.String())
 	}
 
-	// Building it themselves, the user's project keeps how it works.
+	// Building it themselves, the user hands Mayka nothing and nothing is
+	// launched.
 	if recorder := server.call(http.MethodPost, "/api/v1/projects/prj_shop/vision/plans/plan-old/build", `{"autopilot":false}`); recorder.Code != http.StatusOK ||
-		strings.Join(server.visions.built, ",") != "plan-old" || server.modes.received != "" || len(server.stub.launched) != 0 {
-		t.Fatalf("build: status %d, built=%v mode=%q", recorder.Code, server.visions.built, server.modes.received)
+		strings.Join(server.visions.built, ",") != "plan-old" || server.stub.handedScope != "" || len(server.stub.launched) != 0 {
+		t.Fatalf("build: status %d, built=%v handed=%q launched=%v", recorder.Code, server.visions.built, server.stub.handedScope,
+			server.stub.launched)
 	}
 	if recorder := server.call(http.MethodPost, "/api/v1/projects/prj_shop/vision/plans/plan-old/build", `{}`); recorder.Code != http.StatusConflict ||
 		!strings.Contains(recorder.Body.String(), "plan_built") {
 		t.Fatalf("building it twice: status %d: %s", recorder.Code, recorder.Body.String())
 	}
+
+	// Build it with autopilot hands her the plan's slices as a goal and
+	// launches the project; it sets no mode on it (the assistant-mode route
+	// is gone, so calling it would fail the build).
+	if recorder := server.call(http.MethodPost, "/api/v1/projects/prj_shop/vision/plans/plan-new/build", `{"autopilot":true}`); recorder.Code != http.StatusOK ||
+		server.stub.handedScope != "prj_shop" || server.stub.handedTitle != "Export" ||
+		strings.Join(server.stub.handedItems, ",") != "plan-new-read,plan-new-write" ||
+		strings.Join(server.stub.launched, ",") != "prj_shop" ||
+		server.projects.receivedMergePolicy != "" || server.projects.receivedAutonomyPolicy != "" {
+		t.Fatalf("build with autopilot: status %d: %s; handed %q %v in %q, launched %v, merge %q", recorder.Code, recorder.Body.String(),
+			server.stub.handedTitle, server.stub.handedItems, server.stub.handedScope, server.stub.launched,
+			server.projects.receivedMergePolicy)
+	}
+	// A plan with nothing left to build hands her nothing, and is still
+	// launched; another failure to hand it over stops before the launch.
+	server.visions.plans = append(server.visions.plans,
+		vision.PlanRecord{ID: "plan-done", Title: "Done already", Status: vision.PlanNotStarted},
+		vision.PlanRecord{ID: "plan-fail", Title: "Fails", Status: vision.PlanNotStarted})
+	server.stub.handErr, server.stub.launched = conversations.ErrNothingLeft, nil
+	if recorder := server.call(http.MethodPost, "/api/v1/projects/prj_shop/vision/plans/plan-done/build", `{"autopilot":true}`); recorder.Code != http.StatusOK ||
+		strings.Join(server.stub.launched, ",") != "prj_shop" {
+		t.Fatalf("a plan with nothing left: status %d: %s (launched %v)", recorder.Code, recorder.Body.String(), server.stub.launched)
+	}
+	server.stub.handErr, server.stub.launched = conversations.ErrUnavailable, nil
+	if recorder := server.call(http.MethodPost, "/api/v1/projects/prj_shop/vision/plans/plan-fail/build", `{"autopilot":true}`); recorder.Code != http.StatusBadGateway ||
+		!strings.Contains(recorder.Body.String(), "autopilot_not_started") || len(server.stub.launched) != 0 {
+		t.Fatalf("a hand-over that fails: status %d: %s (launched %v)", recorder.Code, recorder.Body.String(), server.stub.launched)
+	}
+	server.stub.handErr = nil
 
 	if recorder := server.call(http.MethodDelete, "/api/v1/projects/prj_shop/vision/plans/plan-late", ``); recorder.Code != http.StatusNoContent ||
 		strings.Join(server.visions.deleted, ",") != "plan-late" {

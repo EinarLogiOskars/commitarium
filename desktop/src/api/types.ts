@@ -97,12 +97,6 @@ export type MergePolicy = "require_user_approval" | "auto_after_gates";
 // clarification) still stop in both modes.
 export type AutonomyPolicy = "review_each_phase" | "run_to_completion";
 
-/** How the assistant works in a project (ADR-027): it assists by default,
- * proposing cards the user approves and leaving the user's work orders to
- * them; or it builds everything (on for a project the top-level assistant
- * created), owning the whole project, the user's work orders included. */
-export type AssistantMode = "builds" | "assists";
-
 export interface DialogueLimits {
   planning_rounds: number;
   implementation_review_rounds: number;
@@ -138,12 +132,6 @@ export interface Project {
   /** It arrived with code already written: imported, or installed from the
    * Marketplace. */
   imported?: boolean;
-  /** Absent on older coordinators: read it through assistantMode(). The
-   * level that holds: its own, or its workspace's when it set none. */
-  assistant_mode?: AssistantMode;
-  /** Its own level; null when it follows its workspace ("Same as
-   * workspace"), which outside a workspace is Ask first. */
-  own_assistant_mode?: AssistantMode | null;
   /** The workspace (group, grp_…) the project belongs to; absent in none. */
   group_id?: string;
   forgejo_repository?: ForgejoRepository;

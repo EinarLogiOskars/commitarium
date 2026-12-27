@@ -421,12 +421,37 @@ func TestTheAssistantIsToldHowToRecover(t *testing.T) {
 	}
 }
 
-// She never starts a goal herself; she drops an item the user skips.
+// A goal is the user's to hand her: she takes start_autopilot only on their
+// word, in the project's own chat, and drops an item the user skips. Her
+// brief names no modes (ADR-044).
 func TestTheRulesHandGoalsToTheUser(t *testing.T) {
 	instructions := rules("prj_test", MainChat, Settings{})
-	if strings.Contains(instructions, "start_autopilot") || !strings.Contains(instructions, "you never start one") ||
-		!strings.Contains(instructions, "drop_goal_item") {
-		t.Fatalf("rules = %q", instructions)
+	for _, want := range []string{
+		"start_autopilot (priority, or -1 for the whole vision) hands you one: take it with asked true only when the user's message said to build those items",
+		"otherwise it is a card they approve", "Work handed to you while a goal is on joins it.", "drop_goal_item",
+		"How you work here (your say):", "There are no modes.",
+		"create_work_order: set finish, with asked, when the user asked for the work and left it to you",
+		"building a plan or taking a goal unless their message said so",
+		"merging work that is not yours to finish unless they said so",
+	} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("rules lack %q", want)
+		}
+	}
+	for _, gone := range []string{"you never start one", "Under Ask first", "Under Build everything", "build_everything",
+		"How much you do here"} {
+		if strings.Contains(instructions, gone) {
+			t.Errorf("rules still say %q", gone)
+		}
+	}
+	for _, scope := range []string{TopLevel, "grp_shop"} {
+		chat := MainChat
+		if scope == TopLevel {
+			chat = OwnChat
+		}
+		if elsewhere := rules(scope, chat, Settings{}); !strings.Contains(elsewhere, "never propose start_autopilot or") {
+			t.Errorf("%s: the rules do not keep goals with each project's own chat", scope)
+		}
 	}
 	if strings.Contains(workInstructions, "start_autopilot") || strings.Contains(workInstructions, "Fix each in turn") {
 		t.Fatalf("work instructions still script her: %q", workInstructions)

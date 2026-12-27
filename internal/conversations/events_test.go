@@ -193,12 +193,15 @@ func TestEventsWakeTheAssistantOneTurnAtATime(t *testing.T) {
 }
 
 // News (a merge, work back in Ready) stays a line in the chat where the
-// assistant only assists: it would repeat it on the user's next message.
-// Where it drives the work, it wakes it to move on.
+// assistant holds no goal: it would repeat it on the user's next message.
+// Where it drives the work (a goal is on), it wakes it to move on.
 func TestNewsWakesTheAssistantOnlyWhereItDrivesTheWork(t *testing.T) {
-	for _, mode := range []project.AssistantMode{project.AssistantModeAssists, project.AssistantModeBuilds} {
+	for _, driving := range []bool{false, true} {
 		service, worker := newTestService(t)
-		service.config.Projects = gapProjects{mode: mode}
+		service.config.Projects = gapProjects{}
+		if driving {
+			holdGoal(t, service, "prj_test", "log", "chart")
+		}
 		current := map[string]work{"fea_1": {Title: "Log", State: feature.StateImplementing, RunID: "run_1",
 			RunStatus: execution.RunStatusRunning}}
 		snapshot := func(context.Context, string) (view, error) { return view{Work: current}, nil }
@@ -211,13 +214,13 @@ func TestNewsWakesTheAssistantOnlyWhereItDrivesTheWork(t *testing.T) {
 		}
 		stored, _ := service.read("prj_test")
 		if lastEvent(stored.Conversation) != `"Log" merged.` {
-			t.Fatalf("%s: the merge is not in the chat: %+v", mode, stored.Messages)
+			t.Fatalf("driving %t: the merge is not in the chat: %+v", driving, stored.Messages)
 		}
 		woke := len(worker.puts) == 1
-		if woke != (mode == project.AssistantModeBuilds) || len(stored.PendingEvents) != 0 {
-			t.Fatalf("%s: woke = %v, pending = %v", mode, woke, stored.PendingEvents)
+		if woke != driving || len(stored.PendingEvents) != 0 {
+			t.Fatalf("driving %t: woke = %v, pending = %v", driving, woke, stored.PendingEvents)
 		}
-		if mode == project.AssistantModeBuilds {
+		if driving {
 			continue
 		}
 		// The user's next message does not recap it.

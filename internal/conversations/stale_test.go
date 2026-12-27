@@ -8,16 +8,15 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
-// A card whose work order already got where it leads settles itself, while
-// the assistant only assists too: started, closed, or no longer blocked.
+// A card whose work order already got where it leads settles itself, also
+// where she holds no goal and takes nothing: started, closed, or no longer blocked.
 // New work and messages to a working lead never go stale.
-func TestStaleCardsSettleThemselvesInEveryMode(t *testing.T) {
+func TestStaleCardsSettleThemselvesWithoutAGoal(t *testing.T) {
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeAssists}
+	service.config.Projects = gapProjects{}
 	service.config.Features = &featuresStub{features: []feature.Feature{
 		{ID: "fea_started", Title: "Glossary", State: feature.StateImplementing},
 		{ID: "fea_ready", Title: "Sort", State: feature.StateReady},
@@ -48,7 +47,7 @@ func TestStaleCardsSettleThemselvesInEveryMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if apply, err := service.autopilotActions(t.Context(), "prj_test"); err != nil || len(apply) != 0 {
-		t.Fatalf("assisting, autopilot applied %+v err=%v", apply, err)
+		t.Fatalf("autopilot applied %+v err=%v, though she took nothing", apply, err)
 	}
 	conversation, _ := service.Get(t.Context(), "prj_test")
 	want := map[string]string{
@@ -75,7 +74,7 @@ func TestStaleCardsSettleThemselvesInEveryMode(t *testing.T) {
 // the card instead of leaving it for the user's approval.
 func TestARefusedStaleActionSettlesInsteadOfWaiting(t *testing.T) {
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeBuilds}
+	service.config.Projects = gapProjects{}
 	features := &featuresStub{features: []feature.Feature{{ID: "fea_glossary", Title: "Glossary", State: feature.StateReady}}}
 	service.config.Features = features
 	stored, _ := service.read("prj_test")
@@ -138,7 +137,7 @@ func TestAutopilotActiveAtFollowsItsLastStep(t *testing.T) {
 // than both, or one for another priority, still waits.
 func TestAnAutopilotCardSettlesOnceAutopilotTookItOn(t *testing.T) {
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeAssists}
+	service.config.Projects = gapProjects{}
 	service.config.Features = &featuresStub{}
 	stored, err := service.read("prj_test")
 	if err != nil {
@@ -176,7 +175,7 @@ func TestAnAutopilotCardSettlesOnceAutopilotTookItOn(t *testing.T) {
 // plan was built some other way, such as from the plan page.
 func TestABuildItCardSettlesOnceThePlanIsBuilt(t *testing.T) {
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeAssists}
+	service.config.Projects = gapProjects{}
 	service.config.Features = &featuresStub{}
 	visions := &keptVision{plans: []vision.PlanRecord{{ID: "plan-a1", Status: vision.PlanNotStarted}}}
 	service.config.Visions = visions

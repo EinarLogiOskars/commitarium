@@ -74,7 +74,7 @@ func newLooseChats(t *testing.T, actions ...featureartifact.AssistantAction) loo
 	recorder := &wakeRecorder{Service: service, woken: map[string]string{}}
 	visions := &planningVisions{}
 	// New apps are made through the same projects.
-	apps := appProjects{&assistantModeProjects{recordingProjectService: projects}}
+	apps := appProjects{projects}
 	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(apps, &recordingFeatureService{}, nil, nil, nil, nil,
 		nil, nil, nil, nil, nil, nil, recorder, agents, visions)
 	return looseChats{service: recorder, projects: projects, visions: visions, handler: handler}

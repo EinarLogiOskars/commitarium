@@ -87,12 +87,11 @@ Exposing this API beyond the host loopback interface is unsupported.
 | `POST` | `/api/v1/projects/{projectID}/features/{featureID}/close` | Close a work order without merging it, keeping its history |
 | `PUT` | `/api/v1/projects/{id}/name` | Rename a project or app (`{"name"}`, at most 120 characters); its repository keeps its own name |
 | `PUT` | `/api/v1/projects/{id}/app` | Mark a project as an app (`{"app": true}`) or a project only; projects answer `app`. A project that changes kind takes that kind's level of the assistant's say |
-| `PUT` | `/api/v1/projects/{id}/assistant-mode` | Set the level of the assistant's say (`{"assistant_mode": "builds"}` for Build everything or `"assists"` for Ask first, ADR-041; the path and field keep ADR-027's name), or clear it with `null` or `"inherit"` ("Same as workspace", W3). Projects answer `assistant_mode`, the level that holds (their own, else their workspace's, else `assists`), and `own_assistant_mode`, their own or `null`. A new project sets none (apps from a sentence and Build it set `builds`), so in a workspace it follows the workspace's. Whenever the level that holds rises to Build everything (this route, the workspace's say, or a move into a workspace that builds), the project's work runs to completion, merges after its gates, and the project is handed over |
-| `GET` | `/api/v1/groups` | List the workspaces (groups, `grp_…`; ONE_MAYKA_PLAN.md Decision 3), each with `id`, `name`, `assistant_mode`, `say_words` (absent when none), `created_at`, `updated_at` |
+| `GET` | `/api/v1/groups` | List the workspaces (groups, `grp_…`; ONE_MAYKA_PLAN.md Decision 3), each with `id`, `name`, `say_words` (absent when none), `created_at`, `updated_at` |
 | `POST` | `/api/v1/groups` | Create a workspace (`{"name"}`, at most 120 characters) |
 | `GET` | `/api/v1/groups/{id}` | Read a workspace |
 | `PUT` | `/api/v1/groups/{id}/name` | Rename a workspace (`{"name"}`) |
-| `PUT` | `/api/v1/groups/{id}/say` | Set the workspace's say (W3): `{"assistant_mode": "builds"\|"assists", "words": "…"}`, either or both (`words` at most 2000 bytes; `""` clears them). Its projects that set no level of their own follow its level, and every member's chat reads its words beside the project's own. Answers the workspace |
+| `PUT` | `/api/v1/groups/{id}/say` | Set the workspace's say (W3, ADR-044): `{"words": "…"}` (at most 2000 bytes; `""` clears them), Mayka's words on how the user likes her to work. Every member's chat reads them beside the project's own. Answers the workspace |
 | `DELETE` | `/api/v1/groups/{id}` | Delete a workspace: its projects stay, moved out, and only its own chats go; `409 assistant_busy` while one of its chats still answers |
 | `PUT` | `/api/v1/projects/{id}/group` | Move a project into a workspace (`{"group_id"}`), out of any other it was in; answers the project, whose `group_id` names its workspace (absent when in none). Its chats stay its own. A level the project set stays; one it did not set follows the new workspace's |
 | `DELETE` | `/api/v1/projects/{id}/group` | Move a project out of its workspace; answers the project |
@@ -2962,23 +2961,24 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   closing a work order the user created, even one a goal handed over,
   unless `asked` or the goal replaces it once its recovery ran out;
   `create_app`,
-  `plan_project`, `build_plan` unless `asked`, and `start_autopilot` (a goal
-  is only the user's to hand; the assistant's turns no longer offer it, and
-  an older card waits for the user's approval); `back_to_ready` while the
-  say is Ask first; and the loop bounds (16 running work orders, eight
+  `plan_project`; `build_plan` and `start_autopilot` unless `asked` (work
+  is only the user's to hand); `merge_work_order` and `back_to_ready` on
+  work that is not handed to her (a work order that merges by itself, or
+  one her goal hands her) unless `asked`; and the loop bounds (16 running work orders, eight
   automatic continues per work order, two refusal wakes in a row). A taken
   action a hard limit stops stays a card with `left_for_user` and
-  `left_reason`, the reason in plain words. `set_say` records how much the
-  assistant does in the project, as the user told it: `level`
-  (`ask_first` or `build_everything`, empty keeps it) sets the project's
-  `assistant_mode` as `PUT .../assistant-mode` does (`assists` is Ask first,
-  `builds` Build everything), and `words` (at most 2000 bytes, empty keeps
-  them) replace its own words, answered as the conversation's
+  `left_reason`, the reason in plain words. `set_say` records how the
+  user likes the assistant to work in the project, in its own `words` (at
+  most 2000 bytes), which replace the ones kept, answered as the conversation's
   `say: {"words", "updated_at"}`. In a workspace's chat, `set_say` with
   `project_id` sets that project's say, and without it the workspace's, as
-  `PUT /api/v1/groups/{id}/say` does, under the same hard limit: raising
-  the level waits for the user unless asked or the workspace builds
-  everything already. `drop_goal_item` drops `vision_item_id`
+  `PUT /api/v1/groups/{id}/say` does. The say has no level (ADR-044).
+  `create_work_order` may carry `finish`: with `asked`, or for an item of
+  the active goal, the work order runs to completion and merges once its
+  gates pass; without, it keeps the project's policies and `finish` is
+  dropped. `start_autopilot` with `priority` (a level, or `-1` for the whole
+  vision) hands her those open items as a goal: taken with `asked`, a card
+  otherwise. `drop_goal_item` drops `vision_item_id`
   from the active goal, with `reason` why the user skips it: it moves to the
   goal's `dropped` and no longer counts, so the goal finishes once the rest
   is done (`400` without an active goal or when the item is not one of its). `write_vision` has the vision written, or
@@ -3128,44 +3128,42 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   items as the user would (with a new work order started, one per item, and at
   most two continues per work order), and closes duplicates it created itself,
   except premium ones, and
-  closes the goal when every item is done. `409 autopilot_active` while one is
-  on; `400` when the priority has nothing left. `DELETE .../{scope}/autopilot`
+  closes the goal when every item is done. While one is on, the priority's
+  open items join it; `400` when the priority has nothing left. `DELETE .../{scope}/autopilot`
   stops it. `GET /api/v1/assistant/autopilot` answers `{"goals": {projectID:
   goal}, "launches": {projectID: stage}}` for every project with autopilot on
   and every app still being launched.
 - `POST .../{scope}/launch` (empty body) launches a new app (ADR-024): once
   its vision is written, the coordinator sets up the stack it recommends and,
-  when the setup merges, moves the launch to building; no goal starts, the
-  app's say being Build everything. Build it with `autopilot`
-  (`POST .../vision/plans/{planID}/build`) and `build_plan` likewise set the say to
-  Build everything and launch the project, without a goal. The
+  when the setup merges, moves the launch to building and hands the
+  assistant the whole vision as a goal, unless one is on. Build it with
+  `autopilot` (`POST .../vision/plans/{planID}/build`) and `build_plan` hand
+  her the plan's slices as a goal, added to the goal that is on, and launch
+  the project. `POST .../{scope}/autopilot` on a project whose goal is on
+  adds the priority's open items to it. The
   conversation's `launch` is `{"stage": "vision"|"setup"|"building",
   "started_at"}`.
 - Wakes say what happened and how things stand, never what to do
   (ADR-041). What a project still lacks to run (a vision, a stack, open
   vision items with nothing running or queued, work orders nobody starts, an
   app's preview) is in the assistant's state as plain facts, at every level.
-  Where the assistant's say is Build everything, raising it there hands the
-  project over (cards the user dismissed before no longer stand; the
-  conversation keeps when as `builds_since`), a work order the user creates
+  While a goal is on in the project (ADR-044), cards the user dismissed
+  before it started no longer stand (the conversation keeps when as
+  `builds_since`), a work order the user creates
   by hand wakes it as news that stays the user's, merges and work back in
   Ready wake it as news, and the idle look wakes it once when nothing runs,
   nothing waits on the user (no card, no queued start), no chat is busy, its
-  agent is not at its usage limit, and the vision still has open items
-  (leaving out goal items it dropped). The idle look tells the same again
+  agent is not at its usage limit, and the goal still has open items
+  (leaving out those it dropped). The idle look tells the same again
   only after something changed: it keeps a fingerprint of the open items,
   every work order's state and the preview's last failure in the project's
   shared state (`idle_look`). A taken action the coordinator could not apply
   wakes it with the reason, at most twice in a row.
 
 `merge_work_order` merges the work order's newest run when it waits at its merge gate, as
-`POST /api/v1/runs/{id}/merge` does. Under Ask first Mayka may take it only when the user told her to
+`POST /api/v1/runs/{id}/merge` does. Mayka may take it when the work order is handed to her, or when the user told her to
 (`asked`); otherwise it waits as a card. Approving it answers `409 merge_not_ready` with plain words when
 the work order is not waiting to be merged or cannot merge yet.
-
-Changing a project's say level reaches its unfinished work orders and runs: raised to Build everything
-they take `auto_after_gates` and the runs waiting for merge approval merge; lowered to Ask first they and
-the project take `require_user_approval`.
 
 ## Project vision
 

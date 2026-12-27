@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
 // Opened on a Draft, the assistant hears which work order the user means
@@ -36,11 +35,11 @@ func TestTheFocusTellsTheAssistantWhatTheUserMeans(t *testing.T) {
 }
 
 // Opened on a work order that already started, the assistant says so
-// plainly, offers to pass the user's wishes to the working agent, and can
-// point at Ask first, rather than clarifying it as if it were a draft.
+// plainly and offers to pass the user's wishes to the working agent, rather
+// than clarifying it as if it were a draft; she names no mode (ADR-044).
 func TestTheFocusTellsTheAssistantAWorkOrderAlreadyStarted(t *testing.T) {
 	service, worker := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeBuilds}
+	service.config.Projects = gapProjects{}
 	service.config.Features = &featuresStub{features: []feature.Feature{
 		{ID: "fea_glossary", Title: "Add a beginner glossary", State: feature.StateImplementing},
 	}}
@@ -55,7 +54,6 @@ func TestTheFocusTellsTheAssistantAWorkOrderAlreadyStarted(t *testing.T) {
 		"“Add a beginner glossary” (fea_glossary, running (implementing))",
 		"already started, so do not clarify it as if it were a draft",
 		"recover_work_order with how message",
-		"with Ask first, in Project settings or by telling you",
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("instructions lack %q:\n%s", want, instructions)

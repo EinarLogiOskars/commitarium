@@ -147,7 +147,7 @@ func TestWorkspaceRoutes(t *testing.T) {
 	createdRecorder := serve(http.MethodPost, "/api/v1/groups", `{"name":" Shop "}`)
 	var created groupResponse
 	if err := json.NewDecoder(createdRecorder.Body).Decode(&created); err != nil || createdRecorder.Code != http.StatusCreated ||
-		!strings.HasPrefix(created.ID, "grp_") || created.Name != "Shop" || created.AssistantMode != project.AssistantModeAssists {
+		!strings.HasPrefix(created.ID, "grp_") || created.Name != "Shop" {
 		t.Fatalf("create = %d %+v err=%v", createdRecorder.Code, created, err)
 	}
 	other := serve(http.MethodPost, "/api/v1/groups", `{"name":"Home"}`)

@@ -18,8 +18,7 @@ import (
 // wakingConversations records what woke the assistant.
 type wakingConversations struct {
 	*conversationStub
-	woken     []string
-	handovers []string
+	woken []string
 }
 
 func (stub *wakingConversations) Wake(_ context.Context, scope, _, text string) error {
@@ -27,61 +26,27 @@ func (stub *wakingConversations) Wake(_ context.Context, scope, _, text string) 
 	return nil
 }
 
-func (stub *wakingConversations) HandOver(_ context.Context, scope string) error {
-	stub.handovers = append(stub.handovers, scope)
-	return nil
-}
-
-// Switching a project to building everything hands it to the assistant at
-// once; switching back, or setting the mode it has, wakes no one.
-func TestSwitchingToBuildingEverythingHandsTheProjectOver(t *testing.T) {
+// While she holds a goal, a work order the user creates by hand is news to
+// the assistant, told as a fact that it stays theirs; with no goal on, or
+// for a session, it wakes no one (ADR-044).
+func TestAWorkOrderTheUserAddsWakesTheAssistantThatHoldsAGoal(t *testing.T) {
+	active := &conversations.Goal{Title: "Finish P0", Status: conversations.GoalActive}
 	for name, test := range map[string]struct {
-		before, after project.AssistantMode
-		handsOver     bool
-	}{
-		"assisting to building":   {project.AssistantModeAssists, project.AssistantModeBuilds, true},
-		"a project from before":   {"", project.AssistantModeBuilds, true},
-		"building to assisting":   {project.AssistantModeBuilds, project.AssistantModeAssists, false},
-		"building, set once more": {project.AssistantModeBuilds, project.AssistantModeBuilds, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			projects := &assistantModeProjects{recordingProjectService: &recordingProjectService{
-				getByIDResult: project.Project{ID: "prj_app", AssistantMode: test.before},
-			}}
-			waker := &wakingConversations{conversationStub: &conversationStub{}}
-			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(projects, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, waker)
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
-				strings.NewReader(`{"assistant_mode":"`+string(test.after)+`"}`)))
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
-			}
-			if handed := len(waker.handovers) == 1 && waker.handovers[0] == "prj_app"; handed != test.handsOver {
-				t.Fatalf("handovers = %v, want handed over %t", waker.handovers, test.handsOver)
-			}
-		})
-	}
-}
-
-// Under Build everything, a work order the user creates by hand is news to
-// the assistant, told as a fact that it stays theirs; under Ask first, or a
-// session, it wakes no one.
-func TestAWorkOrderTheUserAddsWakesTheAssistantThatBuilds(t *testing.T) {
-	for name, test := range map[string]struct {
-		mode  project.AssistantMode
+		goal  *conversations.Goal
 		kind  feature.Kind
 		wakes bool
 	}{
-		"building, a work order": {project.AssistantModeBuilds, feature.KindWorkOrder, true},
-		"assisting":              {project.AssistantModeAssists, feature.KindWorkOrder, false},
-		"building, a session":    {project.AssistantModeBuilds, feature.KindSession, false},
+		"a goal, a work order": {active, feature.KindWorkOrder, true},
+		"no goal":              {nil, feature.KindWorkOrder, false},
+		"a stopped goal":       {&conversations.Goal{Title: "Finish P0", Status: conversations.GoalStopped}, feature.KindWorkOrder, false},
+		"a goal, a session":    {active, feature.KindSession, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			features := &recordingFeatureService{createResult: feature.Feature{
 				ID: "fea_sort", ProjectID: "prj_app", Title: "Sort the shelf", State: feature.StateDraft, Kind: test.kind,
 			}}
-			projects := &recordingProjectService{getByIDResult: project.Project{ID: "prj_app", AssistantMode: test.mode}}
-			waker := &wakingConversations{conversationStub: &conversationStub{}}
+			projects := &recordingProjectService{getByIDResult: project.Project{ID: "prj_app"}}
+			waker := &wakingConversations{conversationStub: &conversationStub{goal: test.goal}}
 			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(projects, features, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, waker)
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/projects/prj_app/features",
@@ -166,5 +131,72 @@ func TestBriefEarlyNoteNamesTheWorkAndSaysNotToWait(t *testing.T) {
 		if !strings.Contains(note, want) {
 			t.Fatalf("note %q lacks %q", note, want)
 		}
+	}
+}
+
+// A new work order of hers runs through and merges by itself only when it
+// was handed to her to finish: the user's message asked for it and left it
+// to her (finish, with asked), or it is for an item of the goal she holds.
+// Anything else keeps the project's own policies, so its merge waits for
+// the user's word (ADR-044).
+func TestOnlyHandedWorkOrdersAreCreatedToFinishThemselves(t *testing.T) {
+	holding := &conversations.Goal{Title: "Finish P0", Status: conversations.GoalActive,
+		Items: []conversations.GoalItem{{ID: "sort", Title: "Sort the shelf"}}}
+	stopped := &conversations.Goal{Title: "Finish P0", Status: conversations.GoalStopped,
+		Items: []conversations.GoalItem{{ID: "sort", Title: "Sort the shelf"}}}
+	for name, test := range map[string]struct {
+		finish, asked bool
+		item          string
+		goal          *conversations.Goal
+		finishes      bool
+	}{
+		"asked for and left to her":         {finish: true, asked: true, finishes: true},
+		"asked for, worked on together":     {asked: true},
+		"finish without the user's word":    {finish: true},
+		"her own idea":                      {},
+		"for an item of her goal":           {item: "sort", goal: holding, finishes: true},
+		"for an item outside her goal":      {item: "count", goal: holding},
+		"no item, while she holds a goal":   {goal: holding},
+		"for an item of a stopped goal":     {item: "sort", goal: stopped},
+		"for a vision item, without a goal": {item: "sort"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub := &conversationStub{goal: test.goal, action: conversations.Action{
+				ID: "act_1", Status: conversations.ActionProposed,
+				AssistantAction: featureartifact.AssistantAction{
+					Type: featureartifact.AssistantCreateWorkOrder, Reason: "Asked", Title: "Sort the shelf", Steps: "quick",
+					LeadAgent: "codex", LeadModel: "gpt-6-luna", VisionItemID: test.item,
+					Take: true, Finish: test.finish, Asked: test.asked,
+				},
+			}}
+			features := &recordingFeatureService{createResult: feature.Feature{
+				ID: "fea_sort", ProjectID: "prj_test", Title: "Sort the shelf", State: feature.StateDraft,
+			}}
+			projects := &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
+			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(projects, features, nil, nil, nil, nil, nil, nil, nil,
+				offeredModels, nil, nil, stub, testAgents())
+			// Approved without starting it: how it is created is the same
+			// when the watcher applies it for her.
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
+				"/api/v1/assistant/conversations/prj_test/actions/act_1/approve", strings.NewReader(`{}`)))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
+			}
+			if features.createCalls != 1 || features.receivedOverrides.CreatedBy != feature.CreatedByAssistant {
+				t.Fatalf("created %d, by %q", features.createCalls, features.receivedOverrides.CreatedBy)
+			}
+			merge, autonomy := features.receivedOverrides.MergePolicy, features.receivedOverrides.AutonomyPolicy
+			if !test.finishes {
+				if merge != nil || autonomy != nil {
+					t.Fatalf("merge %v, autonomy %v, want the project's own policies", merge, autonomy)
+				}
+				return
+			}
+			if merge == nil || *merge != project.MergePolicyAutoAfterGates ||
+				autonomy == nil || *autonomy != project.AutonomyPolicyRunToCompletion {
+				t.Fatalf("merge %v, autonomy %v, want it to run through and merge by itself", merge, autonomy)
+			}
+		})
 	}
 }

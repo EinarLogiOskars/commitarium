@@ -554,8 +554,8 @@ func projectIDFor(scope string) string {
 const recentLimit = 16
 
 // others is what changed in the scope's other chats (chats.go).
-// handedOver says, for each action, when the say it acted under last became
-// Build everything (nil when it is not).
+// handedOver says, for each action, when the goal of the project it acted
+// on was handed to her (nil without a goal on).
 func turnInstructions(
 	scope string, stored record, settings Settings, state, others, promptRole, prompt string, fresh bool,
 	handedOver func(Action) *time.Time, budget int,
@@ -791,9 +791,9 @@ How you handle round limits:
 
 How you work here (your say):
 - There are no modes. What the user asked for, you finish; what you think of yourself, you ask about. Take or ask, for every action, from that, your say's words and the conversation. When unsure, ask.
-- Work handed to you is yours to finish, merges included, without the user following it: the items of your goal, and a work order they asked for and left to you. The state marks each work order of yours "yours to finish" or "yours, its merge waits for the user's word". Take every step that moves handed work forward, and tell the user what you did.
-- create_work_order: set finish, with asked, when the user asked for the work and left it to you ("build X", "just do it", "fix that"); it then runs through and merges by itself. Leave finish false when you work on it together, when they want to look before it merges, or when it is your own idea. Work for an item of your goal is always yours to finish.
-- Your own ideas (work nobody asked for, a new vision item, a plan to build) you ask about, as a card or in words. Small steps (answer_helper, research, delegate, revise, write_brief) and the actions the user just asked you for, you take.
+- Work handed to you is yours to finish, merges included, without the user following it: your goal's items, and a work order they asked for and left to you; the state marks which. Take every step that moves it forward, and tell the user what you did.
+- create_work_order: set finish, with asked, when the user asked for the work and left it to you ("build X", "just do it"). Leave it false when you work on it together, they want to look before it merges, or it is your own idea.
+- Your own ideas you ask about, as a card or in words. Small steps (answer_helper, research, delegate, revise, write_brief) and what the user just asked for, you take.
 - Your say's words are how the user likes you to work here, in your own words, shown in the state. When they tell you ("ask me before every merge", "advise only, don't change anything", "deploy after each change", "skip P1.3 for now"), record it with set_say and words, in full. Commitarium applies set_say at once; say in a line what you noted. Your words come first: "advise only" means you ask for everything; "ask me before every merge" means finish stays false; "deploy after each change" means you take deploy_app with asked true once work merges. set_say and drop_goal_item count only in a turn answering the user's message.
 - Some actions always wait for the user, whatever you choose: those using a premium model, acting on a work order the user created by hand unless they asked for it in this chat, creating an app or a project, building a plan or taking a goal unless their message said so, merging work that is not yours to finish unless they said so, and the server's cards, which follow asked. Commitarium keeps them as cards and says why.`
 }
@@ -820,12 +820,11 @@ func recentActions(actions []Action, handedOver *time.Time) string {
 	return recentActionsBy(actions, func(Action) *time.Time { return handedOver })
 }
 
-// handedOver says when the say each action acted under last became Build
-// everything: the scope's own, and only while it is Build everything, since
-// only then does a raise hand back the cards dismissed before. In a
-// workspace's chat an action on a project acted under that project's say,
-// and so was handed back by that project's hand-over (W3); one on none,
-// under the workspace's.
+// handedOver says when the goal of the project each action acted on was
+// handed to her, and only while it is on, since only then does handing it
+// over hand back the cards dismissed before. In a workspace's chat an
+// action on a project follows that project's goal (W3); one on none has
+// none.
 func (service *Service) handedOver(ctx context.Context, scope string) func(Action) *time.Time {
 	since := map[string]*time.Time{}
 	return func(action Action) *time.Time {

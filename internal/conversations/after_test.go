@@ -64,9 +64,9 @@ func pageAfterLogin(t *testing.T, when string) (*Service, workspaceProjects, pro
 	t.Helper()
 	service, _ := newTestService(t)
 	projects := workspaceProjects{projects: map[string]*project.Project{
-		"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds,
+		"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_shop",
 			ForgejoRepository: &project.ForgejoRepository{Owner: "commitarium", Name: "api", DefaultBranch: "main"}},
-		"prj_ui": {ID: "prj_ui", Name: "UI", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
+		"prj_ui": {ID: "prj_ui", Name: "UI", GroupID: "grp_shop"},
 	}}
 	mine := func(id, title string, state feature.State) feature.Feature {
 		return feature.Feature{ID: id, Title: title, State: state, CreatedBy: feature.CreatedByAssistant}

@@ -671,6 +671,9 @@ func (service *Service) observe(
 		return err
 	}
 	current := seen.Work
+	// Work that is hers to finish is driven goal or not: its merge is told
+	// to her, so she tells the user it is done.
+	handed := service.handedWork(ctx, scope)
 	driving := false
 	// Its workspace's chats are read first: the service lock below is not
 	// taken twice.
@@ -706,7 +709,8 @@ func (service *Service) observe(
 			where := routeWorkOrder(at, event.WorkOrderID)
 			routed[where] = append(routed[where], event)
 		}
-		driving = driving || shared.Goal.active()
+		driving = driving || shared.Goal.active() ||
+			slices.ContainsFunc(events, func(event Event) bool { return handed[event.WorkOrderID] })
 		if shared.Goal.active() && seen.Plan != nil {
 			before := fmt.Sprint(shared.Goal.Items)
 			if shared.Goal.progress(*seen.Plan, current) {

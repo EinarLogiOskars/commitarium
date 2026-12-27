@@ -5,7 +5,6 @@ import { onPhone } from "../connection";
 import { PHONE_TITLE } from "./phoneTitle";
 import { WorkingList } from "./WorkingList";
 import { workingOn } from "./workingOn";
-import { BuildEverythingCard, FIRST_LOOK_NOTE } from "./BuildEverythingCard";
 import {
   AttachmentChips,
   forgetKeptFiles,
@@ -89,11 +88,10 @@ import { ApiError } from "../api/client";
 import { openAppWindow, webviewSnapshot, webviewSnapshotSupported } from "../ipc";
 import { getVision, listPlans } from "../api/vision";
 import { developerModeOn } from "../devMode";
-import { getProject } from "../api/projects";
-import { getGroup, isGroupScope } from "../api/groups";
+import { isGroupScope } from "../api/groups";
 import { listFeatures } from "../api/features";
-import type { AssistantMode, Feature, Vision, VisionItem, VisionPriority } from "../api/types";
-import { appliesItself, sayLevel, sayLevelInWords, saysApplied } from "./maykaSay";
+import type { Feature, Vision, VisionItem, VisionPriority } from "../api/types";
+import { appliesItself } from "./maykaSay";
 import { Markdown } from "./Markdown";
 import { useCatalogModels, useModelName, useSuggestedModel } from "./useModelName";
 import { agentName, reloadAgents, useAgentList, useAgents } from "./useAgents";
@@ -448,37 +446,9 @@ export function ChatView({
   const guidance = assistantGuidance(agents, settings);
   const [setUp, setSetUp] = useState<null | "agents" | "assistant">(null);
 
-  // The level of Mayka's say in the project (ADR-041): under Build
-  // everything a card is only what needs the user, asked plainly. Read when
-  // the scope changes and when the assistant reloads.
-  const [level, setLevel] = useState<AssistantMode | null>(null);
-  const loadLevel = useCallback(() => {
-    if (scope === "commitarium") {
-      setLevel(null);
-      return;
-    }
-    if (isGroupScope(scope)) {
-      getGroup(scope)
-        .then((group) => setLevel(group.assistant_mode))
-        .catch(() => undefined);
-      return;
-    }
-    getProject(scope)
-      .then((project) => setLevel(sayLevel(project)))
-      .catch(() => undefined);
-  }, [scope]);
-  useEffect(() => {
-    setLevel(null);
-    loadLevel();
-    window.addEventListener(ASSISTANT_CHANGED, loadLevel);
-    return () => window.removeEventListener(ASSISTANT_CHANGED, loadLevel);
-  }, [loadLevel]);
-  // Her say may change the level as she records what the user told her.
-  const said = saysApplied(conversation?.actions ?? []);
-  useEffect(() => {
-    if (said) loadLevel();
-  }, [said, loadLevel]);
-  const buildsEverything = level === "builds";
+  // While Mayka holds work the user handed her (a goal is on, ADR-044) a
+  // card is only what needs the user, asked plainly.
+  const buildsEverything = conversation?.goal?.status === "active";
 
   // Vision items by ID, labelled "P0.2 Title", for the cards.
   const [visionItems, setVisionItems] = useState<Map<string, string>>(new Map());
@@ -1333,10 +1303,6 @@ export function ChatView({
   // The chat's rows in order: messages and cards as they are, and the quiet
   // lines between them deduplicated and folded into runs (quietLines.ts).
   const chatEntries: QuietEntry<ReactElement>[] = [];
-  // The first look at an imported project ends with a card that offers to
-  // let Mayka build everything, under her reply to it, while her say is Ask
-  // first.
-  let firstLookPending = false;
   const messages = conversation?.messages ?? [];
   // Notes two of Mayka's replies back are settled: the chat has moved on.
   // Two, not one: a note that lands while she writes a reply sits before
@@ -1344,7 +1310,6 @@ export function ChatView({
   const replies = messages.flatMap((message, at) => (message.role === "assistant" ? [at] : []));
   const settledBefore = replies.length > 1 ? replies[replies.length - 2] : -1;
   for (const [at, message] of messages.entries()) {
-    if (message.role === "event" && message.text === FIRST_LOOK_NOTE) firstLookPending = true;
     const settle = (line: QuietLine) => (at < settledBefore ? settledLine(line) : line);
     if (message.role === "event") {
       if (foldedEvent(message.text, groupedTitles)) continue;
@@ -1422,14 +1387,6 @@ export function ChatView({
     }
     // A helper's result comes back as a card under its event line.
     chatEntries.push(...turnEntries(message.id));
-    if (firstLookPending && message.role === "assistant") {
-      firstLookPending = false;
-      if (level === "assists" && inProject) {
-        chatEntries.push({
-          block: <BuildEverythingCard key={`${message.id}:build-everything`} projectId={scope} />,
-        });
-      }
-    }
   }
   const chatRows: ReactNode[] = [];
   let quietStack: ReactElement[] = [];
@@ -1463,19 +1420,6 @@ export function ChatView({
   }
   flushQuiet();
 
-  // Her say's level.
-  const meta = (
-    <>
-      {level && (
-        <span
-          className="pill assistant-drawer__mode"
-          title={`${sayLevelInWords(level).description} Change it in ${inGroup ? "Workspace" : "Project"} settings, or tell her.`}
-        >
-          {sayLevelInWords(level).label}
-        </span>
-      )}
-    </>
-  );
   const notesButton = (
     <button
       className={`ghost ${notesOpen ? "ghost--on" : ""}`}
@@ -1515,7 +1459,6 @@ export function ChatView({
           </h1>
         </div>
         {chips}
-        {meta}
         <span className="chat-view__spacer" />
         {notesButton}
         {actions}
@@ -1529,7 +1472,6 @@ export function ChatView({
           </strong>
           {notesButton}
         </div>
-        {level && <div className="assistant-drawer__meta">{meta}</div>}
       </header>
     );
 
@@ -1811,7 +1753,6 @@ export function ChatView({
               Mayka
             </button>
             {conversation.model && <span>{modelName(conversation.model)}</span>}
-            {phone && meta}
             {phone && notesButton}
             {goal?.status === "active" && (
               <span className="pill composer__autopilot">
@@ -1922,7 +1863,7 @@ function ActionCard({
   held?: string;
   /** "P0.2 Title" for the vision item a new work order delivers. */
   visionLabel?: string;
-  /** Where Mayka's say is Build everything, a card is only what needs the
+  /** While Mayka holds handed work, a card is only what needs the
    * user: one plain question with one action, its details on hover. */
   plain?: boolean;
   onChanged: (conversation: Conversation) => void;

@@ -353,7 +353,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 }
 
 // propose turns a helper's result into a card, taken where Mayka's say is
-// Build everything and asked for otherwise (ADR-041). A newer result
+// handed work (a goal is on) and asked for otherwise (ADR-044). A newer result
 // replaces an older card still waiting.
 func (stored *record) propose(helper Helper, text string, take bool, now time.Time) {
 	card := featureartifact.AssistantAction{Helper: helper.ID, Description: text, Take: take, ProjectID: helper.ProjectID}

@@ -702,9 +702,9 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			writeConversationError(w, err)
 			return
 		}
-		result, ok = fmt.Sprintf("Mayka builds P%d.", action.Priority), true
+		result, ok = fmt.Sprintf("Autopilot is on: finish P%d.", action.Priority), true
 		if action.Priority == conversations.AllPriorities {
-			result = "Mayka builds the rest of the vision."
+			result = "Autopilot is on: finish the vision."
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "unknown_action", "the action is not one Commitarium can run")
@@ -1260,8 +1260,6 @@ func writeConversationError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "no_agents", err.Error())
 	case errors.Is(err, conversations.ErrNotSetUp):
 		writeError(w, http.StatusConflict, "assistant_not_set_up", err.Error())
-	case errors.Is(err, conversations.ErrGoalActive):
-		writeError(w, http.StatusConflict, "autopilot_active", "autopilot is already on; stop it first")
 	case errors.Is(err, conversations.ErrBusy):
 		writeError(w, http.StatusConflict, "assistant_busy", err.Error())
 	case errors.Is(err, conversations.ErrNotPending):

@@ -16,13 +16,12 @@ type appProjectsStub struct{ projectsStub }
 
 func (appProjectsStub) GetByID(ctx context.Context, id string) (project.Project, error) {
 	stored, err := projectsStub{}.GetByID(ctx, id)
-	// An app the top-level assistant created builds everything.
-	stored.App, stored.AssistantMode = true, project.AssistantModeBuilds
+	stored.App = true
 	return stored, err
 }
 
-// A launch goes from the vision to its stack to building, where Mayka builds
-// everything: no goal starts (ADR-041).
+// A launch goes from the vision to its stack to building, where the new
+// app's whole vision is handed to Mayka as a goal (ADR-044).
 func TestALaunchGoesFromVisionToSetupToBuilding(t *testing.T) {
 	service, _ := newTestService(t)
 	visions := &visionStub{}
@@ -65,11 +64,49 @@ func TestALaunchGoesFromVisionToSetupToBuilding(t *testing.T) {
 	features.features = []feature.Feature{{ID: "fea_setup", Title: projectSetupTitle, State: feature.StateCompleted}}
 	watcher.launch(t.Context(), "prj_test")
 	conversation, _ := service.Get(t.Context(), "prj_test")
-	if conversation.Launch.Stage != LaunchBuilding || conversation.Goal != nil {
-		t.Fatalf("launch = %+v goal = %+v", conversation.Launch, conversation.Goal)
+	if conversation.Launch.Stage != LaunchBuilding {
+		t.Fatalf("launch = %+v", conversation.Launch)
+	}
+	goal := conversation.Goal
+	if !goal.active() || goal.Level != AllPriorities || len(goal.Items) != 2 || !goal.Holds("log") || !goal.Holds("goal") ||
+		!service.Driving(t.Context(), "prj_test") {
+		t.Fatalf("goal = %+v, want the whole vision handed to her", goal)
 	}
 	if launches, _ := service.ActiveLaunches(t.Context()); len(launches) != 0 {
 		t.Fatalf("a built app is still launching: %v", launches)
+	}
+}
+
+// A project launched by Build it holds its plan's items already: its launch
+// leaves that goal as it is, and hands her nothing more of the vision.
+func TestALaunchKeepsTheGoalBuildItHandedHer(t *testing.T) {
+	service, _ := newTestService(t)
+	visions := &visionStub{plan: featureartifact.VisionPlan{
+		Stack: &featureartifact.VisionStack{Presets: []string{"node-lts"}},
+		Priorities: []featureartifact.VisionPriority{
+			{Level: 0, Items: []featureartifact.VisionItem{{ID: "log", Title: "Log a meal"}}},
+			{Level: 1, Items: []featureartifact.VisionItem{{ID: "goal", Title: "Calorie goal"}}},
+		},
+	}}
+	features := &featuresStub{features: []feature.Feature{{ID: "fea_setup", Title: projectSetupTitle, State: feature.StateCompleted}}}
+	service.config.Visions, service.config.Features = visions, features
+	watcher := Watcher{Service: service, Features: features, Visions: visions,
+		SetUp: func(context.Context, string, []string, string) error { return nil }}
+	if _, err := service.HandItems(t.Context(), "prj_test", "Meals", []string{"log"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StartLaunch(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		watcher.launch(t.Context(), "prj_test")
+	}
+	conversation, _ := service.Get(t.Context(), "prj_test")
+	if conversation.Launch == nil || conversation.Launch.Stage != LaunchBuilding {
+		t.Fatalf("launch = %+v", conversation.Launch)
+	}
+	if goal := conversation.Goal; !goal.active() || len(goal.Items) != 1 || !goal.Holds("log") || goal.Holds("goal") {
+		t.Fatalf("goal = %+v, want only the plan's item", goal)
 	}
 }
 

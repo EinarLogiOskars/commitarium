@@ -57,8 +57,10 @@ func TestAutopilotDrivesAGoalAndEndsWhenItIsDone(t *testing.T) {
 		goal.Items[0].Label != "P0.2" || goal.Items[1].WorkOrderID != "fea_edit" {
 		t.Fatalf("goal = %+v", goal)
 	}
-	if _, err := service.StartGoal(t.Context(), "prj_test", 0); !errors.Is(err, ErrGoalActive) {
-		t.Fatalf("a second goal started: %v", err)
+	// Handing her the same work again changes nothing.
+	again, err := service.StartGoal(t.Context(), "prj_test", 0)
+	if err != nil || len(again.Goal.Items) != 2 || again.Goal.Title != goal.Title || len(again.Messages) != len(conversation.Messages) {
+		t.Fatalf("handed the same priority twice: %+v err=%v", again.Goal, err)
 	}
 
 	// The first look wakes the assistant to start on the goal.
@@ -329,16 +331,15 @@ func TestAutopilotClosesOnlyItsOwnDuplicates(t *testing.T) {
 	}
 }
 
-// modeProjectsStub is a project with an app flag and an assistant mode.
+// modeProjectsStub is a project with an app flag.
 type modeProjectsStub struct {
 	projectsStub
-	app  bool
-	mode project.AssistantMode
+	app bool
 }
 
 func (stub modeProjectsStub) GetByID(ctx context.Context, id string) (project.Project, error) {
 	stored, err := stub.projectsStub.GetByID(ctx, id)
-	stored.App, stored.AssistantMode = stub.app, stub.mode
+	stored.App = stub.app
 	return stored, err
 }
 
@@ -347,7 +348,7 @@ func (stub modeProjectsStub) GetByID(ctx context.Context, id string) (project.Pr
 // unless the user asked for it in the chat; her own start applies.
 func TestTheUsersWorkOrdersStayTheirsWhateverTheSay(t *testing.T) {
 	service, _ := newTestService(t)
-	service.config.Projects = modeProjectsStub{app: true, mode: project.AssistantModeBuilds}
+	service.config.Projects = modeProjectsStub{app: true}
 	service.config.Features = &featuresStub{features: []feature.Feature{
 		{ID: "fea_users", Title: "Prevent logging future nights", State: feature.StateDraft, CreatedBy: feature.CreatedByUser},
 		{ID: "fea_asked", Title: "Dark mode", State: feature.StateDraft, CreatedBy: feature.CreatedByUser},
@@ -365,11 +366,13 @@ func TestTheUsersWorkOrdersStayTheirsWhateverTheSay(t *testing.T) {
 	stored.Actions = append(stored.Actions, card("act_start_users", "fea_users", false),
 		card("act_start_asked", "fea_asked", true), card("act_start_ours", "fea_ours", false))
 	stored.Watched = map[string]string{"fea_users": "draft", "fea_ours": "draft"}
+	// She holds a goal, which hands her none of the user's own work orders.
+	stored.Goal = &Goal{Title: "Finish P0", Status: GoalActive, Items: []GoalItem{{ID: "chart", Title: "Weekly chart"}}}
 	if err := service.write(stored); err != nil {
 		t.Fatal(err)
 	}
 	if service.AutopilotHandles(t.Context(), "prj_test", "fea_users", time.Now()) {
-		t.Fatal("building everything, autopilot claims the user's work order")
+		t.Fatal("holding a goal, autopilot claims the user's work order")
 	}
 	apply, err := service.autopilotActions(t.Context(), "prj_test")
 	if err != nil || len(apply) != 2 || apply[0].ID != "act_start_asked" || apply[1].ID != "act_start_ours" {
@@ -384,18 +387,16 @@ func TestTheUsersWorkOrdersStayTheirsWhateverTheSay(t *testing.T) {
 	}
 }
 
-// Her instructions follow the say's level, not the app flag; in every level
-// an action she takes applies and one she asks for stays a card (ADR-041).
+// Her instructions are one set, with the app's part following the app flag;
+// everywhere an action she takes applies and one she asks for stays a card
+// (ADR-041, ADR-044).
 func TestHowTheAssistantWorksFollowsTheProjectsSetting(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		project modeProjectsStub
-		applies bool
 	}{
-		{"an app that assists", modeProjectsStub{app: true, mode: project.AssistantModeAssists}, false},
-		{"a project that builds", modeProjectsStub{mode: project.AssistantModeBuilds}, true},
-		{"an app from before the setting", modeProjectsStub{app: true}, false},
-		{"a project from before the setting", modeProjectsStub{}, false},
+		{"an app", modeProjectsStub{app: true}},
+		{"a project", modeProjectsStub{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service, worker := newTestService(t)
@@ -405,11 +406,11 @@ func TestHowTheAssistantWorksFollowsTheProjectsSetting(t *testing.T) {
 				t.Fatal(err)
 			}
 			instructions := worker.puts[0].Instructions
-			// One set of instructions at every level: the level is a fact
-			// in her state, not a branch of what she is told.
+			// One set of instructions everywhere, with no modes.
 			if !strings.Contains(instructions, "How you carry the work here:") ||
 				!strings.Contains(instructions, "report it in one or two short lines") ||
-				strings.Contains(instructions, "Your say here is") {
+				strings.Contains(instructions, "Your say here is") || strings.Contains(instructions, "Under Build everything") ||
+				strings.Contains(instructions, "Under Ask first") {
 				t.Fatalf("instructions lack the one set of work instructions:\n%s", instructions)
 			}
 			if app := strings.Contains(instructions, "This project is an app the user uses"); app != test.project.app {
@@ -511,23 +512,20 @@ func TestTheAssistantsEarlierWorkOrdersAreMarkedAsItsOwn(t *testing.T) {
 }
 
 // Sending work back to Ready throws it away, so autopilot leaves it to the
-// user (ADR-032).
+// user (ADR-032) when the work is not hers to finish: her own work order
+// whose merge waits for the user's word, outside any goal.
 func TestAutopilotLeavesBackToReadyToTheUser(t *testing.T) {
 	service, worker := newTestService(t)
-	service.config.Visions = &visionStub{plan: featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
-		{Level: 0, Items: []featureartifact.VisionItem{{ID: "list", Title: "Show the log", FeatureID: "fea_list"}}},
-	}}}
-	service.config.Features = &featuresStub{features: []feature.Feature{{ID: "fea_list", State: feature.StateImplementing}}}
-	if _, err := service.StartGoal(t.Context(), "prj_test", 0); err != nil {
-		t.Fatal(err)
-	}
+	service.config.Features = &featuresStub{features: []feature.Feature{{ID: "fea_list", State: feature.StateImplementing,
+		CreatedBy: feature.CreatedByAssistant}}}
 	if _, err := service.Send(t.Context(), "prj_test", "Go on", "msg-1"); err != nil {
 		t.Fatal(err)
 	}
 	worker.finish(workerhttp.TerminalResult{
 		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Starting over.",
 		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
-			{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Unusable", WorkOrderID: "fea_list", How: "back_to_ready"},
+			{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Unusable", WorkOrderID: "fea_list", How: "back_to_ready",
+				Take: true},
 		}},
 	})
 	if _, err := service.Get(t.Context(), "prj_test"); err != nil {
@@ -540,13 +538,55 @@ func TestAutopilotLeavesBackToReadyToTheUser(t *testing.T) {
 	}
 }
 
-// Where the assistant builds everything, it may start its stuck work over
-// itself, as it may close and replace it.
-func TestAutopilotSendsWorkBackToReadyWhereItBuildsEverything(t *testing.T) {
+// A work order the user made and handed her with a goal is hers to start
+// over when it is stuck, though it does not merge by itself.
+func TestAutopilotSendsWorkAGoalHandedHerBackToReady(t *testing.T) {
+	service, _ := newTestService(t)
+	service.config.Visions = &visionStub{plan: featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
+		{Level: 0, Items: []featureartifact.VisionItem{{ID: "list", Title: "Show the log", FeatureID: "fea_list"}}},
+	}}}
+	service.config.Features = &featuresStub{features: []feature.Feature{{ID: "fea_list", Title: "Show the log",
+		State: feature.StateImplementing, CreatedBy: feature.CreatedByUser}}}
+	if _, err := service.StartGoal(t.Context(), "prj_test", 0); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.read("prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.Actions = append(stored.Actions, Action{ID: "act_over", Status: ActionProposed, AssistantAction: featureartifact.AssistantAction{
+		Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Unusable", WorkOrderID: "fea_list", How: "back_to_ready"}})
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+	apply, err := service.autopilotActions(t.Context(), "prj_test")
+	if err != nil || len(apply) != 1 || apply[0].ID != "act_over" {
+		t.Fatalf("apply = %+v err=%v, want the goal's handed work started over", apply, err)
+	}
+	// Once the goal is stopped it hands her nothing: the same action waits.
+	if _, err := service.StopGoal(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ = service.read("prj_test")
+	stored.Actions[len(stored.Actions)-1].AutoTried, stored.Actions[len(stored.Actions)-1].Take = false, true
+	if err := service.write(stored); err != nil {
+		t.Fatal(err)
+	}
+	if apply, err := service.autopilotActions(t.Context(), "prj_test"); err != nil || len(apply) != 0 {
+		t.Fatalf("apply = %+v err=%v, want nothing once the goal stopped", apply, err)
+	}
+	if card, _ := service.Action(t.Context(), "prj_test", "act_over"); !card.LeftForUser {
+		t.Fatalf("card = %+v, want it left for the user", card)
+	}
+}
+
+// Work that is hers to finish (it merges by itself once its gates pass) she
+// may start over herself when it is stuck, as she may close and replace it.
+func TestAutopilotSendsHandedWorkBackToReady(t *testing.T) {
 	service, worker := newTestService(t)
-	service.config.Projects = modeProjectsStub{app: true, mode: project.AssistantModeBuilds}
+	service.config.Projects = modeProjectsStub{app: true}
 	service.config.Features = &featuresStub{features: []feature.Feature{{ID: "fea_list", State: feature.StateImplementing,
-		CreatedBy: feature.CreatedByAssistant}}}
+		CreatedBy: feature.CreatedByAssistant, MergePolicy: project.MergePolicyAutoAfterGates}}}
 	if _, err := service.Send(t.Context(), "prj_test", "Go on", "msg-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -683,14 +723,14 @@ func TestAClosedWorkOrderNoLongerClaimsItsVisionItem(t *testing.T) {
 	}
 }
 
-// blockedReplacement is replacementSetup in a project in the given mode,
-// whose old work order is blocked (or not) without its recovery running out.
-// Building everything, Mayka takes the close and the replacement.
-func blockedReplacement(t *testing.T, old feature.Feature, mode project.AssistantMode, blocked bool) *Service {
+// blockedReplacement is replacementSetup whose old work order is blocked (or
+// not) without its recovery running out, and where Mayka takes the close and
+// the replacement (takes) or asks for them.
+func blockedReplacement(t *testing.T, old feature.Feature, takes, blocked bool) *Service {
 	t.Helper()
 	service := replacementSetup(t, old, false)
-	service.config.Projects = modeProjectsStub{mode: mode}
-	if mode == project.AssistantModeBuilds {
+	service.config.Projects = modeProjectsStub{}
+	if takes {
 		stored, err := service.read("prj_test")
 		if err != nil {
 			t.Fatal(err)
@@ -708,12 +748,12 @@ func blockedReplacement(t *testing.T, old feature.Feature, mode project.Assistan
 	return service
 }
 
-// Building everything, a blocked goal work order is replaced in one move:
-// the close and the replacement both apply, and the replacement starts.
-func TestAutopilotReplacesABlockedGoalWorkOrderWhereItBuildsEverything(t *testing.T) {
+// When she takes it, a blocked goal work order is replaced in one move: the
+// close and the replacement both apply, and the replacement starts.
+func TestAutopilotReplacesABlockedGoalWorkOrderSheTakes(t *testing.T) {
 	old := feature.Feature{ID: "fea_old", Title: "Edit and delete single items", State: feature.StateImplementing,
 		CreatedBy: feature.CreatedByAssistant}
-	service := blockedReplacement(t, old, project.AssistantModeBuilds, true)
+	service := blockedReplacement(t, old, true, true)
 	apply, err := service.autopilotActions(t.Context(), "prj_test")
 	if err != nil || len(apply) != 2 || apply[0].ID != "act_close_old" || apply[1].ID != "act_rebuild" || apply[1].HoldStart {
 		t.Fatalf("autopilot applies %+v err=%v, want the close, then the replacement created and started", apply, err)
@@ -723,7 +763,7 @@ func TestAutopilotReplacesABlockedGoalWorkOrderWhereItBuildsEverything(t *testin
 func TestAutopilotLeavesReplacingTheUsersBlockedWorkOrderToTheUser(t *testing.T) {
 	old := feature.Feature{ID: "fea_old", Title: "Edit and delete single items", State: feature.StateImplementing,
 		CreatedBy: feature.CreatedByUser}
-	service := blockedReplacement(t, old, project.AssistantModeBuilds, true)
+	service := blockedReplacement(t, old, true, true)
 	// The user created it after the goal started, so the goal did not hand
 	// it over.
 	stored, err := service.read("prj_test")
@@ -740,11 +780,12 @@ func TestAutopilotLeavesReplacingTheUsersBlockedWorkOrderToTheUser(t *testing.T)
 	}
 }
 
-// Assisting, a blocked work order's close and replacement wait for the user.
-func TestAutopilotLeavesABlockedReplacementToTheUserWhereItAssists(t *testing.T) {
+// When she asks for them, a blocked work order's close and replacement wait
+// for the user.
+func TestAutopilotLeavesABlockedReplacementSheAsksForToTheUser(t *testing.T) {
 	old := feature.Feature{ID: "fea_old", Title: "Edit and delete single items", State: feature.StateImplementing,
 		CreatedBy: feature.CreatedByAssistant}
-	service := blockedReplacement(t, old, project.AssistantModeAssists, true)
+	service := blockedReplacement(t, old, false, true)
 	apply, err := service.autopilotActions(t.Context(), "prj_test")
 	if err != nil || len(apply) != 0 {
 		t.Fatalf("autopilot applies %+v err=%v, want nothing", apply, err)
@@ -757,7 +798,7 @@ func TestAutopilotLeavesABlockedReplacementToTheUserWhereItAssists(t *testing.T)
 	}
 }
 
-// Building everything, autopilot starts every work order that is ready at
+// Autopilot starts every work order she takes that is ready at
 // once, up to the safety cap; the rest wait for a slot, with a plain note, and
 // start when running work reaches the merge queue or ends (ADR-036).
 func TestAutopilotStartsWorkSideBySideUpToTheSafetyCap(t *testing.T) {
@@ -769,7 +810,7 @@ func TestAutopilotStartsWorkSideBySideUpToTheSafetyCap(t *testing.T) {
 	if settings, err := service.Settings(t.Context()); err != nil || settings.MaxRunning != 0 {
 		t.Fatalf("settings = %+v err=%v, want the old max_running dropped", settings, err)
 	}
-	service.config.Projects = gapProjects{mode: project.AssistantModeBuilds}
+	service.config.Projects = gapProjects{}
 	features := &featuresStub{}
 	service.config.Features = features
 	stored, err := service.read("prj_test")
@@ -814,20 +855,18 @@ func TestAutopilotStartsWorkSideBySideUpToTheSafetyCap(t *testing.T) {
 // show, and stops saying so once it is applied.
 func TestAnActionLeftForTheUserIsMarkedUntilApplied(t *testing.T) {
 	service, worker := newTestService(t)
-	service.config.Visions = &visionStub{plan: featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
-		{Level: 0, Items: []featureartifact.VisionItem{{ID: "list", Title: "Show the log", FeatureID: "fea_list"}}},
-	}}}
-	service.config.Features = &featuresStub{features: []feature.Feature{{ID: "fea_list", State: feature.StateImplementing}}}
-	if _, err := service.StartGoal(t.Context(), "prj_test", 0); err != nil {
-		t.Fatal(err)
-	}
+	// Her own work order, whose merge waits for the user: not hers to
+	// start over.
+	service.config.Features = &featuresStub{features: []feature.Feature{{ID: "fea_list", State: feature.StateImplementing,
+		CreatedBy: feature.CreatedByAssistant}}}
 	if _, err := service.Send(t.Context(), "prj_test", "Go on", "msg-1"); err != nil {
 		t.Fatal(err)
 	}
 	worker.finish(workerhttp.TerminalResult{
 		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Starting over.",
 		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
-			{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Unusable", WorkOrderID: "fea_list", How: "back_to_ready"},
+			{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Unusable", WorkOrderID: "fea_list", How: "back_to_ready",
+				Take: true},
 		}},
 	})
 	if _, err := service.Get(t.Context(), "prj_test"); err != nil {
@@ -892,14 +931,14 @@ func TestADroppedItemLetsTheGoalFinish(t *testing.T) {
 	}
 }
 
-// drop_goal_item is always taken; start_autopilot she produced is never
-// applied on its own, whatever she marked (ADR-041).
+// drop_goal_item is always taken; a start_autopilot the user did not ask for
+// is never applied on its own, whatever she marked (ADR-044).
 func TestMaykaNeverStartsAGoalHerself(t *testing.T) {
 	if !taken(Action{AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantDropGoalItem}}) {
 		t.Fatal("drop_goal_item is not taken at once")
 	}
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeBuilds}
+	service.config.Projects = gapProjects{}
 	stored, err := service.read("prj_test")
 	if err != nil {
 		t.Fatal(err)
@@ -957,11 +996,131 @@ func TestTakingACloseOfAHandedWorkOrderWaitsForTheUser(t *testing.T) {
 	}
 }
 
-// A goal's instructions agree with her say: outside the goal she takes or
-// asks as it says, rather than every action waiting for approval (ADR-041).
+// A goal's instructions agree with how she works: outside the goal she
+// takes or asks as that says, rather than every action waiting for approval
+// (ADR-041, ADR-044).
 func TestGoalInstructionsLeaveTheRestToHerSay(t *testing.T) {
 	text := goalInstructions(&Goal{Title: "Finish P0", Status: GoalActive})
-	if strings.Contains(text, "still wait for approval") || !strings.Contains(text, "take or ask as your say says") {
+	if strings.Contains(text, "still wait for approval") ||
+		!strings.Contains(text, "Outside the goal, take or ask as How you work here says.") {
 		t.Fatalf("goal instructions = %s", text)
+	}
+}
+
+// Build it hands her a plan's slices as a goal of exactly those open vision
+// items; work handed to her while a goal is on joins it, and the goal she
+// then holds is one over everything handed (ADR-044).
+func TestHandItemsStartsAGoalAndLaterWorkJoinsIt(t *testing.T) {
+	service, _ := newTestService(t)
+	service.config.Visions = &visionStub{plan: featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
+		{Level: 0, Items: []featureartifact.VisionItem{
+			{ID: "share", Title: "Share by link", FeatureID: "fea_share"},
+			{ID: "revoke", Title: "Revoke a link"},
+			{ID: "old", Title: "Already there", Done: true},
+			{ID: "merged", Title: "Sign in", FeatureID: "fea_merged"},
+		}},
+		{Level: 1, Items: []featureartifact.VisionItem{
+			{ID: "export", Title: "Export as CSV", FeatureID: "fea_export"}, {ID: "print", Title: "Print a page"},
+		}},
+	}}}
+	service.config.Features = &featuresStub{features: []feature.Feature{
+		{ID: "fea_share", Title: "Share by link", State: feature.StateDraft},
+		{ID: "fea_merged", Title: "Sign in", State: feature.StateCompleted},
+		{ID: "fea_export", Title: "Export as CSV", State: feature.StateDraft},
+	}}
+	ctx := t.Context()
+	if service.Driving(ctx, "prj_test") {
+		t.Fatal("she drives a project before anything was handed to her")
+	}
+	if _, err := service.HandItems(ctx, "prj_test", "Sharing", []string{"old", "merged", "gone"}); !errors.Is(err, ErrNothingLeft) {
+		t.Fatalf("a plan with nothing left to build was handed over: %v", err)
+	}
+	if _, err := service.HandItems(ctx, TopLevel, "Sharing", []string{"share"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("items handed outside a project: %v", err)
+	}
+	if service.Driving(ctx, "prj_test") {
+		t.Fatal("a hand-over of nothing left her driving the project")
+	}
+
+	conversation, err := service.HandItems(ctx, "prj_test", "Sharing", []string{"share", "revoke", "old", "merged", "gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(goal *Goal) string {
+		found := make([]string, 0, len(goal.Items))
+		for _, item := range goal.Items {
+			found = append(found, item.ID)
+		}
+		return strings.Join(found, " ")
+	}
+	goal := conversation.Goal
+	if !goal.active() || ids(goal) != "share revoke" || goal.Title != "Finish “Sharing”" ||
+		len(goal.Handed) != 1 || goal.Handed[0] != "fea_share" {
+		t.Fatalf("goal = %+v, want exactly the plan's open items", goal)
+	}
+	if !goal.Holds("revoke") || goal.Holds("print") || goal.Holds("old") || !goal.Hands("fea_share") || goal.Hands("fea_export") {
+		t.Fatalf("the goal holds or hands the wrong work: %+v", goal)
+	}
+	if !service.Driving(ctx, "prj_test") {
+		t.Fatal("she holds a goal, yet is not driving the project")
+	}
+	stored, err := service.read("prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The chat says so; it wakes no one, since a project being set up has
+	// nothing to start yet, and cards dismissed before no longer stand.
+	if stored.BuildEverythingSince == nil || len(stored.PendingEvents) != 0 ||
+		!strings.Contains(lastEvent(stored.Conversation), "“Sharing” (2 items)") {
+		t.Fatalf("the chat says %q, she hears %q (since %v)", lastEvent(stored.Conversation), stored.PendingEvents,
+			stored.BuildEverythingSince)
+	}
+	started, since := goal.StartedAt, *stored.BuildEverythingSince
+
+	// A second plan joins the goal that is on; an item it already holds is
+	// not held twice.
+	conversation, err = service.HandItems(ctx, "prj_test", "Exports", []string{"export", "revoke"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goal = conversation.Goal
+	if !goal.active() || ids(goal) != "share revoke export" || goal.Level != AllPriorities ||
+		goal.Title != "Finish what you handed her" || !goal.StartedAt.Equal(started) ||
+		!goal.Hands("fea_share") || !goal.Hands("fea_export") {
+		t.Fatalf("after a second hand-over, goal = %+v", goal)
+	}
+	stored, _ = service.read("prj_test")
+	if len(stored.PendingEvents) != 0 || !strings.Contains(lastEvent(stored.Conversation), "“Exports” (1 more item)") ||
+		!stored.BuildEverythingSince.Equal(since) {
+		t.Fatalf("the chat says %q, she hears %q", lastEvent(stored.Conversation), stored.PendingEvents)
+	}
+	// A priority the user then tells her to build joins it the same way,
+	// and she hears of that at once.
+	conversation, err = service.StartGoal(ctx, "prj_test", 1)
+	if err != nil || ids(conversation.Goal) != "share revoke export print" {
+		t.Fatalf("after handing her P1, goal = %+v err=%v", conversation.Goal, err)
+	}
+	if stored, _ = service.read("prj_test"); len(stored.PendingEvents) != 1 ||
+		!strings.Contains(stored.PendingEvents[0], "P1 (1 more item)") ||
+		!strings.Contains(stored.PendingEvents[0], "it is yours to finish, its merges included") {
+		t.Fatalf("handed P1, she hears %q", stored.PendingEvents)
+	}
+	// Handing her what she already holds says nothing more.
+	messages := len(conversation.Messages)
+	if conversation, err = service.HandItems(ctx, "prj_test", "Sharing", []string{"share", "revoke"}); err != nil ||
+		len(conversation.Messages) != messages || len(conversation.Goal.Items) != 4 {
+		t.Fatalf("handed the same items again: %+v err=%v", conversation.Goal, err)
+	}
+
+	// Once it is stopped, the next hand-over starts a goal of its own.
+	if _, err := service.StopGoal(ctx, "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	if service.Driving(ctx, "prj_test") {
+		t.Fatal("she drives a project whose goal was stopped")
+	}
+	if conversation, err = service.HandItems(ctx, "prj_test", "Printing", []string{"print"}); err != nil ||
+		!conversation.Goal.active() || ids(conversation.Goal) != "print" {
+		t.Fatalf("a hand-over after a stopped goal: %+v err=%v", conversation.Goal, err)
 	}
 }

@@ -46,8 +46,9 @@ repository. Work with Mayka the way you would with a small team:
 - **Real pull requests.** Every change is a pull request in a private Forgejo on
   your machine, the whole discussion kept as an audit trail. Nothing reaches
   your repository until you sync it.
-- **As much control as you want.** Approve each plan and merge, or let Mayka
-  build everything and ask only when a decision needs you. Choose models and
+- **As much control as you want.** There is no mode to switch. What you ask
+  Mayka for, she finishes; work you do together waits for your word; and
+  her own ideas she asks about first. Choose models and
   efforts per phase.
 
 Either way:

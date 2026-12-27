@@ -195,14 +195,17 @@ func TestCreatingAnAppNeedsNoTemplateProject(t *testing.T) {
 	}
 
 	stub := &conversationStub{action: action, settings: conversations.Settings{Agent: "claude", Model: "claude-sonnet-5-5"}}
-	modes := &assistantModeProjects{recordingProjectService: projects}
-	approve(stub, testAgents(), modes)
+	approve(stub, testAgents(), projects)
 	if projects.receivedName != "Tips" || !projects.receivedAgentProviders.IsZero() {
 		t.Fatalf("the app was not created on its own: name=%q agents=%+v", projects.receivedName, projects.receivedAgentProviders)
 	}
-	// The user asked the top-level assistant for it, so it builds everything.
-	if modes.received != project.AssistantModeBuilds {
-		t.Fatalf("the new app's assistant = %q, want builds", modes.received)
+	// A new app's work runs through and merges by itself, and creating it
+	// hands her nothing yet: its launch hands her the whole vision once
+	// that is written and the app is set up (ADR-044).
+	if projects.receivedMergePolicy != project.MergePolicyAutoAfterGates ||
+		projects.receivedAutonomyPolicy != project.AutonomyPolicyRunToCompletion || stub.handedScope != "" || stub.goalLevel != 0 {
+		t.Fatalf("the new app: merge %q, autonomy %q, handed %q, goal level %d", projects.receivedMergePolicy,
+			projects.receivedAutonomyPolicy, stub.handedScope, stub.goalLevel)
 	}
 }
 
@@ -218,7 +221,7 @@ func (stub *briefConversations) SaveNotes(_ context.Context, scope, notes string
 }
 
 // appProjects is a project service on which new apps are marked as apps.
-type appProjects struct{ *assistantModeProjects }
+type appProjects struct{ *recordingProjectService }
 
 func (service appProjects) UpdateApp(_ context.Context, projectID string, app bool) (project.Project, error) {
 	return project.Project{ID: projectID, App: app}, nil
@@ -258,7 +261,7 @@ func TestANewAppIsPlannedFromTheWholeBrief(t *testing.T) {
 	visions := &briefVisions{}
 	projects := &recordingProjectService{result: project.Project{ID: "prj_vsk", Name: "VSK Kerfi"},
 		getByIDResult: project.Project{ID: "prj_vsk", Name: "VSK Kerfi"}}
-	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(appProjects{&assistantModeProjects{recordingProjectService: projects}},
+	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(appProjects{projects},
 		&recordingFeatureService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, stub, testAgents(), visions)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
@@ -287,8 +290,6 @@ func (stub *plannedConversations) Wake(_ context.Context, scope, _, text string)
 	stub.woken[scope] = text
 	return nil
 }
-
-func (stub *plannedConversations) HandOver(context.Context, string) error { return nil }
 
 // A project is planned only in Developer mode: then it is created, its
 // assistant keeps the brief, and it is woken to plan it with the user.

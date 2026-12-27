@@ -131,8 +131,8 @@ func TestHerOwnChatActsInEveryProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, action := range stored.Actions {
-		// The UI's say is Ask first: sending work back to Ready is the
-		// user's, as in the UI's own chat.
+		// The UI's work is not hers to finish: sending it back to Ready is
+		// the user's, as in the UI's own chat.
 		if action.ID == ui.ID && (!action.LeftForUser || !strings.Contains(action.LeftReason, "Sending work back to Ready needs your approval")) {
 			t.Fatalf("the UI's action = %+v", action)
 		}
@@ -278,8 +278,8 @@ func TestHerOwnChatsStateIsShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"## " + viewedHeading + ": UI (prj_ui)", "How much you do here (your say): Ask first",
-		`work order "Orders page" (fea_ui, yours)`, "- API (prj_api)",
+		"## " + viewedHeading + ": UI (prj_ui)", "Your say here, how the user likes you to work:",
+		`work order "Orders page" (fea_ui, yours, its merge waits for the user's word)`, "- API (prj_api)",
 	} {
 		if !strings.Contains(state, want) {
 			t.Errorf("the state lacks %q:\n%s", want, state)

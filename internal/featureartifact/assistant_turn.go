@@ -247,9 +247,9 @@ const (
 	// It is her own writing and builds nothing, so it is applied at once.
 	AssistantUpdatePlan AssistantActionType = "update_plan"
 	// AssistantBuildPlan is the decision to build the plan PlanID names:
-	// its slices become vision items and Mayka builds them, her say set to
-	// Build everything. It always waits for the user as a card. Without
-	// PlanID it is the plan the same reply wrote.
+	// its slices become vision items, handed to Mayka as a goal. It is
+	// taken when the user's message asked for it and a card otherwise.
+	// Without PlanID it is the plan the same reply wrote.
 	AssistantBuildPlan AssistantActionType = "build_plan"
 	// AssistantStartPlanning opened a plan in a chat while planning was a
 	// state of the chat. It is no longer proposed; a card stored from then

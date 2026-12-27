@@ -4,18 +4,16 @@ import {
   getProjectValidation,
   updateAutonomyPolicy,
   setProjectApp,
-  setAssistantMode,
   renameProject,
   updateMergePolicy,
   updateProjectValidation,
 } from "../api/projects";
 import { ApiError } from "../api/client";
 import { getConversation } from "../api/assistant";
-import { getGroup, listGroups, moveProjectToGroup, type Group } from "../api/groups";
-import type { AssistantMode, AutonomyPolicy, MergePolicy, Project } from "../api/types";
+import { listGroups, moveProjectToGroup, type Group } from "../api/groups";
+import type { AutonomyPolicy, MergePolicy, Project } from "../api/types";
 import { ASSISTANT_CHANGED } from "./AssistantDrawer";
 import { WORK_CHANGED } from "./chatEvents";
-import { SAY_LEVELS, ownSayChoice, sayLevel, sayLevelInWords } from "./maykaSay";
 import { TestAccounts } from "./TestAccounts";
 import { MemorySection } from "./MemorySection";
 
@@ -36,7 +34,7 @@ export function ProjectSettings({
       <Name project={project} onUpdated={onUpdated} />
       <InWorkspace project={project} onUpdated={onUpdated} />
       <UseAsApp project={project} onUpdated={onUpdated} />
-      <HowTheAssistantWorks project={project} onUpdated={onUpdated} />
+      <HowTheAssistantWorks project={project} />
       <MemorySection
         key={project.id}
         scope={project.id}
@@ -325,35 +323,11 @@ function UseAsApp({ project, onUpdated }: { project: Project; onUpdated: (p: Pro
   );
 }
 
-// How much Mayka does here, her say (ADR-041): the level, Ask first or Build
-// everything, saved at once (the drawer follows), and her own words for the
-// rest, which she keeps from what the user tells her in chat.
-function HowTheAssistantWorks({
-  project,
-  onUpdated,
-}: {
-  project: Project;
-  onUpdated: (p: Project) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+// How Mayka works here, her say (ADR-044): no level, only her own words on
+// how the user likes her to work, which she keeps from what they tell her
+// in chat.
+function HowTheAssistantWorks({ project }: { project: Project }) {
   const [words, setWords] = useState("");
-  // In a workspace, the project may follow the workspace's level: the
-  // choice is then "Same as workspace", with the level that holds.
-  const [workspace, setWorkspace] = useState<Group | null>(null);
-  useEffect(() => {
-    setWorkspace(null);
-    if (!project.group_id) return;
-    let live = true;
-    getGroup(project.group_id)
-      .then((group) => live && setWorkspace(group))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [project.group_id]);
-  const current = project.group_id ? ownSayChoice(project) : sayLevel(project);
-  const workspaceLevel = workspace?.assistant_mode ?? (current === null ? sayLevel(project) : null);
   useEffect(() => {
     let live = true;
     getConversation(project.id)
@@ -363,56 +337,13 @@ function HowTheAssistantWorks({
       live = false;
     };
   }, [project.id]);
-  const change = async (mode: AssistantMode | null) => {
-    setBusy(true);
-    setError(null);
-    try {
-      onUpdated(await setAssistantMode(project.id, mode));
-      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
-    } catch (e) {
-      setError(describe(e));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <section className="panel">
-      <h2>How much Mayka does</h2>
-      {error && <div className="banner banner--error">{error}</div>}
-      {project.group_id && (
-        <label className="toggle assistant-mode">
-          <input
-            type="radio"
-            name={`assistant-mode-${project.id}`}
-            checked={current === null}
-            onChange={() => void change(null)}
-            disabled={busy}
-          />
-          <span>
-            Same as workspace
-            {workspaceLevel && ` (${sayLevelInWords(workspaceLevel).label})`}
-            <span className="muted assistant-mode__note">
-              Mayka follows the level set in{" "}
-              {workspace ? `the ${workspace.name} workspace's` : "its workspace's"} settings.
-            </span>
-          </span>
-        </label>
-      )}
-      {SAY_LEVELS.map(({ value, label, description }) => (
-        <label key={value} className="toggle assistant-mode">
-          <input
-            type="radio"
-            name={`assistant-mode-${project.id}`}
-            checked={current === value}
-            onChange={() => void change(value)}
-            disabled={busy}
-          />
-          <span>
-            {label}
-            <span className="muted assistant-mode__note">{description}</span>
-          </span>
-        </label>
-      ))}
+      <h2>How Mayka works here</h2>
+      <p className="note">
+        What you ask Mayka for, she finishes, merging included. What she thinks of herself, she asks
+        you about first.
+      </p>
       {words && (
         <p className="note">
           <span className="muted">In her words: </span>
@@ -420,9 +351,9 @@ function HowTheAssistantWorks({
         </p>
       )}
       <p className="muted note">
-        Tell Mayka in the chat how much to do here, such as "advise only" or "deploy after each
-        change"; she keeps it in her words. Work orders you create yourself stay yours: she acts on
-        one only when you ask her to.
+        Tell Mayka in the chat how you like to work here, such as "ask me before every merge",
+        "advise only" or "deploy after each change"; she keeps it in her words. Work orders you
+        create yourself stay yours: she acts on one only when you ask her to.
       </p>
     </section>
   );

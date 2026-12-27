@@ -301,15 +301,15 @@ func TestQuestionsLeaveOutCatchAllAnswers(t *testing.T) {
 	}
 }
 
-// Her say names a level of the two, words, or both; take rides on every
-// action (ADR-041).
-func TestASayNamesALevelOrWords(t *testing.T) {
+// Her say is her words (ADR-044); take and finish ride on the actions that
+// carry them. A level, which only cards from before carried, is still read.
+func TestASayIsHerWords(t *testing.T) {
 	turn, err := AssistantTurn{Actions: []AssistantAction{
-		{Type: AssistantSetSay, Reason: "The user said so", Level: SayBuildEverything, Words: " Deploy after each change. "},
-		{Type: AssistantSetSay, Reason: "The user said so", Words: "Advise only."},
-		{Type: AssistantCreateWorkOrder, Reason: "Asked", Title: "Sort", Take: true},
+		{Type: AssistantSetSay, Reason: "The user said so", Words: " Deploy after each change. "},
+		{Type: AssistantSetSay, Reason: "A card from before", Level: SayBuildEverything},
+		{Type: AssistantCreateWorkOrder, Reason: "Asked", Title: "Sort", Take: true, Finish: true, Asked: true},
 	}}.Normalize()
-	if err != nil || turn.Actions[0].Words != "Deploy after each change." || !turn.Actions[2].Take {
+	if err != nil || turn.Actions[0].Words != "Deploy after each change." || !turn.Actions[2].Take || !turn.Actions[2].Finish {
 		t.Fatalf("normalized = %+v, %v", turn, err)
 	}
 	for _, action := range []AssistantAction{
@@ -319,6 +319,22 @@ func TestASayNamesALevelOrWords(t *testing.T) {
 	} {
 		if _, err := (AssistantTurn{Actions: []AssistantAction{action}}).Normalize(); !errors.Is(err, ErrInvalidArtifact) {
 			t.Fatalf("%s = %v, want it refused", action.Reason, err)
+		}
+	}
+}
+
+// start_autopilot hands her a priority, or the whole vision with -1.
+func TestAGoalNamesAPriorityOrTheWholeVision(t *testing.T) {
+	for _, priority := range []int{-1, 0, 3} {
+		goal := AssistantAction{Type: AssistantStartAutopilot, Reason: "The user said to build it", Priority: priority, Asked: true}
+		if _, err := (AssistantTurn{Actions: []AssistantAction{goal}}).Normalize(); err != nil {
+			t.Fatalf("priority %d = %v", priority, err)
+		}
+	}
+	for _, priority := range []int{-2, 1000} {
+		goal := AssistantAction{Type: AssistantStartAutopilot, Reason: "Out of range", Priority: priority}
+		if _, err := (AssistantTurn{Actions: []AssistantAction{goal}}).Normalize(); !errors.Is(err, ErrInvalidArtifact) {
+			t.Fatalf("priority %d = %v, want it refused", priority, err)
 		}
 	}
 }

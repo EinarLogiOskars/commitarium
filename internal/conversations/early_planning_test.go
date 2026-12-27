@@ -10,15 +10,14 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
-// filtersAfterFoundation is a project that builds everything, with a
+// filtersAfterFoundation is a project where she takes her starts, with a
 // foundation and filters whose start waits on it.
 func filtersAfterFoundation(t *testing.T, steps string) (*Service, *featuresStub) {
 	t.Helper()
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeBuilds}
+	service.config.Projects = gapProjects{}
 	features := &featuresStub{features: []feature.Feature{
 		{ID: "fea_base", Title: "Lay the foundation", State: feature.StatePlanning},
 		{ID: "fea_filters", Title: "Add filters", State: feature.StateReady, CreatedBy: feature.CreatedByAssistant},

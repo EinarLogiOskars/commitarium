@@ -74,8 +74,7 @@ func (service *Service) SeedOverview(ctx context.Context, scope, overview string
 }
 
 // SetSay replaces Mayka's words in a project's say, or a workspace's: a
-// workspace keeps its words in its shared state as a project does, and its
-// level on its own row (group.Group).
+// workspace keeps its words in its shared state as a project does.
 func (service *Service) SetSay(ctx context.Context, scope, words string) error {
 	if scope == TopLevel {
 		return fmt.Errorf("%w: a say belongs to a project or a workspace", ErrInvalid)

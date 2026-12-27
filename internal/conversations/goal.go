@@ -3,7 +3,6 @@ package conversations
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -30,8 +29,6 @@ import (
 // orders it created, and those the user handed it with a goal. One the user
 // created by hand is the user's; an action on it waits for the user's
 // approval as a card.
-
-var ErrGoalActive = errors.New("autopilot is already on")
 
 // ErrNothingLeft is a goal whose items are all done: there is nothing for
 // autopilot to finish, so a card that would start it is no longer needed.
@@ -190,16 +187,18 @@ func (service *Service) StartGoal(ctx context.Context, scope string, level int) 
 	if level == AllPriorities {
 		name = "the vision"
 	}
-	return service.hand(ctx, scope, name, level, func(plan featureartifact.VisionPlan) []GoalItem {
+	return service.hand(ctx, scope, name, level, true, func(plan featureartifact.VisionPlan) []GoalItem {
 		return priorityItems(plan, level)
 	})
 }
 
 // HandItems hands Mayka the vision items a built plan became (itemIDs), as
 // a goal named for the plan. A goal already on takes them in: she finishes
-// them with what she holds.
+// them with what she holds. It wakes no one: a project still being set up
+// has nothing to start yet, and the idle look tells her what is open once
+// nothing runs.
 func (service *Service) HandItems(ctx context.Context, scope, title string, itemIDs []string) (Conversation, error) {
-	return service.hand(ctx, scope, "“"+title+"”", AllPriorities, func(plan featureartifact.VisionPlan) []GoalItem {
+	return service.hand(ctx, scope, "“"+title+"”", AllPriorities, false, func(plan featureartifact.VisionPlan) []GoalItem {
 		items := make([]GoalItem, 0, len(itemIDs))
 		for _, item := range priorityItems(plan, AllPriorities) {
 			if slices.Contains(itemIDs, item.ID) {
@@ -211,9 +210,9 @@ func (service *Service) HandItems(ctx context.Context, scope, title string, item
 }
 
 // hand starts a goal over the open items pick chooses from the vision, or
-// adds them to the goal that is on.
+// adds them to the goal that is on. wake has her hear of it at once.
 func (service *Service) hand(
-	ctx context.Context, scope, name string, level int, pick func(featureartifact.VisionPlan) []GoalItem,
+	ctx context.Context, scope, name string, level int, wake bool, pick func(featureartifact.VisionPlan) []GoalItem,
 ) (Conversation, error) {
 	if !inProject(scope) {
 		return Conversation{}, fmt.Errorf("%w: autopilot runs in a project", ErrInvalid)
@@ -258,7 +257,7 @@ func (service *Service) hand(
 	}
 	defer done()
 	now := service.now()
-	text := fmt.Sprintf("Mayka builds %s (%d %s).", name, len(items), plural(len(items), "item", "items"))
+	text := fmt.Sprintf("Autopilot is on: finish %s (%d %s).", name, len(items), plural(len(items), "item", "items"))
 	if stored.Goal.active() {
 		// One goal holds everything handed to her: more work joins it.
 		added := 0
@@ -275,7 +274,7 @@ func (service *Service) hand(
 			return stored.Conversation, nil
 		}
 		stored.Goal.Title, stored.Goal.Level = "Finish what you handed her", AllPriorities
-		text = fmt.Sprintf("Mayka also builds %s (%d more %s).", name, added, plural(added, "item", "items"))
+		text = fmt.Sprintf("Autopilot also takes %s (%d more %s).", name, added, plural(added, "item", "items"))
 	} else {
 		handed := make([]string, 0)
 		for _, item := range items {
@@ -291,7 +290,9 @@ func (service *Service) hand(
 		stored.BuildEverythingSince, stored.IdleLook = &now, ""
 	}
 	stored.addEvent(text, now)
-	stored.PendingEvents = append(stored.PendingEvents, text+" The user handed you this work: it is yours to finish, its merges included.")
+	if wake {
+		stored.PendingEvents = append(stored.PendingEvents, text+" The user handed you this work: it is yours to finish, its merges included.")
+	}
 	stored.UpdatedAt = now
 	if err := service.write(stored); err != nil {
 		return Conversation{}, err
@@ -404,6 +405,10 @@ func priorityItems(plan featureartifact.VisionPlan, level int) []GoalItem {
 // knows the scope of the chat that holds it.
 func (service *Service) autopilotActions(ctx context.Context, scope string) ([]Action, error) {
 	look := autopilotLook{scope: scope, handed: service.handedWork(ctx, scope), plans: service.plansBuilt(ctx, scope)}
+	if shared, err := service.sharedOf(scope); err == nil {
+		// The project's own goal, whichever chat the action came from.
+		look.goal = shared.Goal
+	}
 	look.ours, look.titles, look.states = service.workOrders(ctx, scope)
 	chats, err := service.chatsOf(scope)
 	if err != nil {
@@ -496,6 +501,7 @@ type autopilotLook struct {
 	scope string
 	// handed are the work orders that are hers to finish (handedWork).
 	handed map[string]bool
+	goal   *Goal
 	// plans says of each plan the project keeps whether it is built.
 	plans            map[string]bool
 	ours             map[string]bool
@@ -662,7 +668,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 				theirs = target
 			}
 		}
-		if reason := HardLimit(*action, Limits{Handed: look.handed[target] || stored.Goal.Hands(target), Theirs: theirs, Premium: action.Premium}); reason != "" {
+		if reason := HardLimit(*action, Limits{Handed: look.handed[target] || look.goal.Hands(target), Theirs: theirs, Premium: action.Premium}); reason != "" {
 			action.Queued, action.AutoTried = false, true
 			action.LeftForUser, action.LeftReason = true, capitalized(reason)
 			stored.addEvent(fmt.Sprintf("Mayka left %s for you: %s", actionName(action.AssistantAction), reason), now)

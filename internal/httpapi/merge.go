@@ -65,7 +65,7 @@ func (api *API) applyMergeWorkOrder(
 	merged, waits, err := api.mergeRun(ctx, latest.ID, "assistant-"+action.ID)
 	// The user's word holds for this work order until it is merged: through
 	// a check that still runs, and an update onto main, after which it
-	// merges by itself as work under Build everything does.
+	// merges by itself as work handed to Mayka does.
 	holds := func() {
 		store, ok := api.execution.(interface {
 			SetRunMergePolicy(context.Context, string, project.MergePolicy) error
