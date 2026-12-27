@@ -37,13 +37,16 @@ func (service *Service) noteResearch(ctx context.Context, scope, title, findings
 	}
 }
 
-// writesPlans reports whether stored's chat writes plans: a project's own
-// chat in Developer mode. A workspace's chat plans no project of its own.
+// writesPlans reports whether stored's chat writes plans: in Developer
+// mode, a project's own chat, and the chats that act across projects (a
+// workspace's, and her own, where calls run), which name the plan's project
+// as they do for every action on one (checkProject).
 func writesPlans(stored record) bool {
-	return inProject(stored.Scope) && stored.Developer
+	return stored.Developer && (inProject(stored.Scope) || Across(stored.Scope, stored.Chat))
 }
 
-// planInstructions brief her on plans in a Developer mode project chat. It
+// planInstructions brief her on plans in a Developer mode chat that writes
+// them. It
 // is a brief for a capable model, not a script (ADR-039): when a plan is in
 // order, what a good one covers, and what Commitarium reads from it. How to
 // get there is her call. Writing the plan is one deliberate action, named

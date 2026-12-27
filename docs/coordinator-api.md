@@ -3045,9 +3045,10 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   one it revises that plan, where an empty `title`, `description` (the
   goal), `plan_document`, `plan_items` and stack keep what the plan has, and
   `decisions`, `open_questions` and `plan_uses` (the research and files it
-  drew on, by name) replace its lists. It is proposed only in a project's
-  own chat in Developer mode and, changing nothing else in the project, is
-  always taken; applied, its `plan_id` is the plan's. `build_plan` is a
+  drew on, by name) replace its lists. It is proposed only in Developer
+  mode, in a project's own chat or, naming the project in `project_id`, in
+  a workspace's chat or Mayka's own; changing nothing else in the project,
+  it is always taken; applied, its `plan_id` is the plan's. `build_plan` is a
   card that builds the plan its `plan_id` names with autopilot, as Build it
   does; proposed with no `plan_id` beside an `update_plan`, it gets that
   plan's ID once the plan is written. A card whose plan was built some other
@@ -3072,7 +3073,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   limits, queues, safety cap and apply lock. `409 not_in_workspace` when it
   names none or a project outside the workspace (one moved out since);
   `409 action_needs_project` for a goal (`start_autopilot`,
-  `drop_goal_item`) or a plan, which stay in a project's own chat.
+  `drop_goal_item`), which stays in a project's own chat.
   Research, `answer_helper`, `revise`, a `delegate` that does not test an
   app, and the server's cards name none; `create_app` and `plan_project`
   make the new project inside the workspace, and the chat stays there. In a
@@ -3081,8 +3082,8 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   acts the same way over every project: an action on a project carries its
   `project_id` and is applied on it as its own chat's card would be, and the
   work's events come back to her own chat. `409 action_needs_project` when
-  it names none or a project that does not exist, and for a goal or plan
-  mode. `set_say` there always names a project. The other chats at the top
+  it names none or a project that does not exist, and for a goal.
+  `set_say` there always names a project. The other chats at the top
   level carry no `project_id`.
   Workspace cards (WORKSPACE_ACTIONS_PLAN.md) always wait for the user's
   approval, also when `asked`. `create_workspace` creates a workspace named

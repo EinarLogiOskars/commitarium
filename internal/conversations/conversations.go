@@ -66,12 +66,12 @@ func IsGroup(scope string) bool {
 // project's own chat would. Research, answers and changes for its helpers,
 // a plain delegate (its files are the workspace's), new apps and projects
 // (made inside the workspace) and the server's cards need none; set_say
-// names one only to set that project's say rather than the workspace's. A goal and
-// plans stay with each project, in its own chats.
+// names one only to set that project's say rather than the workspace's. A
+// plan is written for the project it names (ADR-043); a goal stays with
+// each project, in its own chats.
 func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	switch action.Type {
 	case featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
-		featureartifact.AssistantUpdatePlan,
 		// Workspaces do not nest.
 		featureartifact.AssistantCreateWorkspace:
 		return false, false
@@ -1004,7 +1004,8 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 			action.PlanID = created.PlanID
 			for other := range stored.Actions {
 				if offer := &stored.Actions[other]; offer.Type == featureartifact.AssistantBuildPlan &&
-					offer.MessageID == action.MessageID && offer.PlanID == "" && offer.Status == ActionProposed {
+					offer.MessageID == action.MessageID && offer.ProjectID == action.ProjectID &&
+					offer.PlanID == "" && offer.Status == ActionProposed {
 					offer.PlanID = created.PlanID
 				}
 			}

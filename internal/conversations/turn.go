@@ -238,7 +238,8 @@ func (service *Service) launchTurn(
 	extra += runtimeInstructions
 	if scope == TopLevel {
 		extra += newAppInstructions(stored.Developer)
-	} else if writesPlans(stored) {
+	}
+	if writesPlans(stored) {
 		extra += planInstructions
 	}
 	if stored.Developer {
@@ -673,9 +674,9 @@ func rules(scope, chat string, settings Settings) string {
 			"Research, answer_helper, revise, a delegate that does not test an app, and the server's setup cards " +
 			"name none. When the user wants a new app, you settle with them what to build, as the closing " +
 			"instructions of each turn say, and propose create_app, or plan_project for a real project in " +
-			"Developer mode. Goals and plans stay with each project: the user hands a goal from a project's " +
-			"Vision page, and plans a project in its own chat, so never propose start_autopilot, drop_goal_item " +
-			"or update_plan here; build_plan names the project whose plan it builds. There is no say of your own here: set_say always names the project whose say " +
+			"Developer mode. A goal stays with each project: the user hands one from a project's " +
+			"Vision page, so never propose start_autopilot or drop_goal_item here. A plan is a project's: " +
+			"update_plan names the project it is for, and build_plan the project whose plan it builds. There is no say of your own here: set_say always names the project whose say " +
 			"it records. You have no checkout of any project's code in this chat: a question that needs the code " +
 			"is for that project's own chat, or a helper you delegate it to; say so rather than guess. Work you " +
 			"create or start from here reports back here, each line naming its project."
@@ -689,10 +690,10 @@ func rules(scope, chat string, settings Settings) string {
 			"workspace. Research, answer_helper, revise, a delegate that does not test an app (its files are the " +
 			"workspace's), and the server's setup cards name none. create_app, or plan_project in Developer mode, " +
 			"makes a new project inside this workspace (title its short name, description what it is for, " +
-			"app_brief all you settled), and this chat stays here. Goals and plans stay with each project: " +
-			"the user hands a goal from a project's Vision page, and plans a project in its own chat, so never " +
-			"propose start_autopilot, drop_goal_item or update_plan here; build_plan names the project whose plan it " +
-			"builds. Work in one project can wait for work " +
+			"app_brief all you settled), and this chat stays here. A goal stays with each project: " +
+			"the user hands one from a project's Vision page, so never propose start_autopilot or " +
+			"drop_goal_item here. A plan is a project's: update_plan names the project it is for, and build_plan " +
+			"the project whose plan it builds. Work in one project can wait for work " +
 			"in another of them (after with after_project). The workspace has a say of its own, " +
 			"shown in the state, which its projects without a level of their own follow, and whose words they all " +
 			"read: set_say with no project_id records it for the workspace, and with project_id for that project alone."
@@ -1031,7 +1032,7 @@ const appInstructions = `
 This project is an app the user uses, not develops. Answer in results, not process: for what you take, say what you are changing ("Making the buttons blue…") and that the app reloads when it is done; for what you ask for, say what you suggest and that it starts when they approve it ("I can make the buttons blue; approve it below and the app reloads when it's done"). Mention work orders only when the user asks. Ask the user only about the product, never about steps or models.`
 
 // oneAtATime are the cards there is only one of at a time: a newer one
-// replaces the last (ONE_AT_A_TIME in the app's planMode.ts).
+// replaces the last (ONE_AT_A_TIME in the app's chatCards.ts).
 var oneAtATime = map[featureartifact.AssistantActionType]bool{
 	featureartifact.AssistantCreateApp:      true,
 	featureartifact.AssistantPlanProject:    true,
@@ -1058,7 +1059,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	id, messageID string, now time.Time) string {
 	userTurn := stored.LastTurn != nil && stored.LastTurn.Role == "user"
 	if proposed.Type == featureartifact.AssistantUpdatePlan && !writesPlans(*stored) {
-		return "plans are written in a project's own chat, in Developer mode"
+		return "plans are written in Developer mode, in a project's chat, a workspace's, or your own"
 	}
 	if reason := service.checkProject(ctx, stored.Scope, stored.Chat, &proposed); reason != "" {
 		return reason
@@ -1133,7 +1134,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	}
 	if oneAtATime[proposed.Type] {
 		// The newer card is the one that stands: the one before it has no
-		// buttons in the chat (planMode.ts), so it must not go on waiting.
+		// buttons in the chat (chatCards.ts), so it must not go on waiting.
 		for index := range stored.Actions {
 			older := &stored.Actions[index]
 			// Cards of one reply stand side by side, and one being applied

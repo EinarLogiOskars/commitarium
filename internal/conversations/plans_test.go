@@ -237,3 +237,66 @@ func TestAProjectProposalLeavesTheQuestionsToPlanning(t *testing.T) {
 		t.Fatal("the new-app instructions still send the user to the planning workspace")
 	}
 }
+
+// Plans are written wherever the user talks to her about a project in
+// Developer mode: a workspace's chat and her own, where calls run, write
+// one for the project it names, and are briefed on plans whole.
+func TestAPlanIsWrittenFromAChatAcrossProjects(t *testing.T) {
+	service, worker := shopService(t)
+	ctx := t.Context()
+	for _, chat := range []struct{ name, scope, chat string }{
+		{"a workspace's chat", "grp_shop", ""}, {"her own chat", TopLevel, OwnChat},
+	} {
+		in := InChat(ctx, chat.chat)
+		if err := service.SetDeveloperMode(in, chat.scope, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.Send(in, chat.scope, "Plan sharing for the API", "msg-"+chat.scope); err != nil {
+			t.Fatal(err)
+		}
+		put := worker.puts[len(worker.puts)-1]
+		for _, want := range []string{"Write the whole plan in one update_plan", "A plan marked stale"} {
+			if !strings.Contains(put.SystemPrompt, want) {
+				t.Fatalf("%s is not briefed on plans: lacks %q in %d bytes", chat.name, want, len(put.SystemPrompt))
+			}
+		}
+		if strings.Contains(put.SystemPrompt, "the rest is left out to fit") {
+			t.Fatalf("%s: the brief no longer fits: %d bytes", chat.name, len(put.SystemPrompt))
+		}
+		if !strings.Contains(put.Instructions, "update_plan names the project it is for") {
+			t.Fatalf("%s is not told to name the plan's project", chat.name)
+		}
+		plan := sharingPlan()
+		plan.ProjectID = "prj_api"
+		worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
+			Summary: "Here is the plan. Shall I build it?", AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
+				plan, sharingPlan(),
+				{Type: featureartifact.AssistantBuildPlan, Reason: "Offer to build it", ProjectID: "prj_api"},
+				{Type: featureartifact.AssistantBuildPlan, Reason: "Offer to build another", ProjectID: "prj_ui"},
+			}}})
+		conversation, err := service.Get(in, chat.scope)
+		if err != nil || len(conversation.Actions) != 3 {
+			t.Fatalf("%s: actions = %+v, %v (a plan for no project is refused)", chat.name, conversation.Actions, err)
+		}
+		write := conversation.Actions[0]
+		if write.Type != featureartifact.AssistantUpdatePlan || write.ProjectID != "prj_api" || !taken(write) {
+			t.Fatalf("%s: the plan = %+v", chat.name, write)
+		}
+		// The plan's ID goes to the offer for the same project only.
+		if _, err := service.Resolve(in, chat.scope, write.ID, ActionApplied, "Wrote the plan “Sharing”.", Created{PlanID: "plan-1a2b3c"}); err != nil {
+			t.Fatal(err)
+		}
+		conversation, _ = service.Get(in, chat.scope)
+		if conversation.Actions[1].PlanID != "plan-1a2b3c" || conversation.Actions[2].PlanID != "" {
+			t.Fatalf("%s: offers = %+v", chat.name, conversation.Actions[1:])
+		}
+	}
+
+	// Outside Developer mode no chat writes plans.
+	stored := record{Conversation: Conversation{Scope: "grp_shop"}}
+	plan := sharingPlan()
+	plan.ProjectID = "prj_api"
+	if reason := service.admit(ctx, &stored, plan, "act_1", "msg_1", time.Now()); !strings.Contains(reason, "Developer mode") {
+		t.Fatalf("a plan from a workspace's chat outside Developer mode: %q", reason)
+	}
+}

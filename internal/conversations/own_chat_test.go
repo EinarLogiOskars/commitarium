@@ -170,8 +170,9 @@ func TestHerOwnChatActsInEveryProject(t *testing.T) {
 	}
 }
 
-// Her own chat carries what a workspace's does, but goals and the writing
-// of plans stay with a project, set_say always names one, and it makes workspaces.
+// Her own chat carries what a workspace's does, a plan for the project it
+// names included, but goals stay with a project, set_say always names one,
+// and it makes workspaces.
 func TestWhatHerOwnChatCarries(t *testing.T) {
 	service, _ := shopService(t)
 	ctx := t.Context()
@@ -180,12 +181,19 @@ func TestWhatHerOwnChatCarries(t *testing.T) {
 	}
 	for _, kind := range []featureartifact.AssistantActionType{
 		featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
-		featureartifact.AssistantUpdatePlan,
 	} {
 		action := on(kind, "prj_api")
 		if reason := service.checkProject(ctx, TopLevel, OwnChat, &action); !strings.Contains(reason, "is done in a project's own chat") {
 			t.Errorf("%s in her own chat: %q", kind, reason)
 		}
+	}
+	plan := on(featureartifact.AssistantUpdatePlan, "prj_api")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &plan); reason != "" || plan.ProjectID != "prj_api" {
+		t.Errorf("a plan for the API from her own chat: %q %+v", reason, plan)
+	}
+	plan.ProjectID = ""
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &plan); !strings.Contains(reason, "names it in project_id") {
+		t.Errorf("a plan for no project: %q", reason)
 	}
 	say := on(featureartifact.AssistantSetSay, "")
 	if reason := service.checkProject(ctx, TopLevel, OwnChat, &say); !strings.Contains(reason, "names it in project_id") {

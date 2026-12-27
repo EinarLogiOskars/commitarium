@@ -646,7 +646,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	case featureartifact.AssistantRevise:
 		result, ok = api.applyRevise(w, r, scope, action)
 	case featureartifact.AssistantUpdatePlan:
-		result, planID, ok = api.applyUpdatePlan(w, r, scope, action)
+		result, planID, ok = api.applyUpdatePlan(w, r, target, action)
 	case featureartifact.AssistantBuildPlan:
 		plan, settled, err := api.planToBuild(r.Context(), target, action)
 		if err != nil {

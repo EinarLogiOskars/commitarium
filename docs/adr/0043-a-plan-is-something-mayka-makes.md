@@ -67,7 +67,9 @@ What stands:
   they help and the user's to ask for. Her brief names them; nothing orders
   them.
 - Build it still raises the project to Build everything. Plans are written
-  in a project's own chats in Developer mode.
+  in Developer mode, wherever the user talks to her about a project: its own
+  chats, its workspace's, and her own chat, where calls run. From the last
+  two the plan names its project, as every action on one does.
 
 ## Consequences
 
@@ -85,8 +87,9 @@ What stands:
   mitigation; it has not been tried against a live model.
 - The checklist of what a plan covers, tracked step by step, went with the
   planning turn. Her brief says what a good plan covers; nothing counts it.
-- Plans are not written from a workspace's chat or her own chat; they can be
-  built from there.
+- A workspace's chat and her own carry the brief on plans too. Her own
+  chat's Developer mode turn is 58,301 bytes of system prompt with it, of
+  64 KiB.
 - Her whole brief is cut at 64 KiB without a test to say so. The ordinary
   Developer mode turn in a project grew from 46,810 to 51,720 bytes of
   system prompt with the brief on plans in it, leaving about 13.5 KiB.
