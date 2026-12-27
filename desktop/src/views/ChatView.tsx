@@ -87,19 +87,12 @@ import {
 } from "../api/assistant";
 import { ApiError } from "../api/client";
 import { openAppWindow, webviewSnapshot, webviewSnapshotSupported } from "../ipc";
-import { finishPlanning, getVision } from "../api/vision";
+import { getVision, listPlans } from "../api/vision";
 import { developerModeOn } from "../devMode";
 import { getProject } from "../api/projects";
 import { getGroup, isGroupScope } from "../api/groups";
 import { listFeatures } from "../api/features";
-import type {
-  AssistantMode,
-  Feature,
-  Vision,
-  VisionItem,
-  VisionPlanning,
-  VisionPriority,
-} from "../api/types";
+import type { AssistantMode, Feature, Vision, VisionItem, VisionPriority } from "../api/types";
 import { appliesItself, sayLevel, sayLevelInWords, saysApplied } from "./maykaSay";
 import { Markdown } from "./Markdown";
 import { useCatalogModels, useModelName, useSuggestedModel } from "./useModelName";
@@ -138,21 +131,14 @@ import {
 } from "./quietLines";
 import { QuietRow, QuietRun, QuietText } from "./QuietRow";
 import { RunningStrip, type RunningItem } from "./RunningStrip";
-import { ASSISTANT_CHANGED, OPEN_PLAN, WORK_CHANGED, WRITE_PLAN } from "./chatEvents";
+import { ASSISTANT_CHANGED, openPlan, WORK_CHANGED } from "./chatEvents";
 import {
-  chatPlanning,
-  planChanges,
-  planChangeShows,
+  buildPlanAsk,
+  buildPlanTitle,
   passedOverQuestions,
   heldCards,
   pinnedCard,
-  planPhase,
-  WRITE_THE_PLAN,
-  someOf,
-  type PlanChange,
-} from "./planMode";
-import { usePlanSwitch } from "./usePlanSwitch";
-import { StopPlanDialog } from "./StopPlanDialog";
+} from "./chatCards";
 import { QuestionCards } from "./QuestionCards";
 import {
   isLiveOrder,
@@ -210,8 +196,6 @@ export function ChatView({
   onLaunchChange,
   onConversation,
   onMoved,
-  onOpenChat,
-  chatName,
   projectName,
   onCapturingChange,
   screenshot = false,
@@ -256,10 +240,6 @@ export function ChatView({
   /** The chat moved into the app or project an approved card created
    * (ADR-038): the shell follows it there. */
   onMoved?: (scope: string, chat: string) => void;
-  /** Opens another chat of the scope, as the one the project is planned in. */
-  onOpenChat?: (chat: string) => void;
-  /** Another chat's title, by its ID. */
-  chatName?: (chat: string) => string | undefined;
   /** The project's name. */
   projectName?: string;
   /** While a screenshot is taken, so the drawer's button hides too. */
@@ -502,13 +482,12 @@ export function ChatView({
 
   // Vision items by ID, labelled "P0.2 Title", for the cards.
   const [visionItems, setVisionItems] = useState<Map<string, string>>(new Map());
-  // How the project's vision is planned (planning mode, ADR-039): null
-  // without a vision.
-  const [planned, setPlanned] = useState<{ planning?: VisionPlanning } | null>(null);
   const showVision = useCallback((vision: Vision) => {
     setVisionItems(visionLabels(vision.plan.priorities));
-    setPlanned({ planning: vision.planning });
   }, []);
+  // The titles of the plans the chat's Build it cards name, by
+  // "<project>/<plan id>" (ADR-043).
+  const [planTitles, setPlanTitles] = useState<Map<string, string>>(new Map());
   // The project's work orders by ID, for the live cards of the work the
   // assistant created or started.
   const live = work !== undefined;
@@ -542,13 +521,32 @@ export function ChatView({
         setOrders(workspaceOrders(actions, byProject));
       }
     }
+    // The plans its waiting Build it cards name, read from each project
+    // one acts on: its own, or the one a card names in a chat that acts
+    // across projects.
+    const planProjects = [
+      ...new Set(
+        (next?.actions ?? [])
+          .filter((action) => action.type === "build_plan" && action.status === "proposed")
+          .map((action) => action.project_id || (inProject ? scope : ""))
+          .filter(Boolean),
+      ),
+    ];
+    void Promise.all(
+      planProjects.map((projectId) =>
+        listPlans(projectId)
+          .then(({ plans }) =>
+            plans.map((plan) => [`${projectId}/${plan.id}`, plan.title] as const),
+          )
+          .catch(() => []),
+      ),
+    ).then((titles) => {
+      if (shown.current === targetKey) setPlanTitles(new Map(titles.flat()));
+    });
     if (inProject) {
       getVision(scope)
         .then(showVision)
-        .catch(() => {
-          setVisionItems(new Map());
-          setPlanned(null);
-        });
+        .catch(() => setVisionItems(new Map()));
       if (live) {
         listFeatures(scope)
           .then((features) => {
@@ -556,25 +554,15 @@ export function ChatView({
           })
           .catch(() => undefined);
       }
-    } else {
-      setPlanned(null);
     }
   }, [scope, inProject, inGroup, target, targetKey, live, setConversation, showVision]);
 
-  // A plan is Mayka's to open (ADR-043); the chat it is open in pins it
-  // above the message box, with the ways to build it or drop it.
   const chatId = chat ?? conversation?.chat;
-  const planning = chatPlanning(planned, chatId);
-  const plan = usePlanSwitch(scope, projectName ?? "", chatId, planning, {
-    onChanged: (vision) => (vision ? showVision(vision) : setPlanned(null)),
-    onError: setError,
-  });
-  const planHere = inProject && planning.kind === "here";
-  // The project's cards beside the chat follow a plan she opened, or built
-  // on the user's spoken yes: each such step that lands reloads them.
+  // The project's cards and pages follow a plan she wrote, or built on the
+  // user's spoken yes: each such step that lands reloads them.
   const planSteps = (conversation?.actions ?? []).filter(
     (action) =>
-      (action.type === "start_planning" || action.type === "build_plan") &&
+      (action.type === "update_plan" || action.type === "build_plan") &&
       action.status === "applied",
   ).length;
   const planStepsSeen = useRef<{ chat: string; steps: number } | null>(null);
@@ -938,26 +926,17 @@ export function ChatView({
     }
   };
 
-  // The Plan card's and the Plan page's Write the plan send here, in the
-  // chat that plans.
-  const writePlan = useRef<() => void>(() => undefined);
-  useEffect(() => {
-    writePlan.current = () => {
-      if (planning.kind === "here" && !sending) void send(WRITE_THE_PLAN);
-    };
-  });
-  useEffect(() => {
-    const write = () => writePlan.current();
-    window.addEventListener(WRITE_PLAN, write);
-    return () => window.removeEventListener(WRITE_PLAN, write);
-  }, []);
+  // The plan a Build it card names, and the project it is in.
+  const planOf = (action: AssistantAction) =>
+    buildPlanTitle(
+      action,
+      conversation?.actions ?? [],
+      planTitles,
+      action.project_id || (inProject ? scope : ""),
+    );
 
-  // What each plan update settled and changed, said in its line; one that
-  // only moved the open questions or the step is not said.
-  const changes = planChanges(conversation?.actions ?? []);
   const byMessage = new Map<string, AssistantAction[]>();
   for (const action of conversation?.actions ?? []) {
-    if (action.type === "update_plan" && !planChangeShows(changes.get(action.id))) continue;
     byMessage.set(action.message_id, [...(byMessage.get(action.message_id) ?? []), action]);
   }
 
@@ -1043,7 +1022,9 @@ export function ChatView({
   const asksNow = JSON.stringify(
     proposed.map((action): MapAsk => ({
       id: action.id,
-      title: action.title,
+      // A Build it card is asked by its plan's name, so it never lacks a
+      // title and a plain yes settles it.
+      title: action.type === "build_plan" ? buildPlanAsk(planOf(action)) : action.title,
       detail: action.description || undefined,
       project: askedIn(action) || undefined,
       inApp:
@@ -1194,14 +1175,11 @@ export function ChatView({
       ),
     ),
   );
-  // The latest written plan's "Plan drafted · Open" stays in view.
-  const latestPlanDocument = [...(conversation?.actions ?? [])]
+  // The line of the plan written last, which opens it, stays in view.
+  const latestPlan = [...(conversation?.actions ?? [])]
     .reverse()
     .find(
-      (action) =>
-        action.type === "update_plan" &&
-        action.status === "applied" &&
-        !!changes.get(action.id)?.document,
+      (action) => action.type === "update_plan" && action.status === "applied" && !!action.plan_id,
     )?.id;
   // A work order created and then started has a card for each: its line
   // shows once, at its latest card, beside the latest news about it.
@@ -1299,9 +1277,8 @@ export function ChatView({
           (action.type === "research" &&
             (conversation?.researching ?? []).includes(action.title)) ||
           helperWorking(action);
-        const change = changes.get(action.id);
-        const line = appliedLine(action, change, running);
-        if (action.id === latestPlanDocument) line.pinned = true;
+        const line = appliedLine(action, running);
+        if (action.id === latestPlan) line.pinned = true;
         return {
           quiet: line,
           node: (
@@ -1309,7 +1286,8 @@ export function ChatView({
               key={action.id}
               action={action}
               line={line}
-              change={change}
+              // A plan opens over its own project's screen.
+              onOpenPlan={inProject ? openPlan : undefined}
               running={running}
               project={projectOf(action)}
             />
@@ -1345,6 +1323,7 @@ export function ChatView({
         onOpenOrder={onOpenOrder}
         visionLabel={visionItems.get(action.vision_item_id)}
         project={projectOf(action)}
+        planTitle={action.type === "build_plan" ? planOf(action) : undefined}
         plain={buildsEverything}
         held={held.get(action.id)}
       />
@@ -1452,16 +1431,6 @@ export function ChatView({
       }
     }
   }
-  // Mayka has what she needs and the draft is still to write.
-  const latest = conversation?.messages[conversation.messages.length - 1];
-  const offerDraft =
-    planning.kind === "here" &&
-    !running &&
-    !sending &&
-    latest?.role === "assistant" &&
-    planned?.planning?.step === "review" &&
-    planned.planning.open_questions.length === 0 &&
-    planPhase(planned.planning) === "talking";
   const chatRows: ReactNode[] = [];
   let quietStack: ReactElement[] = [];
   const flushQuiet = () => {
@@ -1668,11 +1637,6 @@ export function ChatView({
           </p>
         )}
         {chatRows}
-        {offerDraft && (
-          <button className="assistant__suggest" onClick={() => void send(WRITE_THE_PLAN)}>
-            Write the plan
-          </button>
-        )}
         {guidance && (
           <div className="banner banner--info assistant__setup">
             <span>{GUIDANCE[guidance].text}</span>
@@ -1709,31 +1673,7 @@ export function ChatView({
         ))}
       </div>
       {error && <div className="banner banner--error">{error}</div>}
-      {planning.kind === "elsewhere" && (
-        <p className="muted assistant__planning-elsewhere">
-          {"This project is being planned in "}
-          {onOpenChat ? (
-            <button className="linkish" onClick={() => onOpenChat(planning.chat)}>
-              {chatName?.(planning.chat) || "another chat"}
-            </button>
-          ) : (
-            chatName?.(planning.chat) || "another chat"
-          )}
-          . It is built when you press Build it there.
-        </p>
-      )}
       <RunningStrip items={runningNow} />
-      {planHere && (
-        <PlanBar
-          projectId={scope}
-          round={planning.kind === "here" && planning.round}
-          drafted={planPhase(planned?.planning) === "drafted"}
-          busy={sending || plan.busy}
-          onWrite={() => void send(WRITE_THE_PLAN)}
-          onDrop={() => void plan.toggle()}
-          onError={setError}
-        />
-      )}
       {pinnedHere && (
         <div className="chat-pin">
           <p className="chat-pin__head muted note">
@@ -1752,6 +1692,9 @@ export function ChatView({
             onOpenOrder={onOpenOrder}
             visionLabel={visionItems.get(pinnedHere.action.vision_item_id)}
             project={projectOf(pinnedHere.action)}
+            planTitle={
+              pinnedHere.action.type === "build_plan" ? planOf(pinnedHere.action) : undefined
+            }
             plain={buildsEverything}
           />
         </div>
@@ -1828,7 +1771,7 @@ export function ChatView({
             if (e.key === "Escape") onOpenChange?.(false);
             if (e.key !== "Enter" || e.shiftKey) return;
             e.preventDefault();
-            if (!sending && !plan.busy && !guidance && canSend) void send();
+            if (!sending && !guidance && canSend) void send();
           }}
           disabled={sending}
           onFiles={attachments.add}
@@ -1853,24 +1796,9 @@ export function ChatView({
                   },
                 ]
               : []),
-            ...(planHere
-              ? [
-                  planPhase(planned?.planning) === "drafted"
-                    ? {
-                        label: "Open the plan",
-                        hint: "Review the draft, then Build it",
-                        onSelect: () => window.dispatchEvent(new Event(OPEN_PLAN)),
-                      }
-                    : {
-                        label: "Write the plan",
-                        hint: "Have Mayka write the first draft now",
-                        onSelect: () => void send(WRITE_THE_PLAN),
-                      },
-                ]
-              : []),
           ]}
           onSubmit={() => void send()}
-          submitDisabled={sending || plan.busy || !!guidance || !canSend}
+          submitDisabled={sending || !!guidance || !canSend}
           submitLabel={sending ? "Sending…" : "Send"}
         />
         {page && conversation && (
@@ -1958,7 +1886,6 @@ export function ChatView({
           </aside>
         )
       )}
-      <StopPlanDialog projectId={scope} plan={plan} />
       {setUp && (
         <Agents
           focus={setUp === "assistant" ? "assistant" : undefined}
@@ -1973,85 +1900,6 @@ export function ChatView({
   );
 }
 
-// A work order the assistant created or started, as it is now (ADR-038): it
-// pulses while it runs, shows amber while it waits for the user, and opens
-// the work order's page.
-/** The open plan, pinned above the message box (ADR-043): a plan is open
- * until the user builds it or drops it, so it stays in sight. */
-function PlanBar({
-  projectId,
-  round,
-  drafted,
-  busy,
-  onWrite,
-  onDrop,
-  onError,
-}: {
-  projectId: string;
-  round: boolean;
-  /** The written plan exists, to open and build. */
-  drafted: boolean;
-  busy: boolean;
-  onWrite: () => void;
-  onDrop: () => void;
-  onError: (message: string) => void;
-}) {
-  const [building, setBuilding] = useState(false);
-  // Build it: the plan locks and its slices go to autopilot.
-  const build = async () => {
-    setBuilding(true);
-    try {
-      await finishPlanning(projectId, true);
-      window.dispatchEvent(new Event(WORK_CHANGED));
-      window.dispatchEvent(new Event(ASSISTANT_CHANGED));
-    } catch (e) {
-      onError(describe(e));
-    } finally {
-      setBuilding(false);
-    }
-  };
-  return (
-    <div
-      className="plan-bar"
-      title="The plan is built when you press Build it. Until then everything else works as always."
-    >
-      <span className="plan-bar__what">
-        <strong>{round ? "Planning the next round" : "Planning"}</strong>
-        <span className="muted">{drafted ? "The plan is written" : "No written plan yet"}</span>
-      </span>
-      <span className="plan-bar__actions">
-        {drafted ? (
-          <>
-            <button className="ghost" onClick={() => window.dispatchEvent(new Event(OPEN_PLAN))}>
-              Open
-            </button>
-            <button className="primary" onClick={() => void build()} disabled={busy || building}>
-              {building ? "Starting…" : "Build it"}
-            </button>
-          </>
-        ) : (
-          <button
-            className="ghost"
-            onClick={onWrite}
-            disabled={busy}
-            title="Have Mayka write the plan's first draft now"
-          >
-            Write the plan
-          </button>
-        )}
-        <button
-          className="ghost"
-          onClick={onDrop}
-          disabled={busy || building}
-          title="Set the plan aside for later, or discard it."
-        >
-          Drop
-        </button>
-      </span>
-    </div>
-  );
-}
-
 function ActionCard({
   scope,
   action,
@@ -2060,11 +1908,14 @@ function ActionCard({
   onOpenOrder,
   visionLabel,
   project,
+  planTitle,
   plain,
   held,
 }: {
   scope: ChatTarget;
   action: AssistantAction;
+  /** For build_plan: the title of the plan it builds. */
+  planTitle?: string;
   /** In a workspace's chat, the name of the project the card acts on. */
   project?: string;
   /** Why it cannot be acted on now, in place of its buttons. */
@@ -2145,9 +1996,6 @@ function ActionCard({
           void openAppWindow(applied.project_id, applied.title);
         } else if (applied?.type === "plan_project" && applied.project_id) {
           window.dispatchEvent(new CustomEvent(OPEN_PROJECT, { detail: applied.project_id }));
-        } else if (applied?.type === "start_planning") {
-          // A plan is open in this chat: the cards and the chat show it.
-          window.dispatchEvent(new Event(ASSISTANT_CHANGED));
         } else if (applied?.type === "add_vision_item") {
           // From a workspace's chat, the vision is the named project's.
           window.dispatchEvent(
@@ -2230,7 +2078,9 @@ function ActionCard({
                                                     : action.type === "revise"
                                                       ? "Change a file a helper made"
                                                       : action.type === "build_plan"
-                                                        ? "Build it"
+                                                        ? planTitle
+                                                          ? `Build it: ${planTitle}`
+                                                          : "Build it"
                                                         : action.type === "deploy_app"
                                                           ? action.domain
                                                             ? `Deploy at ${deployAddress(action)}`
@@ -2286,30 +2136,28 @@ function ActionCard({
           ]
         : action.type === "recover_work_order" && action.how === "back_to_ready"
           ? [`Start ${what} over? What it has done so far is set aside.`, "Start over"]
-          : action.type === "start_planning"
-            ? [`Plan this first? ${action.reason}`, APPLY_LABEL[action.type]]
-            : action.type === "build_plan"
-              ? [`The plan is ready: ${appliedWhat(action.title) || "build it"}`, "Build it"]
-              : action.type === "deploy_app"
+          : action.type === "build_plan"
+            ? [`${buildPlanAsk(planTitle ?? "")}?`, "Build it"]
+            : action.type === "deploy_app"
+              ? [
+                  action.domain
+                    ? `Deploy the latest version at ${deployAddress(action)}, so visitors see it?`
+                    : "Deploy the latest version, so visitors see it?",
+                  "Deploy",
+                ]
+              : action.type === "set_apps_page"
                 ? [
-                    action.domain
-                      ? `Deploy the latest version at ${deployAddress(action)}, so visitors see it?`
-                      : "Deploy the latest version, so visitors see it?",
-                    "Deploy",
+                    appsPageQuestion(action.how, action.domain),
+                    action.how === "off" ? "Turn off" : "Turn on",
                   ]
-                : action.type === "set_apps_page"
+                : action.type === "list_on_apps_page"
                   ? [
-                      appsPageQuestion(action.how, action.domain),
-                      action.how === "off" ? "Turn off" : "Turn on",
+                      action.how === "hide"
+                        ? "Hide this app on the apps page?"
+                        : "List this app on the apps page?",
+                      action.how === "hide" ? "Hide it" : "List it",
                     ]
-                  : action.type === "list_on_apps_page"
-                    ? [
-                        action.how === "hide"
-                          ? "Hide this app on the apps page?"
-                          : "List this app on the apps page?",
-                        action.how === "hide" ? "Hide it" : "List it",
-                      ]
-                    : [`${APPLY_LABEL[action.type]} ${what}?`, APPLY_LABEL[action.type]];
+                  : [`${APPLY_LABEL[action.type]} ${what}?`, APPLY_LABEL[action.type]];
     return (
       <div
         className={`assistant-action assistant-action--proposed ${held ? "assistant-action--held" : ""}`}
@@ -2376,9 +2224,7 @@ function ActionCard({
             <Markdown text={action.description} />
           </div>
         ) : (
-          <p className="assistant-action__desc">
-            {action.type === "start_planning" ? `Goal: ${action.description}` : action.description}
-          </p>
+          <p className="assistant-action__desc">{action.description}</p>
         ))}
       {(action.type === "create_app" || action.type === "plan_project") &&
         (action.assumptions ?? []).length > 0 && (
@@ -2663,6 +2509,7 @@ const APPLY_LABEL: Record<AssistantAction["type"], string> = {
   install_authentik: "Set up authentik",
   set_app_access: "Change",
   set_homelab: "Change",
+  // A card kept from when a plan was opened in a chat.
   start_planning: "Plan it first",
 };
 
@@ -2788,16 +2635,16 @@ function isPremium(model: string, families: string[]): boolean {
 function AppliedLine({
   action,
   line,
-  change,
   running,
   project,
+  onOpenPlan,
 }: {
   action: AssistantAction;
   line: QuietLine;
   /** In a workspace's chat, the project it acted on. */
   project?: string;
-  /** For update_plan: what it settled and changed. */
-  change?: PlanChange;
+  /** For update_plan: opens the plan it wrote, where the chat can. */
+  onOpenPlan?: (planId: string) => void;
   running?: boolean;
 }) {
   return (
@@ -2809,17 +2656,13 @@ function AppliedLine({
           ? action.reason && `Why: ${action.reason}`
           : [action.result, action.reason && `Why: ${action.reason}`].filter(Boolean).join("\n\n")
       }
-      below={change && action.status === "applied" && <PlanChangeLines change={change} />}
     >
       {line.text}
       <ProjectTag name={project} />
-      {line.planDocument && (
+      {line.opensPlan && onOpenPlan && (
         <>
           {" · "}
-          <button
-            className="quiet__link"
-            onClick={() => window.dispatchEvent(new Event(OPEN_PLAN))}
-          >
+          <button className="quiet__link" onClick={() => onOpenPlan(line.opensPlan!)}>
             Open
           </button>
         </>
@@ -2832,32 +2675,6 @@ function AppliedLine({
 function ProjectTag({ name }: { name?: string }) {
   if (!name) return null;
   return <span className="muted"> · {name}</span>;
-}
-
-// A plan update's decisions and build plan changes (ADR-039), as quiet lines
-// under it.
-function PlanChangeLines({ change }: { change: PlanChange }) {
-  return (
-    <>
-      {change.decided.slice(0, 3).map((decision) => (
-        <p key={decision} className="quiet__sub">
-          Decided: {decision}
-        </p>
-      ))}
-      {change.decided.length > 3 && (
-        <p className="quiet__sub">And {change.decided.length - 3} more decisions</p>
-      )}
-      {change.added.length > 0 && (
-        <p className="quiet__sub">Added to the plan: {someOf(change.added)}</p>
-      )}
-      {change.changed.length > 0 && (
-        <p className="quiet__sub">Changed in the plan: {someOf(change.changed)}</p>
-      )}
-      {change.removed.length > 0 && (
-        <p className="quiet__sub">Taken out of the plan: {someOf(change.removed)}</p>
-      )}
-    </>
-  );
 }
 
 /** The assistant's last turn waits for its agent's login: sign in here, and

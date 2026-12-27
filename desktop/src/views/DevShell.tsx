@@ -1565,13 +1565,8 @@ export function DevShell({
               loadProjects();
               void loadChats();
             }}
-            onOpenChat={(chat) => select({ scope: selection.scope, chat })}
             projectName={project?.name}
             projectNameOf={projectName}
-            chatName={(chat) => {
-              const found = chats[selection.scope]?.find((c) => c.id === chat);
-              return found ? found.title || "New chat" : undefined;
-            }}
             onOpenOrder={
               loose
                 ? undefined

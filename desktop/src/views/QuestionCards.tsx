@@ -4,7 +4,7 @@ import {
   type AssistantQuestion,
   type Conversation,
 } from "../api/assistant";
-import { answerText, pickedByKey } from "./planMode";
+import { answerText, pickedByKey } from "./chatCards";
 
 // The assistant's questions under its reply (ADR-039): one card holding them
 // as steps, each with its suggested answers as rows, the one the assistant

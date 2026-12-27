@@ -95,11 +95,7 @@ describe("applied lines", () => {
       appliedLine(action({ type: "start_work_order", title: "Sort", status: "failed" })).tone,
     ).toBe("failed");
     expect(
-      appliedLine(
-        action({ type: "research", title: "CSV libraries", status: "applied" }),
-        undefined,
-        true,
-      ),
+      appliedLine(action({ type: "research", title: "CSV libraries", status: "applied" }), true),
     ).toMatchObject({
       tone: "info",
       text: "Started looking up: CSV libraries",
@@ -108,7 +104,7 @@ describe("applied lines", () => {
 
   it("keep a helper's line still while it works: the strip shows it running", () => {
     const deck = action({ type: "delegate", title: "Pitch deck" });
-    const working = appliedLine(deck, undefined, true);
+    const working = appliedLine(deck, true);
     expect(working).toMatchObject({
       tone: "done",
       kind: "helper",
@@ -120,20 +116,15 @@ describe("applied lines", () => {
     expect(done.live).toBeUndefined();
   });
 
-  it("link a drafted plan", () => {
-    const change = {
-      decided: [],
-      added: [],
-      changed: [],
-      removed: [],
-      goal: false,
-      stack: false,
-      document: "drafted" as const,
-    };
-    expect(appliedLine(action({ type: "update_plan" }), change)).toMatchObject({
-      text: "Plan drafted",
-      planDocument: true,
-      tone: "done",
+  it("say the plan a reply wrote, and open it", () => {
+    expect(
+      appliedLine(
+        action({ type: "update_plan", result: "Wrote the plan “Sharing”.", plan_id: "plan-1" }),
+      ),
+    ).toMatchObject({ text: "Wrote the plan “Sharing”.", opensPlan: "plan-1", tone: "done" });
+    expect(appliedLine(action({ type: "update_plan", status: "proposed" }))).toMatchObject({
+      text: "Writing the plan…",
+      tone: "busy",
     });
   });
 

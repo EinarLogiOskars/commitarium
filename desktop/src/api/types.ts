@@ -926,15 +926,14 @@ export interface Vision {
   source: "assistant" | "user" | "repository";
   revision: number;
   updated_at: string;
-  /** Set once the vision is planned with the assistant in plan mode; it
-   * stays, built, as its record. */
-  planning?: VisionPlanning;
-  /** The planning sessions that were built, oldest first: the first plan,
-   * then each next round. Absent on visions planned before plan records. */
+  /** The plans Mayka wrote for the project, oldest first, built or not
+   * (ADR-043), and the research done in it. */
   plans?: PlanRecord[];
+  research?: ResearchNote[];
 }
 
-/** A research note: what a helper found, with its sources. */
+/** A research note: what a helper found, with its sources. It belongs to
+ * the project, whatever it was looked up for. */
 export interface ResearchNote {
   title: string;
   findings: string;
@@ -942,59 +941,45 @@ export interface ResearchNote {
   added_at: string;
 }
 
-/** A planning session that was built, kept as a plan of its own. */
+/** A slice of a plan as it was written; a feature of several commits holds
+ * its slices in items. Priority 0 is what the plan needs first. */
+export interface PlanItem {
+  priority: number;
+  title: string;
+  description: string;
+  items?: { title: string; description: string }[];
+}
+
+/** A plan the project keeps (ADR-043): something Mayka wrote, built or not.
+ * One that is not built changes nothing else in the project. */
 export interface PlanRecord {
   id: string;
-  /** "Initial plan", or a round's written plan's title. */
   title: string;
-  round?: boolean;
+  status: "not_started" | "built";
+  /** Not built, and written before work that merged since. */
+  stale: boolean;
   goal: string;
+  /** The written plan in markdown, and where its first slice commits it. */
   document?: string;
   document_path?: string;
-  covered?: string[];
   decisions: string[];
   open_questions: string[];
-  research: ResearchNote[];
-  /** The vision items (IDs) the plan added or changed. */
+  stack?: VisionStack;
+  /** Its slices as written; vision items only once it is built. */
+  items: PlanItem[];
+  /** The research and files it was written from, by name. */
+  uses: string[];
+  /** The vision items (IDs) it became when it was built. */
   slices: string[];
-  started_at: string;
+  written_at: string;
+  updated_at: string;
   built_at?: string;
 }
 
-/** A vision being planned: what the plan holds besides its goal (the
- * statement), stack, and build plan (the items). */
-export interface VisionPlanning {
-  /** Paused is planning the user stopped: the plan is kept and nothing is
-   * built until planning resumes. */
-  status: "planning" | "paused" | "built";
-  /** The checklist key the conversation is mostly on (purpose … stack, or
-   * round … priorities for a next round), or review. */
-  step?: string;
-  /** The checklist keys the plan covers (ADR-039: a checklist, not an
-   * order); absent on plans from before it, which show by step. */
-  covered?: string[];
-  /** The chat planning belongs to (ADR-039); absent on older records,
-   * where every chat of the project plans. */
-  chat?: string;
-  /** Planning the next round of a built project, whose new items go in at
-   * round_priority. */
-  round?: boolean;
-  round_priority?: number;
-  decisions: string[];
-  open_questions: string[];
+/** What a project keeps of its planning, with or without a vision. */
+export interface KeptPlans {
+  plans: PlanRecord[];
   research: ResearchNote[];
-  started_at: string;
-  built_at?: string;
-  /** Talking (absent) until the assistant writes the plan's draft; Build it
-   * needs it. */
-  phase?: "drafted";
-  /** The written plan in markdown, with its slices as a numbered checklist,
-   * and where its first slice commits it. */
-  document?: string;
-  document_path?: string;
-  /** The vision as the session found it, which Discard puts back; absent
-   * on sessions from before it. */
-  before?: { existed: boolean; plan: VisionPlan; source?: string; planning?: VisionPlanning };
 }
 
 export type VisionMode = "describe" | "converse";

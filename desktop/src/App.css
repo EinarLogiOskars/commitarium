@@ -4767,15 +4767,8 @@ button.danger:not(.ghost) {
   padding: 4px 12px;
   font-size: var(--text-sm);
 }
-/* The planning workspace: the plan's cards beside the assistant's drawer. */
-.planning__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 12px;
-}
-.planning h3 {
-  margin: 0 0 8px;
-}
+/* What a project keeps of its planning: lists of decisions, questions,
+   research and documents. */
 .planning__list {
   margin: 0;
   padding-left: 18px;
@@ -4803,51 +4796,6 @@ button.danger:not(.ghost) {
 .planning__source {
   color: var(--blue);
   word-break: break-all;
-}
-.planning__priority + .planning__priority {
-  margin-top: 12px;
-}
-.planning__priority .vision__items {
-  margin-top: 6px;
-}
-.planning__build {
-  align-items: center;
-  flex-wrap: wrap;
-}
-/* The title row, with Build it, and the steps stay at the top while the plan
-   scrolls. The shadow covers the page's top padding, so nothing scrolls into
-   view above them. */
-.planning__head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: 8px;
-  background: var(--bg);
-  box-shadow: 0 -48px 0 0 var(--bg);
-}
-.planning__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  background: var(--bg);
-}
-.planning__bar h2 {
-  margin: 0;
-}
-.planning__bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-/* Eight steps: wrap rather than squeeze on a narrow window. */
-.planning__steps {
-  flex-wrap: wrap;
-  row-gap: 8px;
 }
 /* Decided lines read as settled, open ones as still to answer: a mark in
    place of the bullet, and a light rule between lines. */
@@ -5367,20 +5315,6 @@ button.danger:not(.ghost) {
   padding: 4px 12px;
   font-size: var(--text-sm);
 }
-/* What Mayka offers next, under her reply. */
-.assistant__suggest {
-  align-self: flex-start;
-  padding: 4px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: none;
-  color: var(--text);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.assistant__suggest:hover {
-  background: var(--hover);
-}
 .assistant-action--applied,
 .assistant-action--dismissed {
   border-color: var(--border);
@@ -5529,7 +5463,7 @@ button.danger:not(.ghost) {
   align-items: center;
   gap: 8px;
 }
-/* The mode and planning pills, and the planning toggle, under the title. */
+/* How much Mayka does here, under the title. */
 .assistant-drawer__meta {
   display: flex;
   flex-wrap: wrap;
@@ -6363,10 +6297,6 @@ select:focus {
   border-left: 1px solid var(--hairline);
   list-style: none;
 }
-/* What a plan update settled and changed (ADR-039), under its line. */
-.quiet__sub {
-  margin: 0 0 0 16px;
-}
 .quiet__link {
   padding: 0;
   border: 0;
@@ -6377,15 +6307,6 @@ select:focus {
 }
 .quiet__link:hover {
   text-decoration: underline;
-}
-/* A chat other than the one the project is planned in. */
-.assistant__planning-elsewhere {
-  margin: 4px 0;
-  font-size: var(--text-sm);
-  text-align: center;
-}
-.assistant__planning-elsewhere .linkish {
-  margin-top: 0;
 }
 
 /* The assistant's questions (ADR-039): one card per reply, its questions as
@@ -7851,93 +7772,41 @@ button.shell-agent:hover {
   margin-bottom: 16px;
 }
 
-/* The Plan card, at the top of the chat shell's cards while the project has
-   a plan (ADR-043): the plan, Insights, and Build it while it is open. */
-.plan-card--on {
-  border-color: var(--border-strong);
-  background: var(--panel);
-}
-.plan-card__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.plan-card__label {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.plan-card__name {
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.plan-card__state {
-  font-size: var(--text-xs);
-  color: var(--text-subtle);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.plan-card--on .plan-card__state {
-  color: var(--accent);
-}
-.plan-card__actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--hairline);
-}
-.plan-card__links {
-  margin-top: 0;
-}
-.plan-card__build {
-  flex: none;
-  padding: 4px 12px;
-  font-size: var(--text-sm);
-}
-/* Insights: the assistant's working notes while planning, in an overlay. */
-.plan-insights {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.plan-insights section > h3 {
-  margin: 0 0 6px;
-}
-.plan-covered {
+/* The Plans card, at the top of the chat shell's cards while the project
+   keeps a plan that is not built: each to open and to build. */
+.plans-card {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 8px;
 }
-.plan-covered__item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-s);
-  background: var(--surface-2);
+.plans-card__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.plans-card__what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.plans-card__title {
   font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plans-card__note {
+  font-size: var(--text-xs);
   color: var(--text-subtle);
 }
-.plan-covered__item--done {
-  color: var(--text);
-  background: var(--accent-soft);
-}
-.plan-covered__item--now {
-  border-color: var(--accent);
-}
-.plan-covered__mark {
-  width: 10px;
-  color: var(--accent);
+.plans-card__row .shell-card__link {
+  flex: none;
 }
 .plan-docs {
   display: flex;
@@ -7949,49 +7818,15 @@ button.shell-agent:hover {
   margin-left: 8px;
 }
 
-/* Dropping the open plan: set it aside for later, or discard it. */
-.stop-plan {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.stop-plan__choice {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-s);
-  background: var(--surface-1);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.stop-plan__choice:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--accent-soft);
-}
-.stop-plan__choice--discard:hover:not(:disabled) {
-  border-color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 8%, var(--surface-1));
-}
-.stop-plan__actions {
-  justify-content: flex-end;
-}
-
-/* The vision page: the overview and the plans it was built from. */
+/* The vision page: the overview, the project's plans, and its research. */
 .vision__tabs {
   flex-wrap: wrap;
   margin-bottom: 4px;
 }
-.vision__planning {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+/* A plan's tab says when it is not started; a built one says nothing. */
+.vision__tab-state {
+  color: var(--text-subtle);
+  font-weight: 400;
 }
 .vision__section {
   margin: 8px 0 0;
@@ -8001,7 +7836,8 @@ button.shell-agent:hover {
   margin-right: auto;
 }
 
-/* The Plan page: the written plan with its slice checklist. */
+/* A plan of the project: its state and what to do with it, then what it
+   says. A tab of the Vision page, and an overlay from the chat. */
 .plan-page {
   display: flex;
   flex-direction: column;
@@ -8014,18 +7850,19 @@ button.shell-agent:hover {
   gap: 10px;
   flex-wrap: wrap;
 }
-.plan-page__bar h2 {
-  margin: 0;
-}
-.plan-page__path {
-  font-size: var(--text-sm);
-}
 .plan-page__spacer {
   flex: 1;
 }
-.plan-page__hint {
-  margin: 0;
-  font-size: var(--text-base);
+.plan-page__confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* A slice of a feature of several commits, under its item. */
+.plan-page__sub {
+  padding-left: 20px;
 }
 .plan-page__document .contains-task-list {
   padding-left: 4px;
@@ -8033,12 +7870,6 @@ button.shell-agent:hover {
 }
 .plan-page__document .task-list-item input {
   margin-right: 8px;
-}
-.plan-page__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
 }
 
 /* A work order the chat started, as a quiet line that opens it. */
@@ -9045,37 +8876,6 @@ button.shell-agent:hover {
 }
 
 /* What runs right now, pinned above the chat box (RunningStrip). */
-/* The open plan, pinned above the message box until it is built or dropped. */
-.plan-bar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  margin: 8px 0 0;
-  padding: 8px 12px;
-  border: 1px solid var(--lavender);
-  border-radius: var(--radius-m);
-  background: var(--selected);
-  font-size: var(--text-sm);
-}
-.plan-bar__what {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  min-width: 0;
-}
-.plan-bar__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.plan-bar__actions button {
-  padding: 4px 12px;
-  font-size: var(--text-sm);
-}
 /* A card the chat has moved past, kept above the message box while it waits. */
 .chat-pin {
   flex: none;

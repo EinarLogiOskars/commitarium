@@ -105,6 +105,8 @@ export type AssistantActionType =
   | "install_authentik"
   | "set_app_access"
   | "set_homelab"
+  /** A card kept from when a plan was opened in a chat: Mayka no longer
+   * proposes it, and approving one settles it without doing anything. */
   | "start_planning";
 
 export interface AssistantAction {
@@ -171,6 +173,9 @@ export interface AssistantAction {
    * came up. The chat becomes the project's from there; earlier talk is
    * deleted. */
   topic_start?: string;
+  /** For build_plan: the plan to build. For update_plan: the plan it
+   * revised, or, once applied, the new plan it wrote. */
+  plan_id?: string;
   /** For update_plan: the plan's sections (description is its goal). */
   decisions?: string[];
   open_questions?: string[];
@@ -180,9 +185,10 @@ export interface AssistantAction {
     description: string;
     items?: { title: string; description: string }[];
   }[];
-  /** For update_plan: the written plan, when this update drafts or
-   * revises it. */
+  /** For update_plan: the written plan, and the research and files it was
+   * written from, by name. */
   plan_document?: string;
+  plan_uses?: string[];
   stack_presets?: string[];
   frameworks?: string;
   /** For add_vision_item and start_autopilot: 0 for P0, 1 for P1, and so on. */
