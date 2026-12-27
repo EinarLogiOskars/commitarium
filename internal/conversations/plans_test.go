@@ -181,6 +181,19 @@ func TestAnAskedBuildItIsTaken(t *testing.T) {
 	if err != nil || len(apply) != 1 || apply[0].ID != "act_build" || apply[0].PlanID != "plan-1a2b3c" {
 		t.Fatalf("once the plan is written: %+v, %v", apply, err)
 	}
+
+	// A plan that could not be written leaves no build waiting on it.
+	failed := record{Conversation: Conversation{Scope: "prj_test", Developer: true}, LastTurn: &turnInput{Role: "user"}}
+	if reason := service.admit(t.Context(), &failed, sharingPlan(), "act_write", "msg_4", now); reason != "" {
+		t.Fatal(reason)
+	}
+	if reason := service.admit(t.Context(), &failed, asked, "act_build", "msg_4", now); reason != "" {
+		t.Fatal(reason)
+	}
+	failed.Actions[0].LeftForUser = true
+	if !failed.dropUnboundOffers(now) || failed.Actions[1].Status != ActionDismissed {
+		t.Fatalf("after the plan failed: %+v", failed.Actions[1])
+	}
 }
 
 // Each plan has a Build it card of its own: an offer for one plan leaves

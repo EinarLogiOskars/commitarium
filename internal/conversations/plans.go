@@ -52,6 +52,9 @@ func (stored *record) planOfReply(messageID, projectID string) (planID string, c
 		switch {
 		case action.Status == ActionApplied && action.PlanID != "":
 			planID, coming = action.PlanID, false
+		case action.LeftForUser:
+			// It could not be written: nothing is coming until the user
+			// settles it, and a build must not hang on that.
 		case action.Status == ActionProposed || action.Status == ActionApplying:
 			planID, coming = "", true
 		}

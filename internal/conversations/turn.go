@@ -1170,7 +1170,9 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 			if older.Type == proposed.Type && older.ProjectID == proposed.ProjectID && older.PlanID == proposed.PlanID &&
 				(proposed.Type != featureartifact.AssistantBuildPlan || proposed.PlanID != "") &&
 				older.Status == ActionProposed && !older.Queued && older.MessageID != messageID &&
-				!(taken(*older) && older.AutoTried && !older.LeftForUser) {
+				!(taken(*older) && older.AutoTried && !older.LeftForUser) &&
+				// A build the user asked for stands until it is applied.
+				!(older.Type == featureartifact.AssistantBuildPlan && taken(*older) && !older.LeftForUser) {
 				older.Status, older.Result, older.UpdatedAt = ActionDismissed, "A newer proposal replaced it.", now
 			}
 		}
