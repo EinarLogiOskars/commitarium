@@ -9,7 +9,6 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
 // shopWithChat is shopService with the workspace's chat started.
@@ -123,15 +122,12 @@ func TestEventsRouteAcrossProjectAndWorkspaceChats(t *testing.T) {
 	}
 }
 
-// A report or a hand-over for a project with no chat of its own goes to its
-// workspace's chat, naming it, while what it changes stays the project's.
+// A report for a project with no chat of its own goes to its workspace's
+// chat, naming it, while what it changes stays the project's.
 func TestReportsForAChatlessProjectGoToItsWorkspace(t *testing.T) {
 	service, _ := shopWithChat(t)
 	ctx := t.Context()
 	if err := service.Report(ctx, "prj_ui", PreviewFailure+": port 3000 is taken."); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.HandOver(ctx, "prj_ui"); err != nil {
 		t.Fatal(err)
 	}
 	group, err := service.read("grp_shop")
@@ -139,13 +135,11 @@ func TestReportsForAChatlessProjectGoToItsWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := eventLines(group)
-	if !strings.Contains(lines, "In “UI” (prj_ui): "+PreviewFailure) ||
-		!strings.Contains(lines, "In “UI” (prj_ui): You handed the project to Mayka") ||
-		len(group.PendingEvents) != 2 {
+	if !strings.Contains(lines, "In “UI” (prj_ui): "+PreviewFailure) || len(group.PendingEvents) != 1 {
 		t.Fatalf("the workspace's chat: %q, pending %q", lines, group.PendingEvents)
 	}
 	shared, err := service.sharedOf("prj_ui")
-	if err != nil || shared.PreviewFailedAt == nil || shared.BuildEverythingSince == nil {
+	if err != nil || shared.PreviewFailedAt == nil {
 		t.Fatalf("the UI's own state: %+v err=%v", shared, err)
 	}
 	if chats, _ := service.chatsOf("prj_ui"); len(chats) != 0 {
@@ -231,20 +225,14 @@ func TestWorkStartedFromTheWorkspaceCountsForTheProject(t *testing.T) {
 	}
 }
 
-// A project in a workspace follows the workspace's level until it sets its
-// own, and her state says whose level holds, both say's words, and the
-// workspace's notes; the workspace's chat sees its own say.
+// A project in a workspace reads both say's words, its own and its
+// workspace's, and the workspace's notes; the workspace's chat sees its own
+// say. Neither has a level (ADR-044).
 func TestAProjectChatReadsItsWorkspacesSayAndNotes(t *testing.T) {
 	projects := shop()
-	projects.projects["prj_ui"].AssistantMode = project.AssistantModeUnset
-	for _, member := range projects.projects {
-		if member.GroupID == "grp_shop" {
-			member.GroupAssistantMode = project.AssistantModeBuilds
-		}
-	}
 	words := map[string]string{"grp_shop": "Deploy after each change.", "prj_ui": "Keep the old checkout."}
 	describer := StateDescriber{Projects: projects, Agents: agentsStub{}, Features: shopFeatures(),
-		Groups: groupsStub{live: map[string]bool{"grp_shop": true}, modes: map[string]project.AssistantMode{"grp_shop": project.AssistantModeBuilds}},
+		Groups: groupsStub{live: map[string]bool{"grp_shop": true}},
 		Say:    func(scope string) Say { return Say{Words: words[scope]} },
 		Notes: func(scope string) string {
 			if scope == "grp_shop" {
@@ -258,8 +246,7 @@ func TestAProjectChatReadsItsWorkspacesSayAndNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"How much you do here (your say): Build everything, its workspace's",
-		"Your words: Keep the old checkout.",
+		"Your say here, how the user likes you to work: Keep the old checkout.",
 		"The workspace's words, which hold here where this project's say is silent: Deploy after each change.",
 		"## Its workspace: Shop (grp_shop)", "The API serves /v1/orders as JSON.",
 	} {
@@ -267,17 +254,32 @@ func TestAProjectChatReadsItsWorkspacesSayAndNotes(t *testing.T) {
 			t.Errorf("the UI's state lacks %q:\n%s", want, state)
 		}
 	}
-	if api, _ := describer.Describe(t.Context(), "prj_api"); strings.Contains(api, "its workspace's,") {
-		t.Errorf("a project with its own level is said to follow:\n%s", api)
+	// A project she has noted nothing for says so, and still reads its
+	// workspace's words.
+	if api, _ := describer.Describe(t.Context(), "prj_api"); !strings.Contains(api,
+		"Your say here, how the user likes you to work: nothing noted yet.") ||
+		!strings.Contains(api, "Deploy after each change.") {
+		t.Errorf("a project without words of its own:\n%s", api)
+	}
+	for _, gone := range []string{"Build everything", "Ask first", "its workspace's, since it sets no level"} {
+		if strings.Contains(state, gone) {
+			t.Errorf("the UI's state still names a level (%q):\n%s", gone, state)
+		}
 	}
 	state, err = describer.Describe(t.Context(), "grp_shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(state, "How much you do in this workspace: Build everything") ||
-		!strings.Contains(state, "Your words, which its projects read too: Deploy after each change.") {
+	if !strings.Contains(state, "## This workspace's say\nHow the user likes you to work in this workspace, in your words, "+
+		"which its projects read too: Deploy after each change.") || strings.Contains(state, "Build everything") {
 		t.Fatalf("the workspace's state:\n%s", state)
 	}
+	describer.Say = nil
+	if state, _ = describer.Describe(t.Context(), "grp_shop"); !strings.Contains(state,
+		"You have noted nothing yet on how the user likes you to work in this workspace.") {
+		t.Fatalf("a workspace without a say:\n%s", state)
+	}
+	describer.Say = func(scope string) Say { return Say{Words: words[scope]} }
 
 	// Long notes are cut.
 	describer.Notes = func(string) string { return strings.Repeat("n", 3*maxGroupNotes) }
@@ -288,10 +290,10 @@ func TestAProjectChatReadsItsWorkspacesSayAndNotes(t *testing.T) {
 }
 
 // set_say in a workspace's chat names a project only to set that project's;
-// with none it is the workspace's, and her look judges it on the
-// workspace's level.
+// with none it is the workspace's. A workspace holds no goal, so she never
+// drives one.
 func TestSetSayInAWorkspaceNeedsNoProject(t *testing.T) {
-	say := featureartifact.AssistantAction{Type: featureartifact.AssistantSetSay, Level: featureartifact.SayBuildEverything}
+	say := featureartifact.AssistantAction{Type: featureartifact.AssistantSetSay, Words: "Deploy after each change."}
 	if may, needs := InGroup(say); !may || needs {
 		t.Fatalf("the workspace's own say: may %v needs %v", may, needs)
 	}
@@ -300,13 +302,9 @@ func TestSetSayInAWorkspaceNeedsNoProject(t *testing.T) {
 		t.Fatalf("a project's say: may %v needs %v", may, needs)
 	}
 	service, _ := shopWithChat(t)
-	if service.buildsEverything(t.Context(), "grp_shop") {
-		t.Fatalf("the workspace asks first")
-	}
-	service.config.Groups = groupsStub{live: map[string]bool{"grp_shop": true},
-		modes: map[string]project.AssistantMode{"grp_shop": project.AssistantModeBuilds}}
-	if !service.buildsEverything(t.Context(), "grp_shop") {
-		t.Fatalf("the workspace builds everything")
+	holdGoal(t, service, "grp_shop", "orders")
+	if service.Driving(t.Context(), "grp_shop") {
+		t.Fatalf("she is said to drive a workspace")
 	}
 }
 
@@ -336,14 +334,16 @@ func TestContinuesFromAWorkspaceCountForTheProject(t *testing.T) {
 	}
 }
 
-// In a workspace's chat, a card dismissed before a project's hand-over no
-// longer stands for that project's actions only; the workspace's own raise
-// hands back its own cards.
+// In a workspace's chat, a card dismissed before a project's goal was handed
+// to her no longer stands for that project's actions only, and only while
+// that goal is on; the workspace has no goal of its own to hand back its
+// own cards.
 func TestAWorkspaceTurnHearsEachProjectsHandOver(t *testing.T) {
 	service, _ := shopWithChat(t)
 	ctx := t.Context()
 	handed := service.now()
 	if err := service.updateShared("prj_api", func(shared *sharedState) bool {
+		shared.Goal = &Goal{Title: "Finish P0", Status: GoalActive, Items: []GoalItem{{ID: "orders"}}, StartedAt: handed}
 		shared.BuildEverythingSince = &handed
 		return true
 	}); err != nil {
@@ -358,14 +358,16 @@ func TestAWorkspaceTurnHearsEachProjectsHandOver(t *testing.T) {
 	text := recentActionsBy(actions, service.handedOver(ctx, "grp_shop"))
 	if strings.Count(text, "no longer stands") != 1 || !strings.Contains(text, "fea_api at") ||
 		strings.Contains(strings.Split(text, "fea_ui")[1], "no longer stands") {
-		t.Fatalf("before the workspace's raise:\n%s", text)
+		t.Fatalf("while the API's goal is on:\n%s", text)
 	}
-	service.config.Groups = groupsStub{live: map[string]bool{"grp_shop": true},
-		modes: map[string]project.AssistantMode{"grp_shop": project.AssistantModeBuilds}}
-	if err := service.MarkHandedOver(ctx, "grp_shop"); err != nil {
+	if !strings.Contains(text, "dismissed before the user handed you the goal; it no longer stands") {
+		t.Fatalf("the hand-over is not worded for a goal:\n%s", text)
+	}
+	// Once the goal is stopped, the user's dismissals stand again.
+	if _, err := service.StopGoal(ctx, "prj_api"); err != nil {
 		t.Fatal(err)
 	}
-	if text = recentActionsBy(actions, service.handedOver(ctx, "grp_shop")); strings.Count(text, "no longer stands") != 2 {
-		t.Fatalf("after the workspace's raise:\n%s", text)
+	if text = recentActionsBy(actions, service.handedOver(ctx, "grp_shop")); strings.Contains(text, "no longer stands") {
+		t.Fatalf("after the API's goal stopped:\n%s", text)
 	}
 }

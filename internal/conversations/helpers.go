@@ -315,7 +315,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 				service.noteResearch(ctx, helper.projectOr(scope), helper.Title, state.Text)
 				continue
 			}
-			stored.propose(*helper, state.Text, service.buildsEverything(ctx, helper.projectOr(scope)), now)
+			stored.propose(*helper, state.Text, service.Driving(ctx, helper.projectOr(scope)), now)
 		case HelperFinished:
 			helper.Done = true
 		case HelperFailed:
@@ -353,7 +353,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 }
 
 // propose turns a helper's result into a card, taken where Mayka's say is
-// Build everything and asked for otherwise (ADR-041). A newer result
+// handed work (a goal is on) and asked for otherwise (ADR-044). A newer result
 // replaces an older card still waiting.
 func (stored *record) propose(helper Helper, text string, take bool, now time.Time) {
 	card := featureartifact.AssistantAction{Helper: helper.ID, Description: text, Take: take, ProjectID: helper.ProjectID}

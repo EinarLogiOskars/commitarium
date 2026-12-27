@@ -9,13 +9,14 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 )
 
-// Mayka's say (ADR-041): each project keeps how much she does there, a level
-// and her own words. The level is the project's assistant mode (builds is
-// Build everything, assists is Ask first, the default); the words are kept
-// in the project's shared state. In every project she decides, action by
-// action, whether to take it (applied right after her turn) or ask for it (a
-// card), and the coordinator's hard limits (HardLimit) stop what is never
-// hers to take.
+// Mayka's say (ADR-041, ADR-044): each project keeps how the user likes her
+// to work there, in her own words, in the project's shared state. There is
+// no level: what the user asked for she finishes, and what she thinks of
+// herself she asks about. In every project she decides, action by action,
+// whether to take it (applied right after her turn) or ask for it (a card),
+// and the coordinator's hard limits (HardLimit) stop what is never hers to
+// take: it checks who asked and what was handed to her, never what the
+// words meant.
 
 // Say is Mayka's own words on how much she does in a project.
 type Say struct {
@@ -72,24 +73,8 @@ func (service *Service) SeedOverview(ctx context.Context, scope, overview string
 	})
 }
 
-// MarkHandedOver records that a scope's say just became Build everything,
-// without waking her: a workspace's raise, whose projects that follow it
-// are each handed over on their own. Cards dismissed in its chats before no
-// longer stand.
-func (service *Service) MarkHandedOver(ctx context.Context, scope string) error {
-	if err := service.checkScope(ctx, scope); err != nil {
-		return err
-	}
-	return service.updateShared(scope, func(shared *sharedState) bool {
-		now := service.now()
-		shared.BuildEverythingSince = &now
-		return true
-	})
-}
-
 // SetSay replaces Mayka's words in a project's say, or a workspace's: a
-// workspace keeps its words in its shared state as a project does, and its
-// level on its own row (group.Group).
+// workspace keeps its words in its shared state as a project does.
 func (service *Service) SetSay(ctx context.Context, scope, words string) error {
 	if scope == TopLevel {
 		return fmt.Errorf("%w: a say belongs to a project or a workspace", ErrInvalid)
@@ -107,18 +92,12 @@ func (service *Service) SetSay(ctx context.Context, scope, words string) error {
 	})
 }
 
-// sayLevel names a project's say level in the user's words.
-func sayLevel(builds bool) string {
-	if builds {
-		return "Build everything"
-	}
-	return "Ask first"
-}
-
 // Limits are what a hard limit is judged on, beyond the action itself.
 type Limits struct {
-	// Builds is the say's level: Build everything.
-	Builds bool
+	// Handed says the work order the action acts on is hers to finish: the
+	// user handed it to her, with a goal or by their word when it was
+	// made, so it merges by itself (ADR-044).
+	Handed bool
 	// Theirs is the title of the work order the action acts on when the
 	// user created it by hand and did not hand it over with a goal; empty
 	// when it is Mayka's, or the action names none.
@@ -144,9 +123,11 @@ func HardLimit(action Action, limits Limits) string {
 			return "building the plan waits for your word."
 		}
 	case featureartifact.AssistantStartAutopilot:
-		// A goal is only ever the user's to hand her (ADR-041), from the
-		// Vision page or by approving this card.
-		return "an autopilot goal is yours to hand Mayka."
+		// Work is only ever the user's to hand her: by their word in the
+		// chat or aloud, from the Vision page, or by approving this card.
+		if !action.Asked {
+			return "handing Mayka that work waits for your word."
+		}
 	case featureartifact.AssistantCreateWorkspace, featureartifact.AssistantMoveProject:
 		// Moves wait for the user, also when they asked (WORKSPACE_ACTIONS_PLAN.md).
 		return "moving projects between workspaces waits for your approval."
@@ -167,20 +148,14 @@ func HardLimit(action Action, limits Limits) string {
 		// the chat to act on it: that hands it to her (handOver).
 		return fmt.Sprintf("“%s” is your work order, so it waits for you.", limits.Theirs)
 	}
-	if action.Type == featureartifact.AssistantSetSay && action.Level == featureartifact.SayBuildEverything &&
-		!limits.Builds && !action.Asked {
-		// Build everything lets her start and merge work on her own: she
-		// raises it only when the user plainly asked; otherwise she asks.
-		return "building everything here waits for your yes."
-	}
-	if action.Type == featureartifact.AssistantMergeWorkOrder && !limits.Builds && !action.Asked {
-		// Under Ask first a merge is the user's word: theirs to say, in the
-		// chat or aloud, or to give with the card.
+	if action.Type == featureartifact.AssistantMergeWorkOrder && !limits.Handed && !action.Asked {
+		// A merge is the user's word: given when they handed her the work,
+		// said in the chat or aloud, or given with the card.
 		return "merging it waits for your word."
 	}
-	if action.Type == featureartifact.AssistantRecoverWorkOrder && action.How == "back_to_ready" && !limits.Builds && !action.Asked {
+	if action.Type == featureartifact.AssistantRecoverWorkOrder && action.How == "back_to_ready" && !limits.Handed && !action.Asked {
 		// Back to Ready throws work away: the user's call, unless they asked
-		// for it or she builds everything here, where she may start stuck
+		// for it or the work is hers to finish, where she may start stuck
 		// work over as she may close and replace it.
 		return "sending work back to Ready needs your approval."
 	}

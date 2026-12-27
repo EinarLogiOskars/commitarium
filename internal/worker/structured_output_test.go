@@ -466,3 +466,24 @@ func TestATurnMayProposeServerCards(t *testing.T) {
 		t.Fatalf("resolved = %+v err=%v", resolved, err)
 	}
 }
+
+// Her actions' schema offers start_autopilot and finish, and no level of
+// her say (ADR-044).
+func TestTheActionSchemaHasNoLevelOfHerSay(t *testing.T) {
+	schema := AssistantActionSchema()
+	properties, _ := schema["properties"].(map[string]any)
+	required, _ := schema["required"].([]string)
+	if _, has := properties["level"]; has || slices.Contains(required, "level") {
+		t.Fatal("the schema still has a level")
+	}
+	finish, _ := properties["finish"].(map[string]any)
+	if finish["type"] != "boolean" || !slices.Contains(required, "finish") {
+		t.Fatalf("finish = %v (required %v)", finish, required)
+	}
+	if _, has := properties["words"]; !has || !slices.Contains(required, "words") {
+		t.Fatal("the schema lacks her say's words")
+	}
+	if !slices.Contains(assistantActionTypes, "start_autopilot") || !slices.Contains(assistantActionTypes, "set_say") {
+		t.Fatalf("her actions = %v", assistantActionTypes)
+	}
+}

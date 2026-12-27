@@ -1,6 +1,6 @@
 # ADR-041: One Mayka with her own say
 
-- Status: Accepted; amends ADR-022, ADR-023, ADR-024, ADR-027 and ADR-035
+- Status: Accepted; amends ADR-022, ADR-023, ADR-024, ADR-027 and ADR-035. Its level (Ask first, Build everything) is replaced by [ADR-044](0044-no-modes-handed-work.md)
 - Date: 2026-11-15
 
 ## Context

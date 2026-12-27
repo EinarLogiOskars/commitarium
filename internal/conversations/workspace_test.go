@@ -48,13 +48,13 @@ func (stub projectFeatures) List(_ context.Context, projectID string) ([]feature
 	return stub[projectID], nil
 }
 
-// shop is a workspace (grp_shop) of an API that Mayka builds everything in,
-// a UI where she asks first, and a docs site, beside a project outside it.
+// shop is a workspace (grp_shop) of an API, a UI, and a docs site, beside a
+// project outside it.
 func shop() workspaceProjects {
 	return workspaceProjects{projects: map[string]*project.Project{
-		"prj_api":  {ID: "prj_api", Name: "API", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
-		"prj_ui":   {ID: "prj_ui", Name: "UI", GroupID: "grp_shop", AssistantMode: project.AssistantModeAssists},
-		"prj_docs": {ID: "prj_docs", Name: "Docs", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
+		"prj_api":  {ID: "prj_api", Name: "API", GroupID: "grp_shop"},
+		"prj_ui":   {ID: "prj_ui", Name: "UI", GroupID: "grp_shop"},
+		"prj_docs": {ID: "prj_docs", Name: "Docs", GroupID: "grp_shop"},
 		"prj_out":  {ID: "prj_out", Name: "Elsewhere"},
 	}}
 }
@@ -63,8 +63,12 @@ func shopFeatures() projectFeatures {
 	mine := func(id, title string, state feature.State) feature.Feature {
 		return feature.Feature{ID: id, Title: title, State: state, CreatedBy: feature.CreatedByAssistant}
 	}
+	// The API's work is hers to finish: it merges by itself. The UI's merge
+	// waits for the user's word.
+	handed := mine("fea_api", "Orders endpoint", feature.StateImplementing)
+	handed.MergePolicy = project.MergePolicyAutoAfterGates
 	return projectFeatures{
-		"prj_api":  {mine("fea_api", "Orders endpoint", feature.StateImplementing)},
+		"prj_api":  {handed},
 		"prj_ui":   {mine("fea_ui", "Orders page", feature.StateImplementing)},
 		"prj_docs": {mine("fea_docs", "API guide", feature.StateDraft)},
 	}
@@ -80,7 +84,9 @@ func TestAWorkspaceChatSeesItsProjectsInFull(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## This workspace's projects", "## Project: API (prj_api)", "## Project: UI (prj_ui)",
-		"How much you do here (your say): Build everything", `work order "Orders page" (fea_ui, yours)`,
+		"Your say here, how the user likes you to work:",
+		`work order "Orders endpoint" (fea_api, yours to finish)`,
+		`work order "Orders page" (fea_ui, yours, its merge waits for the user's word)`,
 		"Projects outside this workspace", "- Elsewhere (prj_out)",
 	} {
 		if !strings.Contains(state, want) {
@@ -180,8 +186,8 @@ func TestAWorkspaceChatActsOnItsProjectsAsTheirOwn(t *testing.T) {
 	for _, action := range stored.Actions {
 		switch action.ID {
 		case ui.ID:
-			// The UI's say is Ask first: sending work back to Ready is the
-			// user's, as in the UI's own chat.
+			// The UI's work is not hers to finish: sending it back to Ready
+			// is the user's, as in the UI's own chat.
 			if !action.LeftForUser || !strings.Contains(action.LeftReason, "Sending work back to Ready needs your approval") {
 				t.Fatalf("the UI's action = %+v", action)
 			}
@@ -195,12 +201,13 @@ func TestAWorkspaceChatActsOnItsProjectsAsTheirOwn(t *testing.T) {
 
 // A helper a workspace's chat started for one of its projects works on that
 // project's routes, and its result is a card naming the project, taken
-// under that project's say.
+// because she holds a goal in that project.
 func TestAWorkspaceHelperWorksForItsProject(t *testing.T) {
 	service, _ := newTestService(t)
 	service.config.Projects, service.config.Features = shop(), shopFeatures()
 	service.config.Groups = groupsStub{live: map[string]bool{"grp_shop": true}}
 	ctx := t.Context()
+	holdGoal(t, service, "prj_api", "orders")
 	stored, done, err := service.open("grp_shop", "")
 	if err != nil {
 		t.Fatal(err)
@@ -461,7 +468,7 @@ func TestWorkspaceCardsFitTheirChat(t *testing.T) {
 	}
 	for _, kind := range []featureartifact.AssistantActionType{featureartifact.AssistantCreateWorkspace,
 		featureartifact.AssistantMoveProject, featureartifact.AssistantDeleteWorkspace} {
-		if HardLimit(Action{AssistantAction: featureartifact.AssistantAction{Type: kind, Asked: true}}, Limits{Builds: true}) == "" {
+		if HardLimit(Action{AssistantAction: featureartifact.AssistantAction{Type: kind, Asked: true}}, Limits{Handed: true}) == "" {
 			t.Errorf("%s does not wait for the user", kind)
 		}
 	}

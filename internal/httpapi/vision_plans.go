@@ -13,7 +13,6 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/conversations"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
@@ -134,15 +133,14 @@ func (api *API) deletePlanHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 type buildPlanRequest struct {
-	// Autopilot hands the plan's slices to the assistant: her say becomes
-	// Build everything (no goal starts, ADR-041); otherwise the user takes
-	// it from there.
+	// Autopilot hands the plan's slices to the assistant as a goal, hers
+	// to finish (ADR-044); otherwise the user takes it from there.
 	Autopilot bool `json:"autopilot"`
 }
 
 // buildPlanHandler is Build it: the plan's slices become vision items, and
-// with autopilot the project is launched as a new app is: its stack is set
-// up, and Mayka, building everything, builds the vision.
+// with autopilot they are handed to Mayka and the project is launched as a
+// new app is: its stack is set up, and she builds what she was handed.
 func (api *API) buildPlanHandler(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("id")
 	var body buildPlanRequest
@@ -159,24 +157,44 @@ func (api *API) buildPlanHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Autopilot {
-		// Its launch moves the project along, so handing it over wakes no one.
-		ctx := context.WithValue(r.Context(), ownSetup{}, true)
-		for _, step := range []struct {
-			method, path string
-			body         any
-		}{
-			{http.MethodPut, "/api/v1/projects/" + url.PathEscape(projectID) + "/assistant-mode",
-				map[string]project.AssistantMode{"assistant_mode": project.AssistantModeBuilds}},
-			{http.MethodPost, "/api/v1/assistant/conversations/" + url.PathEscape(projectID) + "/launch", nil},
-		} {
-			if err := api.callOwn(ctx, step.method, step.path, "", step.body, nil); err != nil {
-				writeError(w, http.StatusBadGateway, "autopilot_not_started",
-					"the plan is built into the vision, but autopilot could not start: "+err.Error())
+		notStarted := func(err error) {
+			writeError(w, http.StatusBadGateway, "autopilot_not_started",
+				"the plan is built into the vision, but autopilot could not start: "+err.Error())
+		}
+		// The plan's slices are hers to finish; one with nothing left to
+		// build hands her nothing.
+		if hander, ok := api.conversations.(itemHander); ok {
+			title, slices := builtPlan(stored, r.PathValue("planID"))
+			if _, err := hander.HandItems(r.Context(), projectID, title, slices); err != nil &&
+				!errors.Is(err, conversations.ErrNothingLeft) {
+				notStarted(err)
 				return
 			}
 		}
+		// Its launch moves the project along, so it wakes no one.
+		ctx := context.WithValue(r.Context(), ownSetup{}, true)
+		if err := api.callOwn(ctx, http.MethodPost,
+			"/api/v1/assistant/conversations/"+url.PathEscape(projectID)+"/launch?hands=plan", "", nil, nil); err != nil {
+			notStarted(err)
+			return
+		}
 	}
 	api.writeVision(w, r, stored)
+}
+
+// itemHander hands the assistant vision items to finish, as a goal.
+type itemHander interface {
+	HandItems(ctx context.Context, scope, title string, itemIDs []string) (conversations.Conversation, error)
+}
+
+// builtPlan is a built plan's title and the vision items it became.
+func builtPlan(stored vision.Vision, planID string) (string, []string) {
+	for _, plan := range stored.Plans {
+		if plan.ID == planID {
+			return plan.Title, plan.Slices
+		}
+	}
+	return "the plan", nil
 }
 
 type beginVisionRequest struct {

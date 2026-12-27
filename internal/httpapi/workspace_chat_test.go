@@ -17,29 +17,15 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 )
 
-// sayProjects are the group store's projects, whose say can change.
-type sayProjects struct {
-	*groupProjects
-}
-
-func (projects sayProjects) UpdateAssistantMode(_ context.Context, id string, mode project.AssistantMode) (project.Project, error) {
-	member, ok := projects.store.projects[id]
-	if !ok {
-		return project.Project{}, project.ErrNotFound
-	}
-	member.AssistantMode = mode
-	return projects.GetByID(context.Background(), id)
-}
-
-// shopStore is a workspace (grp_shop) of an API Mayka builds everything in
-// and a UI where she asks first, beside a project outside it.
+// shopStore is a workspace (grp_shop) of an API and a UI, beside a project
+// outside it.
 func shopStore() *memoryGroups {
 	return &memoryGroups{
 		groups: map[string]group.Group{"grp_shop": {ID: "grp_shop", Name: "Shop"}},
 		order:  []string{"grp_shop"},
 		projects: map[string]*project.Project{
-			"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_shop", AssistantMode: project.AssistantModeBuilds},
-			"prj_ui":  {ID: "prj_ui", Name: "UI", GroupID: "grp_shop", AssistantMode: project.AssistantModeAssists},
+			"prj_api": {ID: "prj_api", Name: "API", GroupID: "grp_shop"},
+			"prj_ui":  {ID: "prj_ui", Name: "UI", GroupID: "grp_shop"},
 			"prj_out": {ID: "prj_out", Name: "Elsewhere"},
 		},
 	}
@@ -52,7 +38,7 @@ func TestAWorkspaceCardActsOnTheProjectItNames(t *testing.T) {
 	store := shopStore()
 	stub := &conversationStub{}
 	features := &recordingFeatureService{createResult: feature.Feature{ID: "fea_orders", ProjectID: "prj_ui", Title: "Orders page", State: feature.StateDraft}}
-	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(sayProjects{&groupProjects{store: store}}, features,
+	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(&groupProjects{store: store}, features,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, stub, testAgents(), group.NewService(store))
 	card := func(action featureartifact.AssistantAction) {
 		stub.action = conversations.Action{ID: "act_1", Status: conversations.ActionProposed, AssistantAction: action}
@@ -96,21 +82,26 @@ func TestAWorkspaceCardActsOnTheProjectItNames(t *testing.T) {
 	}
 	store.projects["prj_ui"].GroupID = "grp_shop"
 
-	// The watcher's approval stops at the named project's hard limits: a
-	// raise to Build everything the user did not plainly ask for is a card
-	// in the UI, where she asks first, and nothing to stop in the API.
+	// The watcher's approval stops at the named project's hard limits:
+	// sending the UI's work back to Ready is the user's while that work is
+	// not hers to finish.
 	apply := AssistantActionApplier(handler)
-	raise := featureartifact.AssistantAction{Type: featureartifact.AssistantSetSay, Reason: "Go", Level: featureartifact.SayBuildEverything,
-		Take: true, ProjectID: "prj_ui"}
-	card(raise)
-	if err := apply(t.Context(), "grp_shop", "act_1"); err == nil || !strings.Contains(err.Error(), "building everything here waits for your yes") ||
-		store.projects["prj_ui"].AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("a raise in the UI: %v (mode %s)", err, store.projects["prj_ui"].AssistantMode)
+	features.getResult = feature.Feature{ID: "fea_orders", ProjectID: "prj_ui", Title: "Orders page",
+		State: feature.StateImplementing, CreatedBy: feature.CreatedByAssistant}
+	over := featureartifact.AssistantAction{Type: featureartifact.AssistantRecoverWorkOrder, Reason: "Stuck",
+		WorkOrderID: "fea_orders", How: "back_to_ready", Take: true, ProjectID: "prj_ui"}
+	card(over)
+	stub.resolvedStatus = ""
+	if err := apply(t.Context(), "grp_shop", "act_1"); err == nil ||
+		!strings.Contains(err.Error(), "sending work back to Ready needs your approval") ||
+		features.receivedGetProjectID != "prj_ui" || stub.resolvedStatus != "" {
+		t.Fatalf("starting the UI's work over: %v (read in %q)", err, features.receivedGetProjectID)
 	}
-	raise.ProjectID, raise.Level = "prj_api", featureartifact.SayAskFirst
-	card(raise)
-	if err := apply(t.Context(), "grp_shop", "act_1"); err != nil || store.projects["prj_api"].AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("the API's say: %v (mode %s)", err, store.projects["prj_api"].AssistantMode)
+	// Her say, naming a project, is that project's.
+	card(featureartifact.AssistantAction{Type: featureartifact.AssistantSetSay, Reason: "Told so", Words: "Ask before deploys.",
+		Take: true, ProjectID: "prj_api"})
+	if err := apply(t.Context(), "grp_shop", "act_1"); err != nil || stub.say != "Ask before deploys." || stub.sayScope != "prj_api" {
+		t.Fatalf("the API's say: %v (%q in %q)", err, stub.say, stub.sayScope)
 	}
 }
 
@@ -143,7 +134,7 @@ func TestAWorkspaceChatCreatesProjectsInside(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := &wakeRecorder{Service: service, woken: map[string]string{}}
-	apps := appProjects{&assistantModeProjects{recordingProjectService: projects}}
+	apps := appProjects{projects}
 	loose := looseChats{service: recorder, projects: projects, visions: &planningVisions{}}
 	loose.handler = NewWithWorkspaceRealWorkflowDeletionAndModels(apps, &recordingFeatureService{}, nil, nil, nil, nil,
 		nil, nil, nil, nil, nil, nil, recorder, agents, loose.visions, groups)

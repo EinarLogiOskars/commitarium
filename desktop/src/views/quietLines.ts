@@ -235,7 +235,7 @@ export function appliedLine(action: AssistantAction, running?: boolean): QuietLi
               : action.type === "add_vision_item"
                 ? ["vision", `Adding to the vision: ${action.title}`]
                 : action.type === "start_autopilot"
-                  ? ["autopilot", `Turning autopilot on for P${action.priority}`]
+                  ? ["autopilot", `Turning autopilot on for ${goalName(action.priority)}`]
                   : action.type === "drop_goal_item"
                     ? ["autopilot", "Dropping an item from the goal"]
                     : action.type === "build_plan"
@@ -306,6 +306,12 @@ export function groupLine(piece: Extract<TurnPiece, { kind: "group" }>): QuietLi
       ? "busy"
       : "done";
   return { tone, kind, count: piece.items.length, text: piece.summary.replace(/^✓ /, "") };
+}
+
+/** What a start_autopilot action hands over: a priority, or below zero the
+ * whole vision. */
+export function goalName(priority: number | undefined): string {
+  return priority === undefined || priority < 0 ? "the vision" : `P${priority}`;
 }
 
 /** A line's text as compared for repeats: "Autopilot is on: finish P1 (6

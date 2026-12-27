@@ -5463,35 +5463,12 @@ button.danger:not(.ghost) {
   align-items: center;
   gap: 8px;
 }
-/* How much Mayka does here, under the title. */
-.assistant-drawer__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .assistant-drawer__title {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.assistant-mode {
-  align-items: flex-start;
-}
-.assistant-mode__note {
-  display: block;
-  font-size: var(--text-sm);
-}
-.assistant-drawer__mode {
-  flex: none;
-  padding: 2px 8px;
-  white-space: nowrap;
-  color: var(--muted);
-  /* A label with a tooltip, not text to select. */
-  cursor: default;
-  user-select: none;
 }
 .assistant-drawer__close {
   font-size: var(--text-lg);

@@ -3,10 +3,10 @@ package conversations
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/workerhttp"
 )
 
@@ -29,13 +29,6 @@ func TestHardLimits(t *testing.T) {
 		want   string
 	}{
 		{"her own start", limitAction(featureartifact.AssistantStartWorkOrder, nil), Limits{}, ""},
-		{"raising her level unasked", Action{AssistantAction: featureartifact.AssistantAction{
-			Type: featureartifact.AssistantSetSay, Level: featureartifact.SayBuildEverything}}, Limits{},
-			"building everything here waits for your yes."},
-		{"raising her level when asked", Action{AssistantAction: featureartifact.AssistantAction{
-			Type: featureartifact.AssistantSetSay, Level: featureartifact.SayBuildEverything, Asked: true}}, Limits{}, ""},
-		{"lowering her level unasked", Action{AssistantAction: featureartifact.AssistantAction{
-			Type: featureartifact.AssistantSetSay, Level: featureartifact.SayAskFirst}}, Limits{Builds: true}, ""},
 		{"a premium model", limitAction(featureartifact.AssistantCreateWorkOrder, nil),
 			Limits{Premium: []string{"claude-fable-5-1"}}, "it uses claude-fable-5-1, which needs your approval."},
 		{"the user's work order", limitAction(featureartifact.AssistantStartWorkOrder, nil), theirs,
@@ -46,35 +39,45 @@ func TestHardLimits(t *testing.T) {
 			"“Dark mode” is your work order, so it waits for you."},
 		{"closing the user's work order they asked her to close", limitAction(featureartifact.AssistantCloseWorkOrder,
 			func(action *featureartifact.AssistantAction) { action.Asked = true }), theirs, ""},
-		{"back to Ready under Ask first, asked", limitAction(featureartifact.AssistantRecoverWorkOrder,
+		{"back to Ready when the user asked", limitAction(featureartifact.AssistantRecoverWorkOrder,
 			func(action *featureartifact.AssistantAction) { action.How, action.Asked = "back_to_ready", true }), Limits{}, ""},
 		{"closing her own work", limitAction(featureartifact.AssistantCloseWorkOrder, nil), Limits{}, ""},
-		{"merging on her own idea under Ask first", limitAction(featureartifact.AssistantMergeWorkOrder, nil), Limits{},
+		{"merging on her own idea", limitAction(featureartifact.AssistantMergeWorkOrder, nil), Limits{},
 			"merging it waits for your word."},
 		{"merging when the user said to", limitAction(featureartifact.AssistantMergeWorkOrder,
 			func(action *featureartifact.AssistantAction) { action.Asked = true }), Limits{}, ""},
-		{"merging where she builds everything", limitAction(featureartifact.AssistantMergeWorkOrder, nil),
-			Limits{Builds: true}, ""},
+		{"merging work handed to her", limitAction(featureartifact.AssistantMergeWorkOrder, nil),
+			Limits{Handed: true}, ""},
+		{"merging the user's own work order, though handed", limitAction(featureartifact.AssistantMergeWorkOrder, nil),
+			Limits{Handed: true, Theirs: "Dark mode"}, "“Dark mode” is your work order, so it waits for you."},
 		{"a new app", limitAction(featureartifact.AssistantCreateApp, nil), Limits{},
 			"a new app or project waits for your approval."},
 		{"a project to plan", limitAction(featureartifact.AssistantPlanProject, nil), Limits{},
 			"a new app or project waits for your approval."},
 		{"building the plan", limitAction(featureartifact.AssistantBuildPlan, nil), Limits{},
 			"building the plan waits for your word."},
-		{"building the plan where she builds everything", limitAction(featureartifact.AssistantBuildPlan, nil),
-			Limits{Builds: true}, "building the plan waits for your word."},
+		{"building the plan though she holds handed work", limitAction(featureartifact.AssistantBuildPlan, nil),
+			Limits{Handed: true}, "building the plan waits for your word."},
 		{"building the plan when the user said to", limitAction(featureartifact.AssistantBuildPlan,
 			func(action *featureartifact.AssistantAction) { action.Asked = true }), Limits{}, ""},
+		{"taking a goal", limitAction(featureartifact.AssistantStartAutopilot, nil), Limits{},
+			"handing Mayka that work waits for your word."},
+		{"taking a goal though she holds handed work", limitAction(featureartifact.AssistantStartAutopilot, nil),
+			Limits{Handed: true}, "handing Mayka that work waits for your word."},
+		{"taking a goal when the user said to", limitAction(featureartifact.AssistantStartAutopilot,
+			func(action *featureartifact.AssistantAction) { action.Asked, action.Priority = true, AllPriorities }), Limits{}, ""},
 		{"writing a plan is hers", limitAction(featureartifact.AssistantUpdatePlan, nil), Limits{}, ""},
-		{"a deploy", limitAction(featureartifact.AssistantDeployApp, nil), Limits{Builds: true},
+		{"a deploy", limitAction(featureartifact.AssistantDeployApp, nil), Limits{Handed: true},
 			"changes on the server wait for your approval."},
-		{"Homelab", limitAction(featureartifact.AssistantSetHomelab, nil), Limits{Builds: true},
+		{"Homelab", limitAction(featureartifact.AssistantSetHomelab, nil), Limits{Handed: true},
 			"changes on the server wait for your approval."},
-		{"back to Ready, asking first", limitAction(featureartifact.AssistantRecoverWorkOrder,
+		{"back to Ready on her own idea", limitAction(featureartifact.AssistantRecoverWorkOrder,
 			func(action *featureartifact.AssistantAction) { action.How = "back_to_ready" }), Limits{},
 			"sending work back to Ready needs your approval."},
-		{"back to Ready, building everything", limitAction(featureartifact.AssistantRecoverWorkOrder,
-			func(action *featureartifact.AssistantAction) { action.How = "back_to_ready" }), Limits{Builds: true}, ""},
+		{"back to Ready, work handed to her", limitAction(featureartifact.AssistantRecoverWorkOrder,
+			func(action *featureartifact.AssistantAction) { action.How = "back_to_ready" }), Limits{Handed: true}, ""},
+		{"another recovery of work not handed to her", limitAction(featureartifact.AssistantRecoverWorkOrder,
+			func(action *featureartifact.AssistantAction) { action.How = "continue" }), Limits{}, ""},
 		{"her say", limitAction(featureartifact.AssistantSetSay, nil), Limits{}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -85,12 +88,12 @@ func TestHardLimits(t *testing.T) {
 	}
 }
 
-// Asking first, an action she takes applies and one she asks for stays a
+// An action she takes applies and one she asks for stays a
 // card; a taken one a hard limit stops is left for the user with the reason
 // on its card (ADR-041).
 func TestTakenActionsApplyAndAskedOnesStayCards(t *testing.T) {
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeAssists}
+	service.config.Projects = gapProjects{}
 	service.config.Features = &featuresStub{features: []feature.Feature{
 		{ID: "fea_users", Title: "Dark mode", State: feature.StateDraft, CreatedBy: feature.CreatedByUser},
 	}}
@@ -149,7 +152,7 @@ func TestATurnTakesItsSayAndNeverAServerCard(t *testing.T) {
 	worker.finish(workerhttp.TerminalResult{
 		Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Noted.",
 		AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
-			{Type: featureartifact.AssistantSetSay, Reason: "The user said so", Level: featureartifact.SayBuildEverything, Asked: true,
+			{Type: featureartifact.AssistantSetSay, Reason: "The user said so", Asked: true,
 				Words: "Never deploy."},
 			{Type: featureartifact.AssistantSetHomelab, Reason: "Asked", How: "on", Take: true},
 		}},
@@ -168,8 +171,8 @@ func TestATurnTakesItsSayAndNeverAServerCard(t *testing.T) {
 	}
 }
 
-// Her words are kept with the project and shown in her state beside the
-// level, which is the project's assistant mode.
+// Her words are kept with the project and shown in her state; there is no
+// level beside them (ADR-044).
 func TestHerSayIsKeptAndDescribed(t *testing.T) {
 	service, _ := newTestService(t)
 	if say := service.SayOf("prj_test"); say.Words != "" {
@@ -196,18 +199,17 @@ func TestHerSayIsKeptAndDescribed(t *testing.T) {
 		conversation.Say.Words != "Advise only, change nothing." {
 		t.Fatalf("the conversation's say = %+v", conversation.Say)
 	}
-	for _, mode := range []project.AssistantMode{project.AssistantModeAssists, project.AssistantModeBuilds} {
-		describer := StateDescriber{Projects: modeProjectsStub{mode: mode}, Agents: agentsStub{}, Say: service.SayOf}
-		state, err := describer.Describe(t.Context(), "prj_test")
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := "How much you do here (your say): Ask first. Your words: Advise only, change nothing."
-		if mode == project.AssistantModeBuilds {
-			want = "How much you do here (your say): Build everything. Your words: Advise only, change nothing."
-		}
-		if !strings.Contains(state, want) {
-			t.Fatalf("%s: state = %s", mode, state)
+	describer := StateDescriber{Projects: modeProjectsStub{}, Agents: agentsStub{}, Say: service.SayOf}
+	state, err := describer.Describe(t.Context(), "prj_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(state, "Your say here, how the user likes you to work: Advise only, change nothing.") {
+		t.Fatalf("state = %s", state)
+	}
+	for _, gone := range []string{"Ask first", "Build everything", "How much you do here"} {
+		if strings.Contains(state, gone) {
+			t.Fatalf("the state still names a level (%q): %s", gone, state)
 		}
 	}
 }
@@ -255,32 +257,25 @@ func TestAnEventTurnAsksForNothing(t *testing.T) {
 	}
 }
 
-// Her level follows the user: a turn woken by events may note words, never
-// change how much she does (ADR-041).
+// Her say follows the user: a turn woken by events records none, whatever
+// its words (ADR-041).
 func TestAnEventTurnLeavesHerSayAlone(t *testing.T) {
+	woken := func(service *Service) error {
+		if err := service.Wake(t.Context(), "prj_test", "Note", "Dark mode merged."); err != nil {
+			return err
+		}
+		return service.wakeChats(t.Context(), "prj_test")
+	}
 	for _, test := range []struct {
 		name      string
 		start     func(service *Service) error
-		wantLevel string
 		wantCount int
-		words     string
 	}{
 		{"the user's message", func(service *Service) error {
-			_, err := service.Send(t.Context(), "prj_test", "Just build it", "msg-1")
+			_, err := service.Send(t.Context(), "prj_test", "Skip P1.3 for now", "msg-1")
 			return err
-		}, "build_everything", 1, ""},
-		{"an event, level only", func(service *Service) error {
-			if err := service.Wake(t.Context(), "prj_test", "Note", "Dark mode merged."); err != nil {
-				return err
-			}
-			return service.wakeChats(t.Context(), "prj_test")
-		}, "", 0, ""},
-		{"an event, with words", func(service *Service) error {
-			if err := service.Wake(t.Context(), "prj_test", "Note", "Dark mode merged."); err != nil {
-				return err
-			}
-			return service.wakeChats(t.Context(), "prj_test")
-		}, "", 0, "Skip P1.3."},
+		}, 1},
+		{"an event", woken, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service, worker := newTestService(t)
@@ -290,16 +285,59 @@ func TestAnEventTurnLeavesHerSayAlone(t *testing.T) {
 			worker.finish(workerhttp.TerminalResult{
 				Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded, Summary: "Noted.",
 				AssistantTurn: &featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{
-					{Type: featureartifact.AssistantSetSay, Reason: "Say", Level: "build_everything", Words: test.words, Take: true},
+					{Type: featureartifact.AssistantSetSay, Reason: "Say", Words: "Skip P1.3.", Take: true},
 				}},
 			})
 			conversation, err := service.Get(t.Context(), "prj_test")
 			if err != nil || len(conversation.Actions) != test.wantCount {
 				t.Fatalf("actions = %+v err=%v", conversation.Actions, err)
 			}
-			if test.wantCount == 1 && conversation.Actions[0].Level != test.wantLevel {
-				t.Fatalf("level = %q, want %q", conversation.Actions[0].Level, test.wantLevel)
+			if test.wantCount == 1 && (conversation.Actions[0].Words != "Skip P1.3." || !taken(conversation.Actions[0])) {
+				t.Fatalf("her say = %+v, want it taken with her words", conversation.Actions[0])
 			}
 		})
+	}
+}
+
+// Finishing work without the user is only ever handed to her: a new work
+// order keeps finish when the user's own message asked for it, and loses it
+// when she marked it herself or a turn events woke proposed it (ADR-044).
+// Taking a goal follows the user's word the same way.
+func TestOnlyAnAskedWorkOrderKeepsFinish(t *testing.T) {
+	service, _ := newTestService(t)
+	now := time.Now()
+	create := func(asked bool) featureartifact.AssistantAction {
+		return featureartifact.AssistantAction{Type: featureartifact.AssistantCreateWorkOrder, Reason: "Because",
+			Title: "Sorting", Steps: "quick", Take: true, Finish: true, Asked: asked}
+	}
+	admitted := func(role string, proposed featureartifact.AssistantAction) Action {
+		t.Helper()
+		stored := record{Conversation: Conversation{Scope: "prj_test"}, LastTurn: &turnInput{Role: role}}
+		if reason := service.admit(t.Context(), &stored, proposed, "act_1", "msg_1", now); reason != "" {
+			t.Fatal(reason)
+		}
+		return stored.Actions[0]
+	}
+	if action := admitted("user", create(true)); !action.Finish || !action.Asked || !action.Take {
+		t.Fatalf("asked for by the user: %+v", action.AssistantAction)
+	}
+	if action := admitted("user", create(false)); action.Finish || !action.Take {
+		t.Fatalf("her own idea: %+v, want finish cleared and the action still taken", action.AssistantAction)
+	}
+	if action := admitted("event", create(true)); action.Finish || action.Asked {
+		t.Fatalf("from a turn events woke: %+v", action.AssistantAction)
+	}
+
+	goal := featureartifact.AssistantAction{Type: featureartifact.AssistantStartAutopilot, Reason: "Finish P1",
+		Priority: 1, Take: true}
+	if action := admitted("user", goal); taken(action) || HardLimit(action, Limits{}) == "" {
+		t.Fatalf("a goal she thought of: %+v, want a card", action.AssistantAction)
+	}
+	goal.Asked, goal.Take = true, false
+	if action := admitted("user", goal); !taken(action) || HardLimit(action, Limits{}) != "" {
+		t.Fatalf("a goal the user's message asked for: %+v, want it taken", action.AssistantAction)
+	}
+	if action := admitted("event", goal); taken(action) || action.Asked {
+		t.Fatalf("a goal from a turn events woke: %+v, want a card", action.AssistantAction)
 	}
 }

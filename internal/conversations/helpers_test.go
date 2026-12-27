@@ -7,7 +7,6 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
 // startedHelper records a helper the assistant started, as an approved
@@ -89,13 +88,16 @@ func TestAHelperThatFailsWakesTheAssistant(t *testing.T) {
 	}
 }
 
-// The assistant's answer to a helper is sent at once, whatever her say: it
-// changes nothing in the project. An action she asks for stays a card in
-// every level (ADR-041).
+// The assistant's answer to a helper is sent at once, whatever she holds: it
+// changes nothing in the project. An action she asks for outside her goal
+// stays a card, goal or not (ADR-041).
 func TestAnAnswerToAHelperIsSentWithoutApproval(t *testing.T) {
-	for _, mode := range []project.AssistantMode{project.AssistantModeAssists, project.AssistantModeBuilds} {
+	for _, driving := range []bool{false, true} {
 		service, _ := newTestService(t)
-		service.config.Projects = gapProjects{mode: mode}
+		service.config.Projects = gapProjects{}
+		if driving {
+			holdGoal(t, service, "prj_test", "count")
+		}
 		stored, _ := service.read("prj_test")
 		stored.Actions = []Action{
 			{ID: "act_answer", Status: ActionProposed, AssistantAction: featureartifact.AssistantAction{
@@ -117,18 +119,21 @@ func TestAnAnswerToAHelperIsSentWithoutApproval(t *testing.T) {
 			ids = append(ids, action.ID)
 		}
 		if want := "act_answer"; strings.Join(ids, " ") != want {
-			t.Fatalf("%s: applied %v, want %s", mode, ids, want)
+			t.Fatalf("driving %t: applied %v, want %s", driving, ids, want)
 		}
 	}
 }
 
 // A brief writer's proposal becomes a brief card under the line that
-// announces it; a newer proposal replaces a card still waiting. Assisting,
-// the card waits for the user; building everything, autopilot applies it.
-func TestABriefBecomesACardApprovedAsTheModeSays(t *testing.T) {
-	for _, mode := range []project.AssistantMode{project.AssistantModeAssists, project.AssistantModeBuilds} {
+// announces it; a newer proposal replaces a card still waiting. Without a
+// goal the card waits for the user; while she holds one, autopilot applies it.
+func TestABriefBecomesACardAppliedWhileSheHoldsAGoal(t *testing.T) {
+	for _, driving := range []bool{false, true} {
 		service, _ := newTestService(t)
-		service.config.Projects = gapProjects{mode: mode}
+		service.config.Projects = gapProjects{}
+		if driving {
+			holdGoal(t, service, "prj_test", "sort")
+		}
 		service.config.Features = &featuresStub{features: []feature.Feature{
 			{ID: "fea_sort", Title: "Sort the shelf", State: feature.StateDraft, CreatedBy: feature.CreatedByAssistant},
 		}}
@@ -156,8 +161,8 @@ func TestABriefBecomesACardApprovedAsTheModeSays(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if builds := mode == project.AssistantModeBuilds; (len(applied) == 1 && applied[0].ID == cards[1].ID) != builds {
-			t.Fatalf("%s: autopilot applied %+v", mode, applied)
+		if (len(applied) == 1 && applied[0].ID == cards[1].ID) != driving {
+			t.Fatalf("driving %t: autopilot applied %+v", driving, applied)
 		}
 		// Accepting the brief ends the helper's work.
 		if _, err := service.Resolve(t.Context(), "prj_test", cards[1].ID, ActionApplied, "Ready.", Created{}); err != nil {
@@ -170,13 +175,16 @@ func TestABriefBecomesACardApprovedAsTheModeSays(t *testing.T) {
 }
 
 // A stack designer's suggestion becomes a stack card: it waits for the user
-// where the assistant assists, and autopilot applies it where it builds
-// everything. While the designer works, the gap check does not ask for a
+// where she holds no goal, and autopilot applies it while she holds one.
+// While the designer works, the gap check does not ask for a
 // stack again.
-func TestAStackSuggestionBecomesACardApprovedAsTheModeSays(t *testing.T) {
-	for _, mode := range []project.AssistantMode{project.AssistantModeAssists, project.AssistantModeBuilds} {
+func TestAStackSuggestionBecomesACardAppliedWhileSheHoldsAGoal(t *testing.T) {
+	for _, driving := range []bool{false, true} {
 		service, _ := newTestService(t)
-		service.config.Projects = gapProjects{mode: mode}
+		service.config.Projects = gapProjects{}
+		if driving {
+			holdGoal(t, service, "prj_test", "sort")
+		}
 		startedHelper(t, service, Helper{ID: "tcs_1", Kind: HelperStack})
 		if stored, _ := service.read("prj_test"); !stored.designing() {
 			t.Fatal("the stack designer is not followed")
@@ -195,8 +203,8 @@ func TestAStackSuggestionBecomesACardApprovedAsTheModeSays(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if builds := mode == project.AssistantModeBuilds; (len(applied) == 1 && applied[0].ID == card.ID) != builds {
-			t.Fatalf("%s: autopilot applied %+v", mode, applied)
+		if (len(applied) == 1 && applied[0].ID == card.ID) != driving {
+			t.Fatalf("driving %t: autopilot applied %+v", driving, applied)
 		}
 	}
 }

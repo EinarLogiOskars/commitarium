@@ -19,16 +19,15 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
-// Under Build everything (her say's level, ADR-041) Mayka drives the
-// project but acts only when woken. What the user does there wakes her:
-// raising her say to Build everything hands the project over, and a work
-// order the user creates by hand is news to her; it stays the user's. The
-// watcher's idle look (conversations/idle.go) wakes her for what is open.
+// While Mayka holds work the user handed her (a goal is on, ADR-044) she
+// drives it but acts only when woken. A work order the user creates by
+// hand meanwhile is news to her; it stays the user's. The watcher's idle
+// look (conversations/idle.go) wakes her for what is open.
 
 // assistantWaker wakes a project's assistant for what the user did.
 type assistantWaker interface {
 	Wake(ctx context.Context, scope, note, text string) error
-	HandOver(ctx context.Context, scope string) error
+	Driving(ctx context.Context, scope string) bool
 }
 
 // ownSetup marks the requests Commitarium sends its own routes while it sets
@@ -40,27 +39,14 @@ func inOwnSetup(ctx context.Context) bool {
 	return marked
 }
 
-// handOverToAssistant wakes the assistant of a project whose say just
-// became Build everything.
-func (api *API) handOverToAssistant(ctx context.Context, projectID string) {
-	waker, ok := api.conversations.(assistantWaker)
-	if !ok || inOwnSetup(ctx) {
-		return
-	}
-	if err := waker.HandOver(ctx, projectID); err != nil {
-		log.Printf("hand project %q over to the assistant: %v", projectID, err)
-	}
-}
-
-// wakeForUsersWorkOrder tells the assistant of a project whose say is Build
-// everything of a work order the user created by hand.
+// wakeForUsersWorkOrder tells the assistant of a project where she holds
+// handed work of a work order the user created by hand.
 func (api *API) wakeForUsersWorkOrder(ctx context.Context, created feature.Feature) {
 	waker, ok := api.conversations.(assistantWaker)
 	if !ok || api.projects == nil || created.Kind == feature.KindSession || created.Background {
 		return
 	}
-	owner, err := api.projects.GetByID(ctx, created.ProjectID)
-	if err != nil || !owner.BuildsEverything() {
+	if !waker.Driving(ctx, created.ProjectID) {
 		return
 	}
 	note := fmt.Sprintf("You added “%s”.", created.Title)

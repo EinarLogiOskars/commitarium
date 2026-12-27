@@ -16,7 +16,7 @@ import (
 
 func TestStoppingAGoalLeavesItsPendingActionsAsCards(t *testing.T) {
 	service, worker := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeAssists}
+	service.config.Projects = gapProjects{}
 	service.config.Visions = &visionStub{plan: featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
 		{Level: 0, Items: []featureartifact.VisionItem{{ID: "list", Title: "Show the log", FeatureID: "fea_list"}}},
 	}}}
@@ -44,17 +44,19 @@ func TestStoppingAGoalLeavesItsPendingActionsAsCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(apply) != 0 {
-		t.Fatalf("stopped goal under Ask first still applied %d actions", len(apply))
+		t.Fatalf("a stopped goal still applied %d actions", len(apply))
 	}
 }
 
 func TestAContinueSheAsksAboutIsTheUsersNotAutopilots(t *testing.T) {
-	for _, mode := range []project.AssistantMode{project.AssistantModeBuilds, project.AssistantModeAssists} {
+	// Whether the work order is hers to finish (it merges by itself) or its
+	// merge waits for the user.
+	for _, merge := range []project.MergePolicy{project.MergePolicyAutoAfterGates, ""} {
 		for _, take := range []bool{false, true} {
 			service, worker := newTestService(t)
-			service.config.Projects = gapProjects{mode: mode}
+			service.config.Projects = gapProjects{}
 			service.config.Features = &featuresStub{features: []feature.Feature{
-				{ID: "fea_list", State: feature.StateImplementing, CreatedBy: feature.CreatedByAssistant},
+				{ID: "fea_list", State: feature.StateImplementing, CreatedBy: feature.CreatedByAssistant, MergePolicy: merge},
 			}}
 			current := map[string]work{"fea_list": {Title: "Show the log", State: feature.StateImplementing,
 				RunID: "run_1", RunStatus: execution.RunStatusRunning}}
@@ -83,7 +85,7 @@ func TestAContinueSheAsksAboutIsTheUsersNotAutopilots(t *testing.T) {
 					t.Fatal(err)
 				}
 				if got := service.AutopilotHandles(t.Context(), "prj_test", "fea_list", blockedAt); got != take {
-					t.Fatalf("%s, take %v: autopilot handles = %v", mode, take, got)
+					t.Fatalf("merge %q, take %v: autopilot handles = %v", merge, take, got)
 				}
 			}
 		}

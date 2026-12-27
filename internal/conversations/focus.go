@@ -162,8 +162,7 @@ func (service *Service) focusInstructions(ctx context.Context, scope string, foc
 			text += " It has already started, so do not clarify it as if it were a draft: say so plainly in a line. " +
 				"Offer to pass what the user wants to the agent working on it as guidance: once they say what, " +
 				"propose recover_work_order with how message and their wishes as guidance (continue with guidance " +
-				"when it is blocked). If your say is Build everything and they wanted to shape it first, mention " +
-				"once that with Ask first, in Project settings or by telling you, you ask before work starts."
+				"when it is blocked)."
 		}
 		if item.State == feature.StateDraft {
 			text += " To clarify it, work out with the user what they want and why, asking only what changes the " +

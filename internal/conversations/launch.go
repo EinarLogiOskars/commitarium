@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ type Launch struct {
 	// VisionRestartedAt is when the launch last woke the assistant to write
 	// the vision again, after the vision writer stopped without one.
 	VisionRestartedAt *time.Time `json:"vision_restarted_at,omitempty"`
+	// Plan marks the launch of a project whose plan the user built: its
+	// slices are handed to Mayka already, so the launch hands her nothing
+	// more. A new app's launch hands her its whole vision (ADR-044).
+	Plan bool `json:"plan,omitempty"`
 }
 
 // visionGrace is how long a launch waits for its vision writer to begin, and
@@ -47,6 +52,17 @@ const projectSetupTitle = "Set the project up"
 // StartLaunch marks a new app's launch; the vision assistant writes its
 // vision separately.
 func (service *Service) StartLaunch(ctx context.Context, scope string) (Conversation, error) {
+	return service.startLaunch(ctx, scope, false)
+}
+
+// StartPlanLaunch marks the launch of a project whose plan the user built:
+// it sets the project up as a new app's does, and hands Mayka nothing
+// beyond the plan's items she holds.
+func (service *Service) StartPlanLaunch(ctx context.Context, scope string) (Conversation, error) {
+	return service.startLaunch(ctx, scope, true)
+}
+
+func (service *Service) startLaunch(ctx context.Context, scope string, plan bool) (Conversation, error) {
 	if !inProject(scope) {
 		return Conversation{}, fmt.Errorf("%w: an app is a project", ErrInvalid)
 	}
@@ -66,7 +82,7 @@ func (service *Service) StartLaunch(ctx context.Context, scope string) (Conversa
 		return stored.Conversation, nil
 	}
 	now := service.now()
-	stored.Launch = &Launch{Stage: LaunchVision, StartedAt: now}
+	stored.Launch = &Launch{Stage: LaunchVision, StartedAt: now, Plan: plan}
 	stored.addEvent("Building the app: writing its vision first.", now)
 	stored.UpdatedAt = now
 	if err := service.write(stored); err != nil {
@@ -108,6 +124,7 @@ func (watcher Watcher) launch(ctx context.Context, scope string) {
 				// Code arrived before the vision did: there is nothing to
 				// scaffold, so build on what is there. Retrying would fail on
 				// every event and keep the launch open for good.
+				watcher.handVision(ctx, scope, *stored.Launch)
 				watcher.buildWith(scope, "The repository already has code, so the stack the vision named was not set up; Mayka builds its vision on the code that is there.")
 				return
 			}
@@ -168,12 +185,25 @@ func (watcher Watcher) restartVision(ctx context.Context, scope string, launch L
 	}
 }
 
-// startBuilding ends the launch: the project builds everything already
-// (create_app and Build it set its say so), so no goal starts (ADR-041);
-// Mayka hears of the merged setup as news, and the idle look tells her
-// what is open once nothing runs.
-func (watcher Watcher) startBuilding(_ context.Context, scope string) {
+// startBuilding ends the launch. She hears of the merged setup as news,
+// and the idle look tells her what is open once nothing runs.
+func (watcher Watcher) startBuilding(ctx context.Context, scope string) {
+	if stored, err := watcher.Service.sharedOf(scope); err == nil && stored.Launch != nil {
+		watcher.handVision(ctx, scope, *stored.Launch)
+	}
 	watcher.buildWith(scope, "The app is set up; Mayka builds its vision.")
+}
+
+// handVision hands a new app's whole vision to Mayka at the end of its
+// launch (ADR-044). A project launched by Build it holds its plan's items
+// already and is handed nothing more, not even after the user stopped her.
+func (watcher Watcher) handVision(ctx context.Context, scope string, launch Launch) {
+	if launch.Plan || watcher.Service.Driving(ctx, scope) {
+		return
+	}
+	if _, err := watcher.Service.StartGoal(ctx, scope, AllPriorities); err != nil && !errors.Is(err, ErrNothingLeft) {
+		log.Printf("hand %s its vision to build: %v", scope, err)
+	}
 }
 
 func (watcher Watcher) buildWith(scope, text string) {

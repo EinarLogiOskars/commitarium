@@ -53,15 +53,31 @@ type conversationStub struct {
 	// retries counts RetryTurn calls; retryErr is what they answer.
 	retries  int
 	retryErr error
-	// say is Mayka's words in the project's say, as set_say kept them.
-	say string
+	// say is Mayka's words in the say of sayScope, as set_say kept them.
+	say      string
+	sayScope string
+	// handedScope, handedTitle and handedItems are the plan Build it handed
+	// her as a goal; handErr is what handing it answers.
+	handedScope, handedTitle string
+	handedItems              []string
+	handErr                  error
 	// dropped is the goal item drop_goal_item dropped, with its reason.
 	dropped string
 }
 
-func (stub *conversationStub) SetSay(_ context.Context, _, words string) error {
-	stub.say = words
+func (stub *conversationStub) SetSay(_ context.Context, scope, words string) error {
+	stub.say, stub.sayScope = words, scope
 	return nil
+}
+
+func (stub *conversationStub) HandItems(_ context.Context, scope, title string, itemIDs []string) (conversations.Conversation, error) {
+	stub.handedScope, stub.handedTitle, stub.handedItems = scope, title, itemIDs
+	return conversations.Conversation{Scope: scope}, stub.handErr
+}
+
+// Driving reports whether a goal is on, as the service does.
+func (stub *conversationStub) Driving(context.Context, string) bool {
+	return stub.goal != nil && stub.goal.Status == conversations.GoalActive
 }
 
 func (stub *conversationStub) RetryTurn(_ context.Context, scope string) (conversations.Conversation, error) {
@@ -232,10 +248,11 @@ func TestAutopilotAppliesActionsThroughTheSameApproval(t *testing.T) {
 			Type: featureartifact.AssistantStartAutopilot, Reason: "Finish the core", Priority: 1,
 		},
 	}
-	// A goal is only the user's to hand Mayka (ADR-041): the watcher never
-	// starts one, the user's approval of the card does.
+	// A goal is only the user's to hand Mayka (ADR-044): the watcher starts
+	// none she thought of herself; the user's approval of the card does.
 	if err := apply(t.Context(), "prj_test", "act_1"); err == nil ||
-		!strings.Contains(err.Error(), "an autopilot goal is yours to hand Mayka") || stub.goalLevel != 0 {
+		!strings.Contains(err.Error(), "handing Mayka that work waits for your word") || stub.goalLevel != 0 ||
+		stub.resolvedStatus != "" {
 		t.Fatalf("autopilot started a goal: %v (level %d)", err, stub.goalLevel)
 	}
 	recorder := httptest.NewRecorder()
@@ -245,6 +262,17 @@ func TestAutopilotAppliesActionsThroughTheSameApproval(t *testing.T) {
 		!strings.Contains(stub.resolvedResult, "P1") {
 		t.Fatalf("goal level %d, resolved %s %q: %d %s", stub.goalLevel, stub.resolvedStatus, stub.resolvedResult,
 			recorder.Code, recorder.Body.String())
+	}
+
+	// When the user's own message said to build it, she takes the goal: the
+	// watcher's approval starts it, the whole vision included.
+	stub.goalLevel, stub.resolvedStatus, stub.resolvedResult = 0, "", ""
+	stub.action.Status, stub.action.Asked, stub.action.Take = conversations.ActionProposed, true, true
+	stub.action.Priority = conversations.AllPriorities
+	if err := apply(t.Context(), "prj_test", "act_1"); err != nil || stub.goalLevel != conversations.AllPriorities ||
+		stub.resolvedStatus != conversations.ActionApplied || !strings.Contains(stub.resolvedResult, "the vision") {
+		t.Fatalf("a goal the user asked for: %v (level %d, resolved %s %q)", err, stub.goalLevel, stub.resolvedStatus,
+			stub.resolvedResult)
 	}
 }
 

@@ -1,15 +1,14 @@
 import { request } from "./client";
-import type { AssistantMode, Project } from "./types";
+import type { Project } from "./types";
 
 // Workspaces (ONE_MAYKA_PLAN.md, Decision 3): a layer above projects with
-// chats of its own and a say its projects follow. The UI says Workspace; the
+// chats of its own and a say its projects read. The UI says Workspace; the
 // API calls it a group (grp_…), as "workspace" already means an agent's
 // checkout.
 
 export interface Group {
   id: string;
   name: string;
-  assistant_mode: AssistantMode;
   /** Her words for the workspace; absent when none. */
   say_words?: string;
   created_at: string;
@@ -31,11 +30,9 @@ export const createGroup = (name: string): Promise<Group> =>
 export const renameGroup = (id: string, name: string): Promise<Group> =>
   request(`${groupPath(id)}/name`, { method: "PUT", body: { name } });
 
-/** Sets the workspace's level, her words ("" clears them), or both. */
-export const setGroupSay = (
-  id: string,
-  say: { assistant_mode?: AssistantMode; words?: string },
-): Promise<Group> => request(`${groupPath(id)}/say`, { method: "PUT", body: say });
+/** Sets her words in the workspace's say ("" clears them). */
+export const setGroupSay = (id: string, words: string): Promise<Group> =>
+  request(`${groupPath(id)}/say`, { method: "PUT", body: { words } });
 
 /** Deletes the workspace: its projects stay, moved out; its chats go. */
 export const deleteGroup = (id: string): Promise<void> =>

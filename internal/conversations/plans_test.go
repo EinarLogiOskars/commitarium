@@ -99,7 +99,7 @@ func TestAPlanIsWrittenInAnOrdinaryTurn(t *testing.T) {
 		t.Fatalf("actions = %+v, %v", conversation.Actions, err)
 	}
 	write, build := conversation.Actions[0], conversation.Actions[1]
-	if !taken(write) || HardLimit(write, Limits{}) != "" || taken(build) || HardLimit(build, Limits{Builds: true}) == "" {
+	if !taken(write) || HardLimit(write, Limits{}) != "" || taken(build) || HardLimit(build, Limits{Handed: true}) == "" {
 		t.Fatalf("the plan = %+v, its Build it = %+v", write, build)
 	}
 	// On a call, a spoken yes approves Build it.
@@ -149,7 +149,7 @@ func TestAnAskedBuildItIsTaken(t *testing.T) {
 	if reason := service.admit(t.Context(), &woken, asked, "act_2", "msg_2", now); reason != "" {
 		t.Fatal(reason)
 	}
-	if build := woken.Actions[0]; taken(build) || build.Asked || HardLimit(build, Limits{Builds: true}) == "" {
+	if build := woken.Actions[0]; taken(build) || build.Asked || HardLimit(build, Limits{Handed: true}) == "" {
 		t.Fatalf("from a turn events woke: %+v", build)
 	}
 

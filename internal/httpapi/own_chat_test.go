@@ -10,7 +10,6 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 	"github.com/EinarLogiOskars/commitarium/internal/group"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
 // A card in Mayka's own chat is applied on the project it names, in a
@@ -21,7 +20,7 @@ func TestACardInHerOwnChatActsOnTheProjectItNames(t *testing.T) {
 	store := shopStore()
 	stub := &conversationStub{}
 	features := &recordingFeatureService{createResult: feature.Feature{ID: "fea_orders", ProjectID: "prj_out", Title: "Orders page", State: feature.StateDraft}}
-	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(sayProjects{&groupProjects{store: store}}, features,
+	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(&groupProjects{store: store}, features,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, stub, testAgents(), group.NewService(store))
 	card := func(chat string, action featureartifact.AssistantAction) {
 		stub.action = conversations.Action{ID: "act_1", Chat: chat, Status: conversations.ActionProposed, AssistantAction: action}
@@ -62,19 +61,26 @@ func TestACardInHerOwnChatActsOnTheProjectItNames(t *testing.T) {
 		t.Fatalf("approve on the project: %d %s (created in %q)", recorder.Code, recorder.Body.String(), features.receivedProjectID)
 	}
 
-	// The watcher's approval stops at the named project's hard limits.
+	// The watcher's approval stops at the named project's hard limits:
+	// merging the UI's work is the user's word while it is not hers to
+	// finish.
 	apply := AssistantActionApplier(handler)
-	raise := featureartifact.AssistantAction{Type: featureartifact.AssistantSetSay, Reason: "Go", Level: featureartifact.SayBuildEverything,
-		Take: true, ProjectID: "prj_ui"}
-	card(conversations.OwnChat, raise)
-	if err := apply(t.Context(), conversations.TopLevel, "act_1"); err == nil || !strings.Contains(err.Error(), "building everything here waits for your yes") ||
-		store.projects["prj_ui"].AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("a raise in the UI: %v (mode %s)", err, store.projects["prj_ui"].AssistantMode)
+	features.getResult = feature.Feature{ID: "fea_orders", ProjectID: "prj_ui", Title: "Orders page",
+		State: feature.StateReadyToMerge, CreatedBy: feature.CreatedByAssistant}
+	card(conversations.OwnChat, featureartifact.AssistantAction{Type: featureartifact.AssistantMergeWorkOrder, Reason: "Ready",
+		WorkOrderID: "fea_orders", Take: true, ProjectID: "prj_ui"})
+	stub.resolvedStatus = ""
+	if err := apply(t.Context(), conversations.TopLevel, "act_1"); err == nil ||
+		!strings.Contains(err.Error(), "merging it waits for your word") ||
+		features.receivedGetProjectID != "prj_ui" || stub.resolvedStatus != "" {
+		t.Fatalf("a merge in the UI: %v (read in %q)", err, features.receivedGetProjectID)
 	}
-	raise.ProjectID, raise.Level = "prj_api", featureartifact.SayAskFirst
-	card(conversations.OwnChat, raise)
-	if err := apply(t.Context(), conversations.TopLevel, "act_1"); err != nil || store.projects["prj_api"].AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("the API's say: %v (mode %s)", err, store.projects["prj_api"].AssistantMode)
+	// Her say, naming a project, is that project's.
+	card(conversations.OwnChat, featureartifact.AssistantAction{Type: featureartifact.AssistantSetSay, Reason: "Told so",
+		Words: "Ask before deploys.", Take: true, ProjectID: "prj_api"})
+	if err := apply(t.Context(), conversations.TopLevel, "act_1"); err != nil || stub.say != "Ask before deploys." ||
+		stub.sayScope != "prj_api" {
+		t.Fatalf("the API's say: %v (%q in %q)", err, stub.say, stub.sayScope)
 	}
 }
 
@@ -82,7 +88,7 @@ func TestACardInHerOwnChatActsOnTheProjectItNames(t *testing.T) {
 // on screen does not cost them the message.
 func TestAMessagesViewingNeverRefusesIt(t *testing.T) {
 	store := shopStore()
-	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(sayProjects{&groupProjects{store: store}}, &recordingFeatureService{},
+	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(&groupProjects{store: store}, &recordingFeatureService{},
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &conversationStub{}, testAgents(), group.NewService(store))
 	for _, viewing := range []string{"prj_ui", "prj_gone"} {
 		recorder := httptest.NewRecorder()

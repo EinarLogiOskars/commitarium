@@ -671,7 +671,10 @@ func (service *Service) observe(
 		return err
 	}
 	current := seen.Work
-	driving := service.buildsEverything(ctx, scope)
+	// Work that is hers to finish is driven goal or not: its merge is told
+	// to her, so she tells the user it is done.
+	handed := service.handedWork(ctx, scope)
+	driving := false
 	// Its workspace's chats are read first: the service lock below is not
 	// taken twice.
 	at := service.eventsOf(ctx, scope)
@@ -706,7 +709,8 @@ func (service *Service) observe(
 			where := routeWorkOrder(at, event.WorkOrderID)
 			routed[where] = append(routed[where], event)
 		}
-		driving = driving || shared.Goal.active()
+		driving = driving || shared.Goal.active() ||
+			slices.ContainsFunc(events, func(event Event) bool { return handed[event.WorkOrderID] })
 		if shared.Goal.active() && seen.Plan != nil {
 			before := fmt.Sprint(shared.Goal.Items)
 			if shared.Goal.progress(*seen.Plan, current) {
@@ -929,13 +933,13 @@ func (service *Service) Report(ctx context.Context, scope, text string) error {
 const PreviewFailure = "The app's preview failed to start"
 
 // Wake tells a project's assistant about something the user did, such as a
-// work order they created by hand where her say is Build everything
-// (ADR-041), and wakes it for one turn. Unlike Report, it starts the
+// work order they created by hand while she holds handed work (ADR-044),
+// and wakes it for one turn. Unlike Report, it starts the
 // project's conversation when there is none yet, since she may own the
 // project whether or not the user opened it. note is the line the user
 // sees; text what the assistant hears.
 func (service *Service) Wake(ctx context.Context, scope, note, text string) error {
-	return service.wake(ctx, scope, "", note, text, false)
+	return service.wake(ctx, scope, "", note, text)
 }
 
 // WakeChat wakes the assistant in one of the scope's chats, as Wake does
@@ -944,20 +948,10 @@ func (service *Service) WakeChat(ctx context.Context, scope, chat, note, text st
 	if chat == "" {
 		return ErrNotFound
 	}
-	return service.wake(ctx, scope, chat, note, text, false)
+	return service.wake(ctx, scope, chat, note, text)
 }
 
-// HandOver records that Mayka's say became Build everything and wakes her
-// to take the project over. Cards the user dismissed before no longer
-// stand: raising her say hands that work back to her.
-func (service *Service) HandOver(ctx context.Context, scope string) error {
-	return service.wake(ctx, scope, "", "You handed the project to Mayka: she builds everything from here.",
-		"Your say here became Build everything: you own the project now, though work orders the user created "+
-			"by hand stay theirs. Cards the user dismissed before this switch no longer stand. Your state lists "+
-			"what the project still lacks to run.", true)
-}
-
-func (service *Service) wake(ctx context.Context, scope, chat, note, text string, handOver bool) error {
+func (service *Service) wake(ctx context.Context, scope, chat, note, text string) error {
 	text = strings.TrimSpace(text)
 	if scope == TopLevel || !scopePattern.MatchString(scope) || text == "" {
 		return ErrNotFound
@@ -982,25 +976,10 @@ func (service *Service) wake(ctx context.Context, scope, chat, note, text string
 	now := service.now()
 	if where.scope != scope {
 		note, text = service.aboutProject(ctx, scope, note), service.aboutProject(ctx, scope, text)
-		if handOver {
-			// Who owns the project is the project's own state.
-			if err := service.updateShared(scope, func(shared *sharedState) bool {
-				shared.BuildEverythingSince, shared.IdleLook = &now, ""
-				return true
-			}); err != nil {
-				return err
-			}
-			handOver = false
-		}
 	}
 	stored, done, err := service.open(where.scope, where.chat)
 	if err != nil {
 		return err
-	}
-	if handOver {
-		stored.BuildEverythingSince = &now
-		// What is open is told afresh to the new owner.
-		stored.IdleLook = ""
 	}
 	stored.addEvent(note, now)
 	stored.PendingEvents = append(stored.PendingEvents, text)

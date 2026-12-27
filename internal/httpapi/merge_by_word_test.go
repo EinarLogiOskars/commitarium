@@ -1,11 +1,7 @@
 package httpapi
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -73,83 +69,74 @@ func TestMaykaMergesAWorkOrderAtItsMergeGate(t *testing.T) {
 	}
 }
 
-// openWorkExecutions records the merge policy given to a project's open
-// work, and answers the runs that wait at their merge gate.
-type openWorkExecutions struct {
-	*recordingExecutionService
-	policies []project.MergePolicy
-	waiting  []string
-}
-
-func (stub *openWorkExecutions) SetOpenMergePolicy(
-	_ context.Context, _ string, policy project.MergePolicy,
-) ([]string, error) {
-	stub.policies = append(stub.policies, policy)
-	return stub.waiting, nil
-}
-
-// mergingWorkflow records the runs merged, which happens in the background.
-type mergingWorkflow struct {
-	*planningStarterStub
-	mu     sync.Mutex
-	merged []string
-	done   chan struct{}
-}
-
-func (stub *mergingWorkflow) Merge(_ context.Context, runID, _ string) (execution.Run, bool, error) {
-	stub.mu.Lock()
-	defer stub.mu.Unlock()
-	stub.merged = append(stub.merged, runID)
-	if len(stub.merged) == 2 {
-		close(stub.done)
-	}
-	return execution.Run{ID: runID}, true, nil
-}
-
-// A change of the say's level holds for the work already under way: raised
-// to Build everything, what waited for its merge to be approved merges;
-// lowered to Ask first, merges wait for the user again and nothing merges.
-func TestChangingTheLevelReachesWorkUnderWay(t *testing.T) {
+// A merge is the user's word unless the work is hers to finish: the
+// watcher's approval of a merge she took on her own is refused for a work
+// order whose merge waits for the user, and goes through for one that
+// merges by itself or that the user handed her with a goal (ADR-044).
+func TestMaykaMergesOnHerOwnOnlyWorkHandedToHer(t *testing.T) {
 	for name, test := range map[string]struct {
-		before, after project.AssistantMode
-		policy        project.MergePolicy
-		merges        bool
+		workOrder feature.Feature
+		goal      *conversations.Goal
+		merges    bool
+		refusal   string
 	}{
-		"raised":  {project.AssistantModeAssists, project.AssistantModeBuilds, project.MergePolicyAutoAfterGates, true},
-		"lowered": {project.AssistantModeBuilds, project.AssistantModeAssists, project.MergePolicyRequireUserApproval, false},
+		"her own, its merge waits for the user": {
+			workOrder: feature.Feature{CreatedBy: feature.CreatedByAssistant, MergePolicy: project.MergePolicyRequireUserApproval},
+			refusal:   "merging it waits for your word",
+		},
+		"her own, no policy of its own": {
+			workOrder: feature.Feature{CreatedBy: feature.CreatedByAssistant}, refusal: "merging it waits for your word",
+		},
+		"hers to finish": {
+			workOrder: feature.Feature{CreatedBy: feature.CreatedByAssistant, MergePolicy: project.MergePolicyAutoAfterGates},
+			merges:    true,
+		},
+		"the user's, handed with the goal": {
+			workOrder: feature.Feature{CreatedBy: feature.CreatedByUser},
+			goal:      &conversations.Goal{Status: conversations.GoalActive, Handed: []string{"fea_log"}},
+			merges:    true,
+		},
+		"the user's, the goal stopped": {
+			workOrder: feature.Feature{CreatedBy: feature.CreatedByUser},
+			goal:      &conversations.Goal{Status: conversations.GoalStopped, Handed: []string{"fea_log"}},
+			refusal:   "“Show the log” is your work order, so it waits for you",
+		},
+		"her own, in a goal that did not hand it": {
+			workOrder: feature.Feature{CreatedBy: feature.CreatedByAssistant},
+			goal:      &conversations.Goal{Status: conversations.GoalActive, Handed: []string{"fea_other"}},
+			refusal:   "merging it waits for your word",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			projects := &assistantModeProjects{recordingProjectService: &recordingProjectService{
-				getByIDResult: project.Project{ID: "prj_app", AssistantMode: test.before},
+			stub := &conversationStub{goal: test.goal, action: conversations.Action{
+				ID: "act_1", Status: conversations.ActionProposed,
+				AssistantAction: featureartifact.AssistantAction{
+					Type: featureartifact.AssistantMergeWorkOrder, WorkOrderID: "fea_log", Take: true,
+				},
 			}}
-			executions := &openWorkExecutions{
-				recordingExecutionService: &recordingExecutionService{}, waiting: []string{"run_a", "run_b"},
-			}
-			workflow := &mergingWorkflow{planningStarterStub: &planningStarterStub{}, done: make(chan struct{})}
-			waker := &wakingConversations{conversationStub: &conversationStub{}}
-			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(projects, nil, nil, executions, nil, nil, nil, workflow, nil, nil, nil, nil, waker)
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
-				strings.NewReader(`{"assistant_mode":"`+string(test.after)+`"}`)))
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
-			}
-			if projects.receivedMergePolicy != test.policy || len(executions.policies) != 1 || executions.policies[0] != test.policy {
-				t.Fatalf("project policy %q, open work %v, want %q", projects.receivedMergePolicy, executions.policies, test.policy)
-			}
+			test.workOrder.ID, test.workOrder.ProjectID, test.workOrder.Title = "fea_log", "prj_test", "Show the log"
+			test.workOrder.State = feature.StateReadyToMerge
+			features := &recordingFeatureService{getResult: test.workOrder}
+			projects := &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
+			executions := &recordingExecutionService{runs: []execution.Run{
+				{ID: "run_new", StartedAt: time.Now(), Status: execution.RunStatusWaitingForUser, WaitKind: execution.RunWaitKindMergeGate},
+			}}
+			workflow := &planningStarterStub{run: execution.Run{ID: "run_new", Status: execution.RunStatusSucceeded}}
+			handler := NewWithWorkspaceRealWorkflowDeletionAndModels(projects, features, nil, executions, nil, nil, nil, workflow, nil, nil, nil, nil, stub)
+			err := AssistantActionApplier(handler)(t.Context(), "prj_test", "act_1")
 			if test.merges {
-				select {
-				case <-workflow.done:
-				case <-time.After(5 * time.Second):
-					t.Fatal("the waiting runs were not merged")
+				if err != nil || workflow.receivedRunID != "run_new" || stub.resolvedStatus != conversations.ActionApplied {
+					t.Fatalf("a merge of work handed to her: %v (merged %q, resolved %q)", err, workflow.receivedRunID, stub.resolvedStatus)
 				}
-			} else {
-				time.Sleep(50 * time.Millisecond)
+				return
 			}
-			workflow.mu.Lock()
-			defer workflow.mu.Unlock()
-			if merged := strings.Join(workflow.merged, ","); (merged == "run_a,run_b") != test.merges {
-				t.Fatalf("merged = %q, want merges %t", merged, test.merges)
+			if err == nil || !strings.Contains(err.Error(), test.refusal) || workflow.receivedRunID != "" || stub.resolvedStatus != "" {
+				t.Fatalf("a merge on her own idea: %v (merged %q), want %q", err, workflow.receivedRunID, test.refusal)
+			}
+			// The user's word merges it.
+			stub.action.Asked = true
+			if err := AssistantActionApplier(handler)(t.Context(), "prj_test", "act_1"); err != nil || workflow.receivedRunID != "run_new" {
+				t.Fatalf("a merge the user asked for: %v (merged %q)", err, workflow.receivedRunID)
 			}
 		})
 	}

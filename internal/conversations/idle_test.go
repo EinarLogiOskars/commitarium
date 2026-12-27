@@ -10,7 +10,6 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/toolchain"
 	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
@@ -118,7 +117,7 @@ func TestAFailingPreviewIsAFactUntilAFixMerges(t *testing.T) {
 	}
 }
 
-// A start card the user dismissed before her say became Build everything
+// A start card the user dismissed before they handed her the goal
 // does not keep the work order out of the facts after; one dismissed since
 // does.
 func TestACardDismissedBeforeTheSwitchDoesNotBlockTakingOver(t *testing.T) {
@@ -133,29 +132,40 @@ func TestACardDismissedBeforeTheSwitchDoesNotBlockTakingOver(t *testing.T) {
 		}}}}
 	}
 	if !sameKinds(factKinds(projectFacts(state, dismissed(switched.Add(-time.Hour)))), factWaiting) {
-		t.Fatal("a card dismissed while assisting kept the work order from being taken over")
+		t.Fatal("a card dismissed before the goal kept the work order from being taken over")
 	}
 	if facts := projectFacts(state, dismissed(switched.Add(time.Hour))); len(facts) != 0 {
-		t.Fatalf("a card dismissed while building everything was overruled: %+v", facts)
+		t.Fatalf("a card dismissed since the goal was overruled: %+v", facts)
 	}
 	if text := recentActions(dismissed(switched.Add(-time.Hour)).Actions, &switched); !strings.Contains(text, "no longer stands") {
 		t.Fatalf("the assistant does not hear the dismissal no longer stands: %q", text)
 	}
-	// Once her say is back to Ask first, the user's dismissal stands again.
+	// Once she holds no goal, the user's dismissal stands again.
 	if text := recentActions(dismissed(switched.Add(-time.Hour)).Actions, nil); strings.Contains(text, "no longer stands") {
-		t.Fatalf("under Ask first a dismissal is said not to stand: %q", text)
+		t.Fatalf("without a goal a dismissal is said not to stand: %q", text)
 	}
 }
 
+// gapProjects is a project as the projects stub keeps it.
 type gapProjects struct {
 	projectsStub
-	mode project.AssistantMode
 }
 
-func (stub gapProjects) GetByID(ctx context.Context, id string) (project.Project, error) {
-	stored, err := stub.projectsStub.GetByID(ctx, id)
-	stored.AssistantMode = stub.mode
-	return stored, err
+// holdGoal hands Mayka a goal over the given vision items in a project, as
+// the user's word, Build it, or a new app's launch does.
+func holdGoal(t *testing.T, service *Service, scope string, itemIDs ...string) {
+	t.Helper()
+	items := make([]GoalItem, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		items = append(items, GoalItem{ID: id, Title: id})
+	}
+	if err := service.updateShared(scope, func(shared *sharedState) bool {
+		shared.Goal = &Goal{Title: "Finish what you handed her", Level: AllPriorities, Items: items, Status: GoalActive,
+			StartedAt: service.now()}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type toolchainStub struct{ status toolchain.Status }
@@ -171,11 +181,15 @@ func (noVisionSession) OpenSession(context.Context, string) (vision.Session, err
 }
 
 // idleWatcher is a watcher over a project with a vision whose items are
-// open, a stack set up, and nothing running.
-func idleWatcher(t *testing.T, mode project.AssistantMode) (Watcher, *Service, *featuresStub, *bool) {
+// open, a stack set up, and nothing running, where Mayka holds a goal over
+// the given vision items; none when there are none.
+func idleWatcher(t *testing.T, goal ...string) (Watcher, *Service, *featuresStub, *bool) {
 	t.Helper()
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: mode}
+	service.config.Projects = gapProjects{}
+	if len(goal) > 0 {
+		holdGoal(t, service, "prj_test", goal...)
+	}
 	limited := false
 	features := &featuresStub{features: []feature.Feature{{ID: "fea_merged", Title: "Sort the shelf", State: feature.StateCompleted}}}
 	watcher := Watcher{
@@ -186,12 +200,12 @@ func idleWatcher(t *testing.T, mode project.AssistantMode) (Watcher, *Service, *
 	return watcher, service, features, &limited
 }
 
-// Under Build everything, the idle look wakes the assistant once when
-// nothing runs and the vision has open items, and again only after
+// While she holds a goal, the idle look wakes the assistant once when
+// nothing runs and the goal has open items, and again only after
 // something changed; never while it answers, has events waiting, a card
 // waits, work runs, or its agent is at its usage limit.
 func TestTheIdleLookWakesTheAssistantOncePerChange(t *testing.T) {
-	watcher, service, features, limited := idleWatcher(t, project.AssistantModeBuilds)
+	watcher, service, features, limited := idleWatcher(t, "sort", "count", "later")
 	pending := func() []string {
 		stored, err := service.read("prj_test")
 		if err != nil {
@@ -258,11 +272,72 @@ func TestTheIdleLookWakesTheAssistantOncePerChange(t *testing.T) {
 		t.Fatalf("after the counts merged, pending = %v", events)
 	}
 
-	// Under Ask first it never looks.
-	assists, service, _, _ := idleWatcher(t, project.AssistantModeAssists)
-	assists.idleLook(t.Context(), "prj_test")
-	if stored, _ := service.read("prj_test"); len(stored.PendingEvents) != 0 {
-		t.Fatal("the idle look woke an assistant that asks first")
+	// Once the goal is stopped it no longer looks.
+	if _, err := service.StopGoal(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	clear()
+	if err := service.updateShared("prj_test", func(shared *sharedState) bool {
+		shared.IdleLook = ""
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	watcher.idleLook(t.Context(), "prj_test")
+	if len(pending()) != 0 {
+		t.Fatal("the idle look woke an assistant whose goal was stopped")
+	}
+}
+
+// The idle look tells her only of what was handed to her: the goal's open
+// items, never the rest of the vision; with no goal it is silent, whatever
+// the vision still has open (ADR-044).
+func TestTheIdleLookTellsOnlyOfTheGoalsItems(t *testing.T) {
+	pending := func(service *Service) []string {
+		t.Helper()
+		stored, err := service.read("prj_test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored.PendingEvents
+	}
+	watcher, service, _, _ := idleWatcher(t, "count")
+	if !service.Driving(t.Context(), "prj_test") {
+		t.Fatal("a goal is on, yet she is not driving the project")
+	}
+	watcher.idleLook(t.Context(), "prj_test")
+	events := pending(service)
+	if len(events) != 1 || !strings.Contains(events[0], "P0.3 “Count the books” (item count)") ||
+		strings.Contains(events[0], "Share the shelf") || strings.Contains(events[0], "item later") {
+		t.Fatalf("pending = %v, want only the goal's item", events)
+	}
+
+	// Its one open item belongs to the rest of the vision: nothing to tell.
+	watcher, service, _, _ = idleWatcher(t, "sort")
+	watcher.idleLook(t.Context(), "prj_test")
+	if events := pending(service); len(events) != 0 {
+		t.Fatalf("the idle look told of work outside the goal: %v", events)
+	}
+
+	// No goal: she holds nothing, so it never looks.
+	watcher, service, _, _ = idleWatcher(t)
+	if service.Driving(t.Context(), "prj_test") {
+		t.Fatal("with no goal she is said to drive the project")
+	}
+	watcher.idleLook(t.Context(), "prj_test")
+	if events := pending(service); len(events) != 0 {
+		t.Fatalf("the idle look woke an assistant that holds no goal: %v", events)
+	}
+	// Nor for a goal that is finished or stopped.
+	if err := service.updateShared("prj_test", func(shared *sharedState) bool {
+		shared.Goal = &Goal{Status: GoalStopped, Items: []GoalItem{{ID: "count"}, {ID: "later"}}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	watcher.idleLook(t.Context(), "prj_test")
+	if events := pending(service); len(events) != 0 || service.Driving(t.Context(), "prj_test") {
+		t.Fatalf("the idle look told of a stopped goal's items: %v", events)
 	}
 }
 
@@ -286,9 +361,10 @@ func (watcher Watcher) plan(t *testing.T, base *featureartifact.VisionPlan, item
 // An item dropped from the goal is not open for the idle look: with
 // nothing else open, it stays quiet.
 func TestTheIdleLookLeavesOutDroppedItems(t *testing.T) {
-	watcher, service, _, _ := idleWatcher(t, project.AssistantModeBuilds)
+	watcher, service, _, _ := idleWatcher(t)
 	if err := service.updateShared("prj_test", func(shared *sharedState) bool {
-		shared.Goal = &Goal{Status: GoalDone, Dropped: []GoalItem{{ID: "count"}, {ID: "later"}}}
+		shared.Goal = &Goal{Status: GoalActive, Items: []GoalItem{{ID: "sort"}},
+			Dropped: []GoalItem{{ID: "count"}, {ID: "later"}}}
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -296,23 +372,6 @@ func TestTheIdleLookLeavesOutDroppedItems(t *testing.T) {
 	watcher.idleLook(t.Context(), "prj_test")
 	if stored, _ := service.read("prj_test"); len(stored.PendingEvents) != 0 {
 		t.Fatalf("the idle look told of dropped items: %v", stored.PendingEvents)
-	}
-}
-
-// Switching to building everything wakes the assistant at once, starts the
-// project's conversation if it had none, and records the switch.
-func TestHandingOverWakesTheAssistant(t *testing.T) {
-	service, _ := newTestService(t)
-	if err := service.HandOver(t.Context(), "prj_test"); err != nil {
-		t.Fatal(err)
-	}
-	stored, err := service.read("prj_test")
-	if err != nil || stored.BuildEverythingSince == nil || len(stored.PendingEvents) != 1 ||
-		!strings.Contains(stored.PendingEvents[0], "dismissed before this switch no longer stand") {
-		t.Fatalf("handed over = %+v err=%v", stored.PendingEvents, err)
-	}
-	if scopes := service.projectScopes(); len(scopes) != 1 || scopes[0] != "prj_test" {
-		t.Fatalf("the watcher does not look at the project: %v", scopes)
 	}
 }
 
@@ -388,13 +447,13 @@ func TestARefusedHeldCreateStartsWhenTheUserApproves(t *testing.T) {
 	}
 }
 
-// queuedCountsAfterSort has autopilot, building everything, take over two
+// queuedCountsAfterSort has autopilot take over two
 // changes where the counts follow the sort: both are created, the sort runs,
 // and the counts' start is queued.
 func queuedCountsAfterSort(t *testing.T) (*Service, *featuresStub) {
 	t.Helper()
 	service, _ := newTestService(t)
-	service.config.Projects = gapProjects{mode: project.AssistantModeBuilds}
+	service.config.Projects = gapProjects{}
 	features := &featuresStub{}
 	service.config.Features = features
 	stored, err := service.read("prj_test")

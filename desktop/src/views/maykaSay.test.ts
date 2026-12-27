@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantAction } from "../api/assistant";
-import {
-  appliesItself,
-  offersAutopilot,
-  ownSayChoice,
-  sayLevel,
-  sayLevelInWords,
-  saysApplied,
-} from "./maykaSay";
+import { appliesItself } from "./maykaSay";
 
 const action = (overrides: Partial<AssistantAction>): AssistantAction =>
   ({
@@ -21,23 +14,6 @@ const action = (overrides: Partial<AssistantAction>): AssistantAction =>
   }) as AssistantAction;
 
 describe("Mayka's say", () => {
-  it("changes its key once a say of hers applies, so the level is read again", () => {
-    const before = saysApplied([action({ type: "set_say", status: "proposed", take: true })]);
-    const after = saysApplied([action({ type: "set_say", status: "applied", take: true })]);
-    expect(before).toBe("");
-    expect(after).toBe("act_1");
-    expect(saysApplied([action({ status: "applied" })])).toBe("");
-  });
-
-  it("follows the project's level, and the app flag on older coordinators", () => {
-    expect(sayLevel({ app: true, assistant_mode: "assists" })).toBe("assists");
-    expect(sayLevel({ app: false, assistant_mode: "builds" })).toBe("builds");
-    expect(sayLevel({ app: true })).toBe("builds");
-    expect(sayLevel({})).toBe("assists");
-    expect(sayLevelInWords("builds").label).toBe("Build everything");
-    expect(sayLevelInWords("assists").label).toBe("Ask first");
-  });
-
   it("shows what Mayka took as a line, from the backend's fields alone", () => {
     // Taken, before and after it is applied, whatever the mode or the type.
     expect(appliesItself(action({ take: true }))).toBe(true);
@@ -74,26 +50,5 @@ describe("Mayka's say", () => {
         action({ type: "create_app", status: "applied", take: true, start_failed: "No" }),
       ),
     ).toBe(false);
-  });
-});
-
-describe("the Vision page's autopilot", () => {
-  it("is offered only where Mayka does not build everything already", () => {
-    expect(offersAutopilot("assists")).toBe(true);
-    expect(offersAutopilot("builds")).toBe(false);
-  });
-});
-
-describe("ownSayChoice", () => {
-  it("is null while a project follows its workspace", () => {
-    expect(ownSayChoice({ assistant_mode: "builds", own_assistant_mode: null })).toBeNull();
-  });
-  it("is the project's own level once it sets one", () => {
-    expect(ownSayChoice({ assistant_mode: "assists", own_assistant_mode: "assists" })).toBe(
-      "assists",
-    );
-  });
-  it("is the level that holds from an older coordinator", () => {
-    expect(ownSayChoice({ assistant_mode: "builds" })).toBe("builds");
   });
 });

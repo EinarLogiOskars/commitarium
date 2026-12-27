@@ -567,50 +567,24 @@ func TestCreateAndUpdateProjectMergePolicy(t *testing.T) {
 	}
 }
 
-// assistantModeProjects is a project service that also sets the assistant's
-// mode.
-type assistantModeProjects struct {
-	*recordingProjectService
-	received project.AssistantMode
-}
-
-func (service *assistantModeProjects) UpdateAssistantMode(
-	_ context.Context, projectID string, mode project.AssistantMode,
-) (project.Project, error) {
-	if !mode.IsValid() {
-		return project.Project{}, project.ErrInvalidAssistantMode
-	}
-	service.received = mode
-	return project.Project{ID: projectID, Name: "Sleep Log", App: true, AssistantMode: mode}, nil
-}
-
-// Projects answer how the assistant works, assisting by default, and the
-// user may change it (ADR-027).
-func TestProjectsAnswerAndChangeHowTheAssistantWorks(t *testing.T) {
-	service := &assistantModeProjects{recordingProjectService: &recordingProjectService{
-		getByIDResult: project.Project{ID: "prj_app", Name: "Sleep Log", App: true},
-	}}
+// A project has no level of Mayka's say: the route that set one is gone,
+// and a project's JSON names none (ADR-044).
+func TestProjectsHaveNoAssistantMode(t *testing.T) {
+	service := &recordingProjectService{getByIDResult: project.Project{ID: "prj_app", Name: "Sleep Log", App: true}}
 	handler := New(service, nil, nil, nil, nil, nil)
 	get := httptest.NewRecorder()
 	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/api/v1/projects/prj_app", nil))
-	var response projectResponse
-	if err := json.NewDecoder(get.Body).Decode(&response); err != nil || response.AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("an app's assistant = %q err=%v", response.AssistantMode, err)
+	if get.Code != http.StatusOK || strings.Contains(get.Body.String(), "assistant_mode") {
+		t.Fatalf("a project's JSON: %d %s", get.Code, get.Body.String())
 	}
-
 	update := httptest.NewRecorder()
 	handler.ServeHTTP(update, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
-		strings.NewReader(`{"assistant_mode":"assists"}`)))
-	if err := json.NewDecoder(update.Body).Decode(&response); err != nil || update.Code != http.StatusOK ||
-		service.received != project.AssistantModeAssists || response.AssistantMode != project.AssistantModeAssists {
-		t.Fatalf("update status=%d mode=%q err=%v", update.Code, response.AssistantMode, err)
+		strings.NewReader(`{"assistant_mode":"builds"}`)))
+	if update.Code != http.StatusNotFound && update.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("the assistant-mode route answers %d: %s", update.Code, update.Body.String())
 	}
-
-	invalid := httptest.NewRecorder()
-	handler.ServeHTTP(invalid, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
-		strings.NewReader(`{"assistant_mode":"sometimes"}`)))
-	if invalid.Code != http.StatusBadRequest || !strings.Contains(invalid.Body.String(), "invalid_assistant_mode") {
-		t.Fatalf("an unknown mode: %d %s", invalid.Code, invalid.Body.String())
+	if service.receivedMergePolicy != "" || service.receivedAutonomyPolicy != "" {
+		t.Fatalf("it changed the project's policies: merge %q, autonomy %q", service.receivedMergePolicy, service.receivedAutonomyPolicy)
 	}
 }
 
@@ -1310,40 +1284,5 @@ func TestProjectAgentSettingsResolveAgents(t *testing.T) {
 		if got := put(body); got.Code != http.StatusBadRequest {
 			t.Fatalf("%s: status=%d, want 400", body, got.Code)
 		}
-	}
-}
-
-// Handing a project to the assistant makes its runs go through and merge on
-// their own, as a new app's do: nothing waits on a user who handed it over.
-// Taking it back makes merges wait for the user again.
-func TestBuildingEverythingRunsAndMergesOnItsOwn(t *testing.T) {
-	built := project.Project{ID: "prj_app", Name: "Sleep Log", AssistantMode: project.AssistantModeBuilds,
-		AutonomyPolicy: project.AutonomyPolicyRunToCompletion, MergePolicy: project.MergePolicyAutoAfterGates}
-	service := &assistantModeProjects{recordingProjectService: &recordingProjectService{
-		getByIDResult: project.Project{ID: "prj_app", Name: "Sleep Log"},
-		updateResult:  built,
-	}}
-	handler := New(service, nil, nil, nil, nil, nil)
-	update := httptest.NewRecorder()
-	handler.ServeHTTP(update, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
-		strings.NewReader(`{"assistant_mode":"builds"}`)))
-	if update.Code != http.StatusOK ||
-		service.receivedAutonomyPolicy != project.AutonomyPolicyRunToCompletion ||
-		service.receivedMergePolicy != project.MergePolicyAutoAfterGates {
-		t.Fatalf("status=%d autonomy=%q merge=%q", update.Code,
-			service.receivedAutonomyPolicy, service.receivedMergePolicy)
-	}
-
-	service.receivedAutonomyPolicy, service.receivedMergePolicy = "", ""
-	service.getByIDResult = built
-	again := httptest.NewRecorder()
-	handler.ServeHTTP(again, httptest.NewRequest(http.MethodPut, "/api/v1/projects/prj_app/assistant-mode",
-		strings.NewReader(`{"assistant_mode":"assists"}`)))
-	// Back under Ask first, merges are the user's again; how far runs go
-	// on their own stays as it was.
-	if again.Code != http.StatusOK || service.receivedAutonomyPolicy != "" ||
-		service.receivedMergePolicy != project.MergePolicyRequireUserApproval {
-		t.Fatalf("switching back: autonomy=%q merge=%q",
-			service.receivedAutonomyPolicy, service.receivedMergePolicy)
 	}
 }

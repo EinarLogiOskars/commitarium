@@ -353,22 +353,18 @@ const usageTime = "Jan 2 15:04 UTC"
 // maxGroupNotes bounds the workspace's notes a project's chat reads.
 const maxGroupNotes = 4000
 
-// writeGroupSay states a workspace's own say: the level its projects
-// without their own follow, and her words, which they all read.
-func (describer StateDescriber) writeGroupSay(builder *strings.Builder, ctx context.Context, scope string) {
-	builds := false
-	if describer.Groups != nil {
-		if stored, err := describer.Groups.GetGroup(ctx, scope); err == nil {
-			builds = stored.AssistantMode == project.AssistantModeBuilds
-		}
-	}
+// writeGroupSay states a workspace's own say: her words on how the user
+// likes her to work, which all its projects read.
+func (describer StateDescriber) writeGroupSay(builder *strings.Builder, _ context.Context, scope string) {
 	builder.WriteString("\n## This workspace's say\n")
-	builder.WriteString("How much you do in this workspace: " + sayLevel(builds) +
-		"; its projects that set no level of their own follow it.")
+	words := ""
 	if describer.Say != nil {
-		if say := describer.Say(scope); say.Words != "" {
-			builder.WriteString(" Your words, which its projects read too: " + say.Words)
-		}
+		words = describer.Say(scope).Words
+	}
+	if words == "" {
+		builder.WriteString("You have noted nothing yet on how the user likes you to work in this workspace.")
+	} else {
+		builder.WriteString("How the user likes you to work in this workspace, in your words, which its projects read too: " + words)
 	}
 	builder.WriteString("\n")
 }
@@ -443,16 +439,14 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 	builder.WriteString(fmt.Sprintf("\n## %s: %s (%s)\n", heading, current.Name, current.ID))
 	builder.WriteString(fmt.Sprintf("Defaults: merge %s; autonomy %s.\n",
 		current.MergePolicy, current.AutonomyPolicy))
-	// Her say (ADR-041): the level the user sees, and her own words; in a
-	// workspace, the level may be the workspace's, and its words hold too.
-	builder.WriteString("How much you do here (your say): " + sayLevel(current.BuildsEverything()))
-	if current.FollowsGroup() {
-		builder.WriteString(", its workspace's, since it sets no level of its own")
-	}
-	builder.WriteString(".")
+	// Her say (ADR-044): her own words on how the user likes her to work
+	// here; in a workspace, its words hold too.
+	builder.WriteString("Your say here, how the user likes you to work:")
 	if describer.Say != nil {
 		if say := describer.Say(current.ID); say.Words != "" {
-			builder.WriteString(" Your words: " + say.Words)
+			builder.WriteString(" " + say.Words)
+		} else {
+			builder.WriteString(" nothing noted yet.")
 		}
 		if current.GroupID != "" {
 			if say := describer.Say(current.GroupID); say.Words != "" {
@@ -611,7 +605,10 @@ func writeTestAccounts(builder *strings.Builder, accounts []testaccounts.Summary
 // its own only on its own.
 func creatorNote(item feature.Feature) string {
 	if item.CreatedBy == feature.CreatedByAssistant {
-		return "yours"
+		if item.MergePolicy == project.MergePolicyAutoAfterGates {
+			return "yours to finish"
+		}
+		return "yours, its merge waits for the user's word"
 	}
 	return "the user's"
 }

@@ -6,8 +6,7 @@ import (
 )
 
 // FirstLookNote is the line the user sees as Mayka starts her first look at
-// an imported project; under Ask first the app offers, under her reply to
-// it, to let her build everything (SERVER_COMPLETE_PLAN.md, S7).
+// an imported project (SERVER_COMPLETE_PLAN.md, S7).
 const FirstLookNote = "Mayka is taking a first look at the imported project."
 
 // FirstLook wakes the assistant of a project just imported for one turn:
@@ -36,11 +35,8 @@ func firstLookBrief(settings []string) string {
 	for _, setting := range settings {
 		brief.WriteString("     - " + setting + "\n")
 	}
-	brief.WriteString("  6. Close with how much you do here, from your say in the state. Under Build everything you " +
-		"start on the list without asking: take work orders for it, and say that Ask first, in Project settings " +
-		"or by telling you, has you ask before each step. Under Ask first they choose: ask which of the list to " +
-		"start (\"for example, do 1 and 2\") and draft those work orders once they say, proposing none now; say " +
-		"that you can build everything yourself so they need not think about the settings above, and that a " +
-		"card under your message, or telling you, lets you.")
+	brief.WriteString("  6. Close by letting them choose: ask which of the list to start (\"for example, do 1 and 2\") " +
+		"and draft those work orders once they say, proposing none now; say that they can also tell you to just " +
+		"build the list, and you then finish it yourself, so they need not think about the settings above.")
 	return brief.String()
 }
