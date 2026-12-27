@@ -235,24 +235,34 @@ func TestATurnsQuestionsAreKeptWithinTheirLimits(t *testing.T) {
 	}
 }
 
-// Suggesting plan mode needs only a reason; its goal is optional and
-// bounded.
-func TestStartPlanningNeedsOnlyAReason(t *testing.T) {
-	start := AssistantAction{Type: AssistantStartPlanning}
-	if _, err := (AssistantTurn{Actions: []AssistantAction{start}}).Normalize(); !errors.Is(err, ErrInvalidArtifact) {
-		t.Fatalf("plan mode without a reason = %v", err)
+// A new plan is written whole, its document and slices with it; a revision
+// names its plan and may send less. Opening a plan is no action any more.
+func TestANewPlanNeedsItsDocumentAndSlices(t *testing.T) {
+	plan := AssistantAction{Type: AssistantUpdatePlan, Reason: "The user asked for a plan", Title: "Sharing"}
+	normalize := func(action AssistantAction) error {
+		_, err := (AssistantTurn{Actions: []AssistantAction{action}}).Normalize()
+		return err
 	}
-	start.Reason = "Several screens and an outside service to settle"
-	if _, err := (AssistantTurn{Actions: []AssistantAction{start}}).Normalize(); err != nil {
+	if err := normalize(plan); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("a new plan without its document = %v", err)
+	}
+	plan.PlanDocument, plan.PlanItems = "# Sharing\n\n- [ ] 1. Share links", []PlanItem{{Title: "Share links"}}
+	if err := normalize(plan); err != nil {
 		t.Fatal(err)
 	}
-	start.Description = strings.Repeat("x", MaxGoalBytes+1)
-	if _, err := (AssistantTurn{Actions: []AssistantAction{start}}).Normalize(); !errors.Is(err, ErrInvalidArtifact) {
-		t.Fatalf("an unbounded goal = %v", err)
+	if err := normalize(AssistantAction{Type: AssistantUpdatePlan, Reason: "Settled", PlanID: "plan-1a2b3c",
+		Decisions: []string{"Links expire"}}); err != nil {
+		t.Fatalf("a revision that sends only what changed = %v", err)
 	}
-	start.Description = "A weekly digest for the team"
-	if _, err := (AssistantTurn{Actions: []AssistantAction{start}}).Normalize(); err != nil {
-		t.Fatal(err)
+	plan.PlanDocument = strings.Repeat("x", MaxPlanDocumentBytes+1)
+	if err := normalize(plan); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("an unbounded plan = %v", err)
+	}
+	if err := normalize(AssistantAction{Type: AssistantBuildPlan, Reason: "Offer to build it"}); err != nil {
+		t.Fatalf("an offer to build the plan the same reply wrote = %v", err)
+	}
+	if err := normalize(AssistantAction{Type: AssistantStartPlanning, Reason: "Several screens"}); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("opening a plan = %v", err)
 	}
 }
 

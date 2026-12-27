@@ -155,7 +155,7 @@ const (
 	// mode only, for a request that is a real project rather than a
 	// self-contained app: named by Title, with Description its goal and
 	// AppBrief what the assistant gathered so far, it is planned with the
-	// user before anything is built (planning mode).
+	// user in its chat before anything is built.
 	AssistantPlanProject AssistantActionType = "plan_project"
 	// AssistantSetUpPreview sets the app's preview up, or fixes one that
 	// fails to start, in a work order that merges only once Commitarium's
@@ -239,21 +239,21 @@ const (
 	// name, and Guidance is the change in the assistant's words. Like
 	// delegate, it is sent at once.
 	AssistantRevise AssistantActionType = "revise"
-	// AssistantUpdatePlan updates the vision being planned (planning mode):
-	// Description is the goal, and Decisions, OpenQuestions, PlanItems,
-	// StackPresets, and Frameworks the plan's other sections. Like research,
-	// it is applied at once: the user watches the plan fill in.
+	// AssistantUpdatePlan writes a plan the project keeps (ADR-043), whole
+	// and in one step: PlanDocument is the written plan and PlanItems its
+	// slices, Title its name, Description its goal, and Decisions,
+	// OpenQuestions, StackPresets, Frameworks and PlanUses its other parts.
+	// Without PlanID it is a new plan; with one, the revision of that plan.
+	// It is her own writing and builds nothing, so it is applied at once.
 	AssistantUpdatePlan AssistantActionType = "update_plan"
-	// AssistantBuildPlan finishes the vision being planned and hands it to
-	// Mayka, her say set to Build everything, as the planning workspace's
-	// Build it does.
+	// AssistantBuildPlan is the decision to build the plan PlanID names:
+	// its slices become vision items and Mayka builds them, her say set to
+	// Build everything. It always waits for the user as a card. Without
+	// PlanID it is the plan the same reply wrote.
 	AssistantBuildPlan AssistantActionType = "build_plan"
-	// AssistantStartPlanning opens a plan in the chat that proposed it
-	// (ADR-043), when the user asks for one or a request is too big or
-	// vague to build without planning: Reason says why in a line, and
-	// Description, when set, is the goal of the plan. Mayka takes it
-	// herself; applying it starts, resumes, or moves the project's planning
-	// to that chat.
+	// AssistantStartPlanning opened a plan in a chat while planning was a
+	// state of the chat. It is no longer proposed; a card stored from then
+	// resolves without doing anything.
 	AssistantStartPlanning AssistantActionType = "start_planning"
 	// AssistantSetSay records how much Mayka does in the project, as the
 	// user told her (ADR-041): Level, when set, is ask_first or
@@ -408,23 +408,22 @@ type AssistantAction struct {
 	// that its agents need; the work order's goal names them, so the lead
 	// sees them.
 	Attachments []string `json:"attachments,omitempty"`
-	// Decisions and OpenQuestions, for update_plan, replace the plan's lists
-	// in full; PlanItems, when any, replace its build plan, and
-	// StackPresets, when any, with Frameworks, its stack.
+	// PlanID names the plan build_plan builds and update_plan revises;
+	// empty on update_plan writes a new plan, whose ID it then carries.
+	PlanID string `json:"plan_id,omitempty"`
+	// PlanDocument, for update_plan, is the written plan in markdown, with
+	// its slices as a numbered checklist, and PlanItems the same slices as
+	// build items (PLAN_MODE_PLAN.md PM6); a revision that leaves them empty
+	// keeps them. Decisions, OpenQuestions and PlanUses (the research and
+	// helper files the plan was written from, by name) are the plan's lists
+	// in full, and StackPresets, when any, with Frameworks, its stack.
+	PlanDocument  string     `json:"plan_document,omitempty"`
+	PlanItems     []PlanItem `json:"plan_items,omitempty"`
 	Decisions     []string   `json:"decisions,omitempty"`
 	OpenQuestions []string   `json:"open_questions,omitempty"`
-	PlanItems     []PlanItem `json:"plan_items,omitempty"`
+	PlanUses      []string   `json:"plan_uses,omitempty"`
 	StackPresets  []string   `json:"stack_presets,omitempty"`
 	Frameworks    string     `json:"frameworks,omitempty"`
-	// PlanStep, for update_plan, is the planning checklist key the
-	// conversation is mostly on, or review; PlanCovered, when any, are the
-	// checklist keys the plan covers.
-	PlanStep    string   `json:"plan_step,omitempty"`
-	PlanCovered []string `json:"plan_covered,omitempty"`
-	// PlanDocument, for update_plan, is the written plan in markdown (the
-	// draft, or its revision) with its slices as a numbered checklist;
-	// empty keeps it (PLAN_MODE_PLAN.md PM6).
-	PlanDocument string `json:"plan_document,omitempty"`
 	// Domain, Name and Aliases, for the server's cards: the domain a card
 	// acts on, and for deploy_app the address it proposes (the empty Name is
 	// the domain itself) with its extra addresses.
@@ -624,7 +623,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 			&action.LeadPlanModel, &action.LeadPlanEffort, &action.LeadEffort,
 			&action.ReviewerPlanModel, &action.ReviewerPlanEffort, &action.ReviewerEffort,
 			&action.WorkOrderID, &action.When, &action.How, &action.Guidance, &action.After, &action.AfterProject, &action.AfterWhen, &action.Helper,
-			&action.AppBrief, &action.TopicStart, &action.Frameworks, &action.PlanStep, &action.PlanDocument, &action.App,
+			&action.AppBrief, &action.TopicStart, &action.Frameworks, &action.PlanID, &action.PlanDocument, &action.App,
 			&action.Level, &action.Words, &action.ProjectID,
 		} {
 			*field = strings.TrimSpace(*field)
@@ -640,7 +639,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 		}
 		for _, list := range []*[]string{
 			&action.Assumptions, &action.Decisions, &action.OpenQuestions, &action.StackPresets, &action.Attachments,
-			&action.PlanCovered, &action.Groups, &action.BuildsOn,
+			&action.PlanUses, &action.Groups, &action.BuildsOn,
 		} {
 			kept := (*list)[:0:0]
 			for _, line := range *list {
@@ -951,15 +950,20 @@ func (action AssistantAction) validate() error {
 			return fmt.Errorf("research needs a short title and the question in description")
 		}
 	case AssistantUpdatePlan:
-		if len(action.Description) > MaxGoalBytes || len(action.Frameworks) > MaxStepTextBytes ||
+		if action.PlanID == "" && (action.PlanDocument == "" || len(action.PlanItems) == 0) {
+			return fmt.Errorf("a new plan needs the written plan in plan_document and its slices in plan_items")
+		}
+		if len(action.Title) > MaxStepTextBytes || len(action.PlanID) > MaxStepTextBytes ||
+			len(action.Description) > MaxGoalBytes || len(action.Frameworks) > MaxStepTextBytes ||
 			len(action.Decisions) > maxPlanLines || len(action.OpenQuestions) > maxPlanLines ||
+			len(action.PlanUses) > maxPlanLines ||
 			len(action.PlanItems) > maxPlanItems || len(action.StackPresets) > maxVisionStackPresets ||
 			len(action.PlanDocument) > MaxPlanDocumentBytes {
-			return fmt.Errorf("the plan's update is too long")
+			return fmt.Errorf("the plan is too long")
 		}
-		for _, line := range append(append([]string{}, action.Decisions...), action.OpenQuestions...) {
+		for _, line := range slices.Concat(action.Decisions, action.OpenQuestions, action.PlanUses) {
 			if len(line) > MaxStepTextBytes {
-				return fmt.Errorf("a decision or question is too long")
+				return fmt.Errorf("a decision, question or thing the plan used is too long")
 			}
 		}
 		for _, item := range action.PlanItems {
@@ -977,9 +981,8 @@ func (action AssistantAction) validate() error {
 			}
 		}
 	case AssistantBuildPlan:
-	case AssistantStartPlanning:
-		if len(action.Description) > MaxGoalBytes {
-			return fmt.Errorf("the planning goal is too long")
+		if len(action.PlanID) > MaxStepTextBytes {
+			return fmt.Errorf("the plan's ID is too long")
 		}
 	case AssistantStartAutopilot:
 		if action.Priority < 0 || action.Priority > maxVisionPriority {

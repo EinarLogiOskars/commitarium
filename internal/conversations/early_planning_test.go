@@ -171,8 +171,8 @@ func TestBuildPlansPutTheFoundationFirst(t *testing.T) {
 			t.Fatalf("the plan rule lacks %q", phrase)
 		}
 	}
-	if !strings.Contains(planningInstructions, featureartifact.WidePlan) {
-		t.Fatal("the planning workspace does not plan wide")
+	if !strings.Contains(planInstructions, featureartifact.WidePlan) {
+		t.Fatal("her brief on plans does not plan wide")
 	}
 	goal := goalInstructions(&Goal{Status: GoalActive, Title: "Finish P0"})
 	if !strings.Contains(goal, "never on a sibling that only adds to the same page") ||

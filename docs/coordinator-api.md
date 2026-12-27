@@ -2816,8 +2816,8 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   `plan_project`, and `research`. `POST .../commitarium/chats/{chat}/project`
   with an optional `{"name", "goal"}` makes one a project, in Developer
   mode: it creates the project as `plan_project` does, named `name` or else
-  the chat's title, moves the chat into it, and starts planning its vision
-  from `goal` (else the name). It answers `201` with the moved chat as a
+  the chat's title, moves the chat into it, and begins its vision with
+  `goal` (else the name), waking its assistant to plan it (see Plans). It answers `201` with the moved chat as a
   conversation of the new project. A moved chat keeps its messages, actions,
   and the events it had yet to hear, and is the project's `main` chat when
   it has none; its provider session stays behind, so its next turn starts a
@@ -2943,14 +2943,14 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   "title", "description", "vision_item_id",
   "steps", "lead_agent", "lead_model", "reviewer_agent",
   "reviewer_model", "work_order_id", "when", "how", "guidance", "after", "helper", "brief",
-  "app_brief", "assumptions", "decisions", "open_questions", "plan_items", "stack_presets",
-  "frameworks", "take", "asked", "level", "words", "workspace_id", "project_ids", "status", "premium",
+  "app_brief", "assumptions", "plan_id", "plan_document", "plan_items", "decisions",
+  "open_questions", "plan_uses", "stack_presets", "frameworks", "take", "asked", "level", "words", "workspace_id", "project_ids", "status", "premium",
   "result", "auto_tried", "left_for_user", "left_reason", "queued"}`.
   `take` is the assistant's choice for each action (ADR-041): `true` takes
   it, and the coordinator applies it right after the turn through the same
   approval as the user's, unless a hard limit stops it; `false` asks for it,
   a card the user approves. `answer_helper`, `research`, `delegate`,
-  `revise`, `start_planning` (in a turn answering the user's message), `update_plan`, `set_say` and
+  `revise`, `update_plan`, `set_say` and
   `drop_goal_item` are always taken; the server's cards
   (`deploy_app`, the apps page's, `add_domain`, `install_authentik`,
   `set_app_access`, `set_homelab`) never are, the user's app applying the
@@ -3025,9 +3025,9 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   `plan_project`, the top level's other action, creates a project like New
   project does, named by `title`, moves the chat that proposed it into the
   project with the applied card (as "Make it a project" does, above), saves
-  `app_brief` as its assistant's notes, and starts planning its vision from
-  `description` (see Planning a vision); the approval answers the moved
-  chat. It returns `409 assistant_busy` while that chat answers, and it is
+  `app_brief` as its assistant's notes, and begins its vision with
+  `description` as its goal, waking its assistant to plan it there (see
+  Plans); the approval answers the moved chat. It returns `409 assistant_busy` while that chat answers, and it is
   refused with `409 developer_mode_required` unless the conversation's
   `developer` is set by a message's `developer_mode`. Any other action
   there, or `create_app` or `plan_project` in a project, returns
@@ -3037,16 +3037,22 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   holds the applied card, whose `start_failed` says why; approving that card
   again, where it now is, finishes those steps on the same project without
   creating another or moving the chat again, and clears `start_failed`.
-  `update_plan` changes the vision being planned.
-  The assistant does not propose it: while the vision is planned, every
-  turn uses the `assistant_planning_turn` result, whose required `plan`
-  (`goal`, `decisions`, `open_questions`, `items`, `stack_presets`,
-  `frameworks`) becomes the turn's first action, an `update_plan`:
-  `description` is the goal, `decisions` and `open_questions` replace those
-  lists, and `plan_items` (`[{"priority", "title", "description"}]`) and
-  `stack_presets` with `frameworks` replace the build plan and the stack when
-  given; like `research`, it is always taken. `build_plan`
-  is a card that finishes the plan with autopilot, as Build it does. `premium` lists its models that need approval (`ask_before`);
+  `update_plan` writes a plan the project keeps (ADR-043), in one step and
+  in an ordinary turn: there is no planning turn and no plan to open first.
+  Without a `plan_id` it writes a new plan, which needs `plan_document` (the
+  written plan, markdown) and `plan_items` (`[{"priority", "title",
+  "description", "items": [{"title", "description"}]}]`, its slices); with
+  one it revises that plan, where an empty `title`, `description` (the
+  goal), `plan_document`, `plan_items` and stack keep what the plan has, and
+  `decisions`, `open_questions` and `plan_uses` (the research and files it
+  drew on, by name) replace its lists. It is proposed only in a project's
+  own chat in Developer mode and, changing nothing else in the project, is
+  always taken; applied, its `plan_id` is the plan's. `build_plan` is a
+  card that builds the plan its `plan_id` names with autopilot, as Build it
+  does; proposed with no `plan_id` beside an `update_plan`, it gets that
+  plan's ID once the plan is written. A card whose plan was built some other
+  way, or deleted, settles. A stored `start_planning` card, from when plans
+  were opened in a chat, settles without doing anything. `premium` lists its models that need approval (`ask_before`);
   `auto_tried` marks one the coordinator took over to apply.
 - `POST .../{scope}/actions/{actionID}/approve` with `{"start", "confirm_premium"}`
   runs it through the same paths as the app's own buttons and records the
@@ -3116,7 +3122,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   its vision is written, the coordinator sets up the stack it recommends and,
   when the setup merges, moves the launch to building; no goal starts, the
   app's say being Build everything. Build it with `autopilot`
-  (`POST .../vision/planning/finish`) and `build_plan` likewise set the say to
+  (`POST .../vision/plans/{planID}/build`) and `build_plan` likewise set the say to
   Build everything and launch the project, without a goal. The
   conversation's `launch` is `{"stage": "vision"|"setup"|"building",
   "started_at"}`.
@@ -3194,41 +3200,64 @@ Only an item without sub-items starts a work order.
   plan, and answers `201 {"vision", "item_id"}`. The Vision page lists every
   unlinked work order and session as Other work.
 
-### Planning a vision
+### Plans
 
-In Developer mode a project's vision can be planned with the assistant before
-anything is built (ONE_CONVERSATION_PLAN.md phase 2). The vision is the plan:
-its statement is the goal, its `stack` and items the stack and build plan,
-and `planning` holds the rest: `{"status": "planning"|"paused"|"built",
-"decisions", "open_questions", "research": [{"title", "findings",
-"sources", "added_at"}], "started_at", "built_at"}`. It stays, built, as
-the plan's record; the user's edits and the vision writer keep it.
+A plan is something the assistant makes and the project keeps (ADR-043).
+There is no planning mode and no open plan: she and the user talk the work
+through in an ordinary chat, and writing the plan is one optional step of
+it. A project keeps any number of plans; one that is not built blocks
+nothing and changes nothing else, the vision included. The vision gets a
+plan's items only when the plan is built.
 
-- `POST /api/v1/projects/{id}/vision/planning` with `{"goal"}` puts the
-  vision in planning, or starts one from `goal` when there is none
-  (`400 invalid_vision` without it), and wakes the project's assistant to
-  plan it with the user. An optional `transcript`, the chat the project grew
-  from, is quoted to the assistant as it is woken. A vision already being planned is answered as is;
-  paused planning resumes with its plan as it was.
-- `PUT /api/v1/projects/{id}/vision/planning` with `{"goal", "decisions",
-  "open_questions", "stack", "items": [{"priority", "title", "description"}]}`
-  updates it: the lists replace those there are; an empty `goal`, no
-  `stack`, and no `items` keep what there is. `400 invalid_vision` for a
-  stack without a known runtime preset; `409 vision_not_planning` once it is
-  built. Research the assistant starts while a vision is planned is added to
-  `research`, with the URLs after its "Sources:".
-- `POST /api/v1/projects/{id}/vision/planning/pause` stops planning:
-  `planning` is `paused`, the plan is kept as it is, and nothing is built.
-  Planning turns and updates stop until planning starts again. `409
-  vision_not_planning` unless it is being planned.
-- `POST /api/v1/projects/{id}/vision/planning/finish` with `{"autopilot"}` is
-  Build it: the open questions become the plan's `guesses`, and `planning`
-  is `built`. With `autopilot`, the project is set to `builds` and launched,
-  as a new app is. `400 invalid_vision` while the build plan has no items.
+The vision carries what the project keeps: `"plans": [plan]` and
+`"research": [{"title", "findings", "sources", "added_at"}]`. A plan is
+`{"id", "title", "status": "not_started"|"built", "stale", "goal",
+"document", "document_path", "decisions", "open_questions", "stack",
+"items": [{"priority", "title", "description", "items"}], "uses",
+"slices", "written_at", "updated_at", "built_at"}`. `stale` is worked out
+as it is read: an unbuilt plan is stale when a work order merged after the
+plan was last written; it is a prompt to check the plan, and holds nothing
+back. `uses` names the research and files the plan drew on. `slices` are
+the IDs of the vision items a built plan became, and `document_path` where
+its document is committed (`docs/plans/<title>.md`). Research belongs to
+the project, not to a plan: findings are kept whenever the assistant's
+research finishes (the last 30, with the URLs after their "Sources:"),
+planned or not, and deleting a plan removes only the plan.
+
+- `GET /api/v1/projects/{id}/vision/plans` answers `{"plans", "research"}`,
+  also for a project that has no vision yet (`GET .../vision` answers
+  `404 vision_not_found` there, though plans and research are kept).
+- `POST /api/v1/projects/{id}/vision/plans` with `{"title", "goal",
+  "document", "items", "decisions", "open_questions", "stack", "uses"}`
+  writes a new plan and answers `201` with it. `400 invalid_vision` without
+  a document and items, for a stack without a known runtime preset, or past
+  20 unbuilt plans.
+- `PUT /api/v1/projects/{id}/vision/plans/{planID}` with the same body
+  revises it: an empty `title`, `goal` and `document`, no `items` and no
+  `stack` keep what the plan has; the lists replace those there are.
+  `404 plan_not_found`; `409 plan_built` once it is built, a built plan
+  being a record.
+- `DELETE /api/v1/projects/{id}/vision/plans/{planID}` deletes a plan that
+  is not built (`204`; `404 plan_not_found`, `409 plan_built`).
+- `POST /api/v1/projects/{id}/vision/plans/{planID}/build` with
+  `{"autopilot"}` is Build it, and answers the vision: the plan's items
+  become vision items in priorities after those the vision has, its
+  document is given its path, and the plan is `built`. The first plan of a
+  project whose vision has no items also gives the vision its goal and its
+  open questions as `guesses`; a plan's `stack` becomes the vision's. With
+  `autopilot`, the project is set to `builds` and launched, as a new app is.
+  `404 plan_not_found`; `409 plan_built`.
+- `POST /api/v1/projects/{id}/vision/begin` with `{"goal", "transcript",
+  "chat"}` begins a new project: its vision is written with `goal` as its
+  statement and no items (`400 invalid_vision` without a goal), and the
+  project's assistant is woken in `chat` (else its main chat) to plan it
+  with the user toward its first plan, titled "Initial plan". An optional
+  `transcript`, the chat the project grew from, is quoted to her. A project
+  that already has a vision is answered as is, and no one is woken.
 
 ## Project documents
 
-Files attached to a project (planning mode): specs, API docs, sample exports,
+Files attached to a project: specs, API docs, sample exports,
 at most 30 of at most 5 MB each. They are stored with the project in the
 coordinator, never committed, and copied into every managed checkout of its
 repository under `.commitarium/documents/` (ignored by git there) once the
@@ -3243,7 +3272,7 @@ The assistant's state lists them.
   empty or oversized file; `409 too_many_documents` past 30.
 - `GET /api/v1/projects/{id}/documents/{name}` answers `{"name", "preview",
   "truncated"}`: the document's first 64 KB when it is text, for the
-  planning workspace to show; `preview` is empty for any other file.
+  app to show; `preview` is empty for any other file.
   `404 document_not_found` for a missing one.
 - `DELETE /api/v1/projects/{id}/documents/{name}` removes one (`204`;
   `404 document_not_found`). Deleting the project removes them all.

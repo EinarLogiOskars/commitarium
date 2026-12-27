@@ -79,3 +79,15 @@ type SettingsOverrides struct {
 	// merges.
 	PreviewCheck bool
 }
+
+// LastMerged is when work last merged among items: the latest change to a
+// completed work order. Zero when none has merged.
+func LastMerged(items []Feature) time.Time {
+	var merged time.Time
+	for _, item := range items {
+		if item.State == StateCompleted && item.UpdatedAt.After(merged) {
+			merged = item.UpdatedAt
+		}
+	}
+	return merged
+}

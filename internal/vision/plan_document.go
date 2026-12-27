@@ -9,30 +9,26 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
 )
 
-// The written plan (PLAN_MODE_PLAN.md PM6): planning ends with a plan
-// document and its slices, each slice a vision item that one work order
-// builds in a commit. Commitarium writes the document into each slice's
-// checkout at its path (plan_checkout.go); the first slice's work order
-// commits it, and every slice ticks its own line there.
+// The written plan (PLAN_MODE_PLAN.md PM6): a plan is a document and its
+// slices, each slice a vision item, once the plan is built, that one work
+// order builds in a commit. Commitarium writes the document into each
+// slice's checkout at its path (plan_checkout.go); the first slice's work
+// order commits it, and every slice ticks its own line there.
 
 // documentPath is where a plan's document is committed: docs/plans/ and a
-// slug of its first heading, or of the goal without one; one an earlier
-// round's items already name gets a number.
-func documentPath(document string, plan featureartifact.VisionPlan) string {
-	title := plan.Statement
-	for _, line := range strings.Split(document, "\n") {
-		if heading, ok := strings.CutPrefix(strings.TrimSpace(line), "# "); ok && strings.TrimSpace(heading) != "" {
-			title = heading
-			break
-		}
-	}
+// slug of its title; one another plan or an earlier plan's items already
+// name gets a number.
+func documentPath(title string, current Vision) string {
 	slug := slugOf(title)
 	taken := map[string]bool{}
-	walkItems(plan.Priorities, func(item featureartifact.VisionItem) {
+	walkItems(current.Plan.Priorities, func(item featureartifact.VisionItem) {
 		if item.Document != "" {
 			taken[item.Document] = true
 		}
 	})
+	for _, plan := range current.Plans {
+		taken[plan.DocumentPath] = true
+	}
 	path := "docs/plans/" + slug + ".md"
 	for suffix := 2; taken[path]; suffix++ {
 		path = fmt.Sprintf("docs/plans/%s-%d.md", slug, suffix)
@@ -57,24 +53,6 @@ func slugOf(title string) string {
 		return "plan"
 	}
 	return slug
-}
-
-// stampDocument marks the plan's items that are not built as slices of the
-// document at path; built items keep what they had.
-func stampDocument(priorities []featureartifact.VisionPriority, path string) {
-	var walk func([]featureartifact.VisionItem)
-	walk = func(items []featureartifact.VisionItem) {
-		for index := range items {
-			if itemBuilt(items[index]) {
-				continue
-			}
-			items[index].Document = path
-			walk(items[index].Items)
-		}
-	}
-	for index := range priorities {
-		walk(priorities[index].Items)
-	}
 }
 
 func walkItems(priorities []featureartifact.VisionPriority, visit func(featureartifact.VisionItem)) {
@@ -127,8 +105,7 @@ func firstSlice(stored Vision, path string) string {
 }
 
 // PlanFile is the written plan a work order is a slice of: its path in the
-// repository and its current text, from the planning that wrote it or the
-// plan record that kept it. found is false for a work order that is not a
+// repository and its text, as the plan keeps it. found is false for a work order that is not a
 // slice of a written plan, or whose plan text is gone.
 func (service *Service) PlanFile(ctx context.Context, projectID, workOrderID string) (path, document string, found bool, err error) {
 	if workOrderID == "" {
@@ -155,11 +132,8 @@ func (service *Service) PlanFile(ctx context.Context, projectID, workOrderID str
 	return path, document, document != "", nil
 }
 
-// planDocument is the newest text of the written plan at path.
+// planDocument is the text of the written plan at path.
 func planDocument(stored Vision, path string) string {
-	if planning := stored.Planning; planning != nil && planning.DocumentPath == path && planning.Document != "" {
-		return planning.Document
-	}
 	for index := len(stored.Plans) - 1; index >= 0; index-- {
 		if record := stored.Plans[index]; record.DocumentPath == path && record.Document != "" {
 			return record.Document

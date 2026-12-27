@@ -71,7 +71,7 @@ func IsGroup(scope string) bool {
 func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 	switch action.Type {
 	case featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
-		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan,
+		featureartifact.AssistantUpdatePlan,
 		// Workspaces do not nest.
 		featureartifact.AssistantCreateWorkspace:
 		return false, false
@@ -947,6 +947,8 @@ func (service *Service) Action(ctx context.Context, scope, actionID string) (Act
 // Created names what an applied action created, so the app can open it.
 type Created struct {
 	WorkOrderID, ProjectID string
+	// PlanID is the plan an update_plan wrote.
+	PlanID string
 	// WorkspaceID is the workspace a create_workspace card created.
 	WorkspaceID string
 	// Helper is a helper the action started, whose questions and results
@@ -995,6 +997,17 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 		}
 		if created.WorkspaceID != "" {
 			action.WorkspaceID = created.WorkspaceID
+		}
+		if created.PlanID != "" {
+			// The plan has its ID once it is written: her offer to build it,
+			// in the same reply, could not name it yet.
+			action.PlanID = created.PlanID
+			for other := range stored.Actions {
+				if offer := &stored.Actions[other]; offer.Type == featureartifact.AssistantBuildPlan &&
+					offer.MessageID == action.MessageID && offer.PlanID == "" && offer.Status == ActionProposed {
+					offer.PlanID = created.PlanID
+				}
+			}
 		}
 		if status == ActionApplied && created.Helper != nil {
 			// Its questions and results come back to this chat.

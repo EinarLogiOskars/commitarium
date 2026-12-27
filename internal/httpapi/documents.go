@@ -21,7 +21,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 )
 
-// DocumentService keeps the files attached to a project (planning mode):
+// DocumentService keeps the files attached to a project:
 // specs, API docs, sample exports that the assistant, its helpers, and the
 // work orders' agents read in their checkouts.
 type DocumentService interface {
@@ -150,7 +150,7 @@ func (api *API) attachedMessage(w http.ResponseWriter, r *http.Request, owner, m
 const maxPreviewBytes = 64 * 1024
 
 // previewDocumentHandler answers the start of a text document, for the
-// planning workspace to show; a document that is not text has no preview.
+// app to show; a document that is not text has no preview.
 func (api *API) previewDocumentHandler(w http.ResponseWriter, r *http.Request) {
 	projectID, name := r.PathValue("id"), r.PathValue("name")
 	if !api.documentProject(w, r, projectID) {

@@ -41,10 +41,9 @@ type VisionSessions interface {
 // projectState is what the facts and the idle look read of a project.
 type projectState struct {
 	App bool
-	// Vision is nil while none is written; Writing while one is, and
-	// Planning while the user plans it with the assistant.
-	Vision            *featureartifact.VisionPlan
-	Writing, Planning bool
+	// Vision is nil while none is written; Writing while one is.
+	Vision  *featureartifact.VisionPlan
+	Writing bool
 	// StackReady when the stack is configured; SettingUp while the project's
 	// setup work order runs.
 	StackReady, SettingUp bool
@@ -281,10 +280,6 @@ func (watcher Watcher) projectState(ctx context.Context, current project.Project
 	state := projectState{App: current.App, Runs: map[string]execution.Run{}}
 	plan, err := watcher.Visions.Get(ctx, current.ID)
 	switch {
-	case err == nil && (plan.Planning.Open() || plan.Planning.Paused()):
-		// Being planned with the user, or paused: nothing is missing until
-		// they build it.
-		state.Planning = true
 	case err == nil:
 		state.Vision = &plan.Plan
 	case errors.Is(err, vision.ErrNotFound):
@@ -333,13 +328,12 @@ func (watcher Watcher) projectState(ctx context.Context, current project.Project
 // projectFacts lists what a project still lacks to run, as it is.
 func projectFacts(state projectState, stored record) []fact {
 	facts := make([]fact, 0)
-	if state.Planning {
-		return facts
-	}
 	if state.Vision == nil && !state.Writing {
 		facts = append(facts, fact{factVision, "The project has no vision yet."})
 	}
-	if !state.StackReady && !state.SettingUp && !stored.designing() && (state.Vision != nil || state.HasCode) {
+	// A vision without items, as a new project has until its first plan is
+	// built, has nothing to set a stack up for yet.
+	if !state.StackReady && !state.SettingUp && !stored.designing() && (hasVisionItems(state.Vision) || state.HasCode) {
 		text := "Its stack is not set up."
 		if state.Vision != nil && (state.Vision.Stack == nil || len(state.Vision.Stack.Presets) == 0) {
 			text = "Its stack is not set up, and the vision names no stack."
@@ -364,6 +358,12 @@ func projectFacts(state projectState, stored record) []fact {
 		}
 	}
 	return facts
+}
+
+func hasVisionItems(plan *featureartifact.VisionPlan) bool {
+	return plan != nil && slices.ContainsFunc(plan.Priorities, func(priority featureartifact.VisionPriority) bool {
+		return len(priority.Items) > 0
+	})
 }
 
 // openItems lists the vision's open items, in priority order: those without

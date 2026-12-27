@@ -319,7 +319,7 @@ func TestAProjectIsPlannedOnlyInDeveloperMode(t *testing.T) {
 		t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
 	}
 	if projects.receivedName != "Shop sync" || !strings.Contains(stub.notes["prj_shop"], "Shopify and Regla") ||
-		!strings.Contains(stub.woken["prj_shop"], "plan this project with the user") {
+		!strings.Contains(stub.woken["prj_shop"], "This is a new project") {
 		t.Fatalf("name=%q notes=%v woken=%v", projects.receivedName, stub.notes, stub.woken)
 	}
 	if !strings.Contains(stub.resolvedResult, "Plan it with Mayka") {

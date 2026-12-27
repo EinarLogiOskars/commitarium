@@ -9,8 +9,7 @@ import (
 
 func TestSchemaTextKeepsTheSchemaAndPutsTheMessageFirst(t *testing.T) {
 	for _, contract := range []OutputContract{
-		OutputContractAssistantTurn, OutputContractAssistantPlanningTurn,
-		OutputContractVisionPlan, OutputContractImplementationReview,
+		OutputContractAssistantTurn, OutputContractVisionPlan, OutputContractImplementationReview,
 	} {
 		text, err := OutputJSONSchemaText(contract)
 		if err != nil {

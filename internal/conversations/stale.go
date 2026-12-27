@@ -7,7 +7,6 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/featureartifact"
-	"github.com/EinarLogiOskars/commitarium/internal/vision"
 )
 
 // Stale cards: a proposed action whose work order already got where the
@@ -46,16 +45,37 @@ func StaleResult(action featureartifact.AssistantAction, state feature.State, bl
 }
 
 // AlreadyBuilt is the result of a Build it card whose plan was built
-// another way, from the plan page or another chat's card.
-const AlreadyBuilt = "Already built from the plan."
+// another way, from the plan page or another chat's card, and PlanGone of
+// one whose plan the user deleted.
+const (
+	AlreadyBuilt = "Already built from the plan."
+	PlanGone     = "That plan was deleted."
+)
+
+// PlanSettled says why a Build it card is no longer needed, or "" while it
+// is: plans says of each plan the project keeps whether it is built. A card
+// that names no plan yet is for the plan its own reply writes.
+func PlanSettled(action featureartifact.AssistantAction, plans map[string]bool) string {
+	if action.Type != featureartifact.AssistantBuildPlan || action.PlanID == "" || plans == nil {
+		return ""
+	}
+	built, kept := plans[action.PlanID]
+	switch {
+	case !kept:
+		return PlanGone
+	case built:
+		return AlreadyBuilt
+	}
+	return ""
+}
 
 // settleStale settles each proposed action that is no longer needed, and
 // reports whether it settled any. A queued start the user did themselves is
-// noted, since autopilot told the user it waited. planBuilt settles a Build
-// it card whose plan was already built. Only the actions mine accepts are
+// noted, since autopilot told the user it waited. plans settles a Build it
+// card whose plan was already built, or deleted (PlanSettled). Only the actions mine accepts are
 // settled: a workspace's chat holds actions on several projects.
 func (stored *record) settleStale(
-	mine func(Action) bool, titles map[string]string, states map[string]feature.State, blocked func(string) bool, canTell, planBuilt bool,
+	mine func(Action) bool, titles map[string]string, states map[string]feature.State, blocked func(string) bool, canTell bool, plans map[string]bool,
 	at time.Time,
 ) bool {
 	settled := false
@@ -64,9 +84,9 @@ func (stored *record) settleStale(
 		if !mine(*action) {
 			continue
 		}
-		if action.Status == ActionProposed && planBuilt && action.Type == featureartifact.AssistantBuildPlan {
+		if result := PlanSettled(action.AssistantAction, plans); action.Status == ActionProposed && result != "" {
 			action.LeftForUser, action.LeftReason = false, ""
-			action.Status, action.Settled, action.Result, action.UpdatedAt = ActionApplied, true, AlreadyBuilt, at
+			action.Status, action.Settled, action.Result, action.UpdatedAt = ActionApplied, true, result, at
 			settled = true
 			continue
 		}
@@ -137,14 +157,22 @@ func (service *Service) Settle(ctx context.Context, scope, actionID, result stri
 	return Conversation{}, ErrNotFound
 }
 
-// planBuilt reports whether the project's plan was built: Build it, from
-// any card or the plan page, already handed it to autopilot.
-func (service *Service) planBuilt(ctx context.Context, scope string) bool {
-	if service.config.Visions == nil {
-		return false
+// plansBuilt says of each plan the project keeps whether it is built; nil
+// where plans cannot be read.
+func (service *Service) plansBuilt(ctx context.Context, scope string) map[string]bool {
+	keeper, ok := service.config.Visions.(PlanKeeper)
+	if !ok || !inProject(scope) {
+		return nil
 	}
-	stored, err := service.config.Visions.Get(ctx, scope)
-	return err == nil && stored.Planning != nil && stored.Planning.Status == vision.PlanningBuilt
+	kept, err := keeper.Kept(ctx, scope)
+	if err != nil {
+		return nil
+	}
+	plans := map[string]bool{}
+	for _, plan := range kept.Plans {
+		plans[plan.ID] = plan.Built()
+	}
+	return plans
 }
 
 // settleIfStale settles an action that is no longer needed, as its work

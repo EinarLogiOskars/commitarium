@@ -170,8 +170,8 @@ func TestHerOwnChatActsInEveryProject(t *testing.T) {
 	}
 }
 
-// Her own chat carries what a workspace's does, but goals and plan mode
-// stay with a project, set_say always names one, and it makes workspaces.
+// Her own chat carries what a workspace's does, but goals and the writing
+// of plans stay with a project, set_say always names one, and it makes workspaces.
 func TestWhatHerOwnChatCarries(t *testing.T) {
 	service, _ := shopService(t)
 	ctx := t.Context()
@@ -180,7 +180,7 @@ func TestWhatHerOwnChatCarries(t *testing.T) {
 	}
 	for _, kind := range []featureartifact.AssistantActionType{
 		featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
-		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan,
+		featureartifact.AssistantUpdatePlan,
 	} {
 		action := on(kind, "prj_api")
 		if reason := service.checkProject(ctx, TopLevel, OwnChat, &action); !strings.Contains(reason, "is done in a project's own chat") {

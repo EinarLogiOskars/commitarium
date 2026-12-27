@@ -350,7 +350,7 @@ func priorityItems(plan featureartifact.VisionPlan, level int) []GoalItem {
 // in too, as its own chats' (ONE_MAYKA_PLAN.md, W2); each returned action
 // knows the scope of the chat that holds it.
 func (service *Service) autopilotActions(ctx context.Context, scope string) ([]Action, error) {
-	look := autopilotLook{scope: scope, builds: service.buildsEverything(ctx, scope), planBuilt: service.planBuilt(ctx, scope)}
+	look := autopilotLook{scope: scope, builds: service.buildsEverything(ctx, scope), plans: service.plansBuilt(ctx, scope)}
 	look.ours, look.titles, look.states = service.workOrders(ctx, scope)
 	chats, err := service.chatsOf(scope)
 	if err != nil {
@@ -440,9 +440,10 @@ func (service *Service) groupOf(ctx context.Context, scope string) string {
 // one chat's actions claim, close, or start counts for the next. A
 // project's look covers the actions its workspace's chats name it in.
 type autopilotLook struct {
-	scope            string
-	builds           bool
-	planBuilt        bool
+	scope  string
+	builds bool
+	// plans says of each plan the project keeps whether it is built.
+	plans            map[string]bool
 	ours             map[string]bool
 	titles           map[string]string
 	states           map[string]feature.State
@@ -471,7 +472,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 	// every mode.
 	settled := stored.settleStale(mine, titles, states, func(workOrderID string) bool {
 		return service.config.Blocked != nil && service.config.Blocked(ctx, workOrderID)
-	}, service.config.Blocked != nil, look.planBuilt, now)
+	}, service.config.Blocked != nil, look.plans, now)
 	takes := slices.ContainsFunc(stored.Actions, func(action Action) bool {
 		return mine(action) && taken(action) && action.Status == ActionProposed && !action.AutoTried
 	})
@@ -1147,13 +1148,13 @@ func (stored *record) addEvent(text string, at time.Time) {
 }
 
 // sentAtOnce reports whether an action is always taken, without a card: it
-// only talks to a helper, opens a plan or updates the one being written
-// (nothing is built from a plan until the user builds it), records her say,
-// or drops an item the user said to skip from their goal.
+// only talks to a helper, writes a plan (her own writing: nothing is built
+// from a plan until the user builds it), records her say, or drops an item
+// the user said to skip from their goal.
 func sentAtOnce(kind featureartifact.AssistantActionType) bool {
 	return kind == featureartifact.AssistantAnswerHelper || kind == featureartifact.AssistantResearch ||
 		kind == featureartifact.AssistantDelegate || kind == featureartifact.AssistantRevise ||
-		kind == featureartifact.AssistantStartPlanning || kind == featureartifact.AssistantUpdatePlan ||
+		kind == featureartifact.AssistantUpdatePlan ||
 		kind == featureartifact.AssistantSetSay ||
 		kind == featureartifact.AssistantDropGoalItem
 }

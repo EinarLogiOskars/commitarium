@@ -143,12 +143,9 @@ func TestALooseChatBecomesAProject(t *testing.T) {
 		moved.Messages[0].Text != "Could something read my bank's CSVs every night?" {
 		t.Fatalf("moved = %s", body)
 	}
-	// The project is planned in the chat that moved, and woken there.
-	if strings.Join(loose.visions.chats, ",") != moved.Chat {
-		t.Fatalf("planned in chats %v", loose.visions.chats)
-	}
+	// The project is planned in the chat that moved: she is woken there.
 	woken := loose.service.woken["prj_bank"]
-	if !strings.HasPrefix(woken, moved.Chat+": ") || !strings.Contains(woken, "plan this project with the user") || !strings.Contains(woken, "grew from the user's chat") ||
+	if !strings.HasPrefix(woken, moved.Chat+": ") || !strings.Contains(woken, "This is a new project") || !strings.Contains(woken, "grew from the user's chat") ||
 		!strings.Contains(woken, "user: Could something read my bank's CSVs every night?") ||
 		!strings.Contains(woken, "assistant: A bank importer is a real project.") {
 		t.Fatalf("the assistant was woken with %q", woken)
@@ -265,9 +262,6 @@ func TestApprovingPlanProjectFromALaterLooseChat(t *testing.T) {
 	}
 	if moved.Scope != "prj_bank" || moved.Chat != conversations.MainChat || !strings.Contains(moved.Notes, "Landsbankinn exports, nightly.") {
 		t.Fatalf("moved = %s", body)
-	}
-	if strings.Join(loose.visions.chats, ",") != moved.Chat {
-		t.Fatalf("planned in chats %v", loose.visions.chats)
 	}
 	if woken := loose.service.woken["prj_bank"]; !strings.HasPrefix(woken, moved.Chat+": ") {
 		t.Fatalf("the assistant was woken with %q", woken)
@@ -426,8 +420,8 @@ func TestAPlannedProjectThatDidNotStartStartsOnRetry(t *testing.T) {
 	if code != http.StatusOK || retried.Chat != moved.Chat || retried.Actions[0].StartFailed != "" {
 		t.Fatalf("retry: %d %s", code, body)
 	}
-	if strings.Join(loose.visions.chats, ",") != moved.Chat || loose.projects.calls != 1 {
-		t.Fatalf("planned in chats %v, projects created %d", loose.visions.chats, loose.projects.calls)
+	if len(loose.visions.goals) != 1 || loose.projects.calls != 1 {
+		t.Fatalf("goals %v, projects created %d", loose.visions.goals, loose.projects.calls)
 	}
 	if woken := loose.service.woken["prj_bank"]; !strings.Contains(woken, "user: Could something read my bank's CSVs every night?") {
 		t.Fatalf("the assistant was woken with %q", woken)

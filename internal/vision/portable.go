@@ -81,12 +81,17 @@ func (service *Service) Seed(ctx context.Context, projectID string, contents []b
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if current, err := service.read(projectID); err == nil {
-		return current, nil
-	} else if !errors.Is(err, ErrNotFound) {
+	current, err := service.record(projectID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Vision{}, err
 	}
-	return service.write(Vision{ProjectID: projectID, Plan: plan, Source: SourceRepository, Revision: 1})
+	if current.written() {
+		return current, nil
+	}
+	return service.write(Vision{
+		ProjectID: projectID, Plan: plan, Source: SourceRepository, Revision: 1,
+		Plans: current.Plans, Research: current.Research,
+	})
 }
 
 // seedFromRepository gives a project without a vision the one its repository
@@ -117,5 +122,9 @@ func (service *Service) seedFromRepository(ctx context.Context, projectID string
 		log.Printf("ignore %s for project %q: %v", PortableVisionPath, projectID, err)
 		return Vision{}, ErrNotFound
 	}
-	return service.write(Vision{ProjectID: projectID, Plan: plan, Source: SourceRepository, Revision: 1})
+	// The plans and research the project kept before it had a vision stay.
+	kept, _ := service.record(projectID)
+	return service.write(Vision{
+		ProjectID: projectID, Plan: plan, Source: SourceRepository, Revision: 1, Plans: kept.Plans, Research: kept.Research,
+	})
 }
