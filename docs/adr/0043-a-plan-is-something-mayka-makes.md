@@ -43,10 +43,14 @@ What stands:
   may say no; when the user asks for one she writes it, and where she
   genuinely lacks something she may first ask to talk it through. "No, go
   for it" gets the plan with her guesses as its open questions.
-- **Vision items only at Build it.** The same reply that writes a plan
-  offers `build_plan` for it, a card the user approves, by tap or by a
-  spoken yes on a call. Only then do the plan's slices become vision items,
-  in priorities after those of the vision that still have work to do
+- **Vision items only at Build it.** Building a plan is the user's word.
+  The same reply that writes a plan carries `build_plan` for it. When the
+  user's message said to build it ("plan it and build it", or "build it"
+  for a plan already written, typed or spoken), she marks it `asked` and it
+  is built at once, without a card. Otherwise it is a Build it card the
+  user approves, by tap or by a spoken yes on a call, and she never builds
+  a plan on her own idea, whatever her say. Only then do the plan's slices
+  become vision items, in priorities after those of the vision that still have work to do
   (priorities whose items are all delivered are used again), and the plan is
   marked built with those items recorded. A Build it card always names the
   one plan it builds: the plan its own reply wrote, or one named by ID. A

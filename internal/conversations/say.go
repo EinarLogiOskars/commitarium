@@ -138,7 +138,11 @@ func HardLimit(action Action, limits Limits) string {
 	case featureartifact.AssistantCreateApp, featureartifact.AssistantPlanProject:
 		return "a new app or project waits for your approval."
 	case featureartifact.AssistantBuildPlan:
-		return "building the plan waits for your approval."
+		// Building a plan is the user's word: said in the chat or aloud
+		// ("plan it and build it", "build it"), or given with the card.
+		if !action.Asked {
+			return "building the plan waits for your word."
+		}
 	case featureartifact.AssistantStartAutopilot:
 		// A goal is only ever the user's to hand her (ADR-041), from the
 		// Vision page or by approving this card.

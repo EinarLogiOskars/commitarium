@@ -1135,6 +1135,11 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 		// (HardLimit); shown as one from the start.
 		proposed.Take = false
 	}
+	if proposed.Type == featureartifact.AssistantBuildPlan {
+		// The user's word builds a plan: taken when their message said to
+		// build it, a Build it card otherwise (HardLimit).
+		proposed.Take = proposed.Asked
+	}
 	if stored.Scope == TopLevel && proposed.ProjectID == "" && (proposed.Type == featureartifact.AssistantSetSay ||
 		proposed.Type == featureartifact.AssistantDropGoalItem) {
 		// A say and a goal belong to a project; outside one

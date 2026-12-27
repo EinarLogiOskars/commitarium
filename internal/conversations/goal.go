@@ -580,6 +580,11 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 			// the user asked for at once); they stay as they are here.
 			continue
 		}
+		if action.Type == featureartifact.AssistantBuildPlan && action.PlanID == "" {
+			// Its plan is still being written by the same reply: it takes
+			// the plan's ID once that is done (dropUnboundOffers).
+			continue
+		}
 		// An active goal's actions on its items apply as if she took
 		// them; a goal item's work order closes only once its recovery
 		// ran out, and the duplicates it created close as its own.
