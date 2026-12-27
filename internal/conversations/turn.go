@@ -834,7 +834,7 @@ func (service *Service) handedOver(ctx context.Context, scope string) func(Actio
 			return at
 		}
 		var at *time.Time
-		if service.buildsEverything(ctx, where) {
+		if service.Driving(ctx, where) {
 			if shared, err := service.sharedOf(where); err == nil {
 				at = shared.BuildEverythingSince
 			}
@@ -1129,16 +1129,16 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 			return dropped
 		}
 	}
-	if proposed.Type == featureartifact.AssistantSetSay &&
-		proposed.Level == featureartifact.SayBuildEverything && !proposed.Asked {
-		// A raise the user did not plainly ask for is a card
-		// (HardLimit); shown as one from the start.
-		proposed.Take = false
-	}
-	if proposed.Type == featureartifact.AssistantBuildPlan {
-		// The user's word builds a plan: taken when their message said to
-		// build it, a Build it card otherwise (HardLimit).
+	if proposed.Type == featureartifact.AssistantBuildPlan || proposed.Type == featureartifact.AssistantStartAutopilot {
+		// The user's word hands her work, a plan to build or a part of the
+		// vision: taken when their message said so, a card otherwise
+		// (HardLimit).
 		proposed.Take = proposed.Asked
+	}
+	if !proposed.Asked {
+		// Finishing work by herself, merge included, is only ever handed
+		// to her (ADR-044).
+		proposed.Finish = false
 	}
 	if stored.Scope == TopLevel && proposed.ProjectID == "" && (proposed.Type == featureartifact.AssistantSetSay ||
 		proposed.Type == featureartifact.AssistantDropGoalItem) {

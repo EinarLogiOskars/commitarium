@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -168,11 +169,16 @@ func (watcher Watcher) restartVision(ctx context.Context, scope string, launch L
 	}
 }
 
-// startBuilding ends the launch: the project builds everything already
-// (create_app and Build it set its say so), so no goal starts (ADR-041);
-// Mayka hears of the merged setup as news, and the idle look tells her
-// what is open once nothing runs.
-func (watcher Watcher) startBuilding(_ context.Context, scope string) {
+// startBuilding ends the launch. A new app's whole vision is handed to
+// Mayka now (ADR-044); a project launched by Build it holds its plan's
+// items already. She hears of the merged setup as news, and the idle look
+// tells her what is open once nothing runs.
+func (watcher Watcher) startBuilding(ctx context.Context, scope string) {
+	if !watcher.Service.Driving(ctx, scope) {
+		if _, err := watcher.Service.StartGoal(ctx, scope, AllPriorities); err != nil && !errors.Is(err, ErrNothingLeft) {
+			log.Printf("hand %s its vision to build: %v", scope, err)
+		}
+	}
 	watcher.buildWith(scope, "The app is set up; Mayka builds its vision.")
 }
 

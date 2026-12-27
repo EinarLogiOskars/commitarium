@@ -450,7 +450,12 @@ type AssistantAction struct {
 	// applied right after her turn unless a hard limit stops it; false asks
 	// for it, as a card the user approves.
 	Take bool `json:"take,omitempty"`
-	// Level and Words, for set_say: the say's new level (ask_first or
+	// Finish, for create_work_order: the user handed her this work to
+	// finish without them, so it runs through and merges once its gates
+	// pass (ADR-044). Kept only with Asked, or for an item of the goal.
+	Finish bool `json:"finish,omitempty"`
+	// Words, for set_say: her say in her own words. Level is what cards
+	// from before ADR-044 carried, a level the say no longer has (ask_first or
 	// build_everything), and her words for the rest; empty keeps each.
 	Level string `json:"level,omitempty"`
 	Words string `json:"words,omitempty"`
@@ -996,8 +1001,9 @@ func (action AssistantAction) validate() error {
 			return fmt.Errorf("the plan's ID is too long")
 		}
 	case AssistantStartAutopilot:
-		if action.Priority < 0 || action.Priority > maxVisionPriority {
-			return fmt.Errorf("priority runs from 0 to %d", maxVisionPriority)
+		// -1 is the whole vision (conversations.AllPriorities).
+		if action.Priority < -1 || action.Priority > maxVisionPriority {
+			return fmt.Errorf("priority runs from 0 to %d, or -1 for the whole vision", maxVisionPriority)
 		}
 	case AssistantDropGoalItem:
 		if action.VisionItemID == "" {
@@ -1010,7 +1016,7 @@ func (action AssistantAction) validate() error {
 			return fmt.Errorf("level must be ask_first or build_everything")
 		}
 		if action.Level == "" && action.Words == "" {
-			return fmt.Errorf("set_say needs a level or words")
+			return fmt.Errorf("set_say needs words")
 		}
 		if len(action.Words) > MaxSayWordsBytes {
 			return fmt.Errorf("the say's words are too long")

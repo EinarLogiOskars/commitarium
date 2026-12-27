@@ -51,12 +51,10 @@ func (api *API) applyCreateApp(w http.ResponseWriter, r *http.Request, scope str
 		return "", "", false
 	}
 	base := "/api/v1/projects/" + url.PathEscape(created.ID)
-	// Setting it to build everything hands nothing over yet.
+	// The user asked the assistant to create it: its launch hands her the
+	// whole vision once it is written and the app is set up (ADR-044).
 	ctx = context.WithValue(ctx, ownSetup{}, true)
 	steps := []appStep{
-		// The user asked the assistant to create it, so the assistant builds
-		// everything (ADR-027).
-		{http.MethodPut, base + "/assistant-mode", "", map[string]project.AssistantMode{"assistant_mode": project.AssistantModeBuilds}},
 		{http.MethodPut, base + "/app", "", map[string]bool{"app": true}},
 	}
 	if groupID, err := api.newProjectGroup(ctx, scope); err != nil {

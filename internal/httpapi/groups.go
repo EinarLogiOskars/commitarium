@@ -26,13 +26,11 @@ type GroupService interface {
 	RenameGroup(ctx context.Context, id, name string) (group.Group, error)
 	DeleteGroup(ctx context.Context, id string) error
 	MoveProject(ctx context.Context, projectID, groupID string) error
-	SetAssistantMode(ctx context.Context, id string, mode project.AssistantMode) (group.Group, error)
 }
 
 type groupResponse struct {
-	ID            string                `json:"id"`
-	Name          string                `json:"name"`
-	AssistantMode project.AssistantMode `json:"assistant_mode"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 	// SayWords are Mayka's own words in the workspace's say, which its
 	// projects read beside their own.
 	SayWords  string    `json:"say_words,omitempty"`
@@ -55,13 +53,7 @@ func (api *API) groupResponse(stored group.Group) groupResponse {
 }
 
 func newGroupResponse(stored group.Group) groupResponse {
-	mode := stored.AssistantMode
-	if !mode.IsValid() {
-		mode = project.DefaultAssistantMode()
-	}
-	return groupResponse{
-		ID: stored.ID, Name: stored.Name, AssistantMode: mode, CreatedAt: stored.CreatedAt, UpdatedAt: stored.UpdatedAt,
-	}
+	return groupResponse{ID: stored.ID, Name: stored.Name, CreatedAt: stored.CreatedAt, UpdatedAt: stored.UpdatedAt}
 }
 
 type groupNameRequest struct {
@@ -178,17 +170,9 @@ func (api *API) moveProjectOutOfGroupHandler(w http.ResponseWriter, r *http.Requ
 	api.moveProject(w, r, "")
 }
 
-// moveProject moves a project in or out. A project that set its own level
-// keeps it; one that set none follows its new workspace's, and is handed to
-// Mayka when that is Build everything (raised), unless the move is part of
-// Commitarium creating it (ownSetup).
+// moveProject moves a project in or out.
 func (api *API) moveProject(w http.ResponseWriter, r *http.Request, groupID string) {
 	projectID := r.PathValue("id")
-	before, err := api.projects.GetByID(r.Context(), projectID)
-	if err != nil {
-		writeGroupError(w, err, "read project "+projectID)
-		return
-	}
 	if err := api.groups.MoveProject(r.Context(), projectID, groupID); err != nil {
 		writeGroupError(w, err, "move project "+projectID)
 		return
@@ -198,43 +182,29 @@ func (api *API) moveProject(w http.ResponseWriter, r *http.Request, groupID stri
 		writeGroupError(w, err, "read moved project "+projectID)
 		return
 	}
-	if !inOwnSetup(r.Context()) {
-		moved = api.raised(r.Context(), before, moved)
-	}
 	writeJSON(w, http.StatusOK, newProjectResponse(moved), "project")
 }
 
-// handOverMarker records when a workspace's say became Build everything.
-type handOverMarker interface {
-	MarkHandedOver(ctx context.Context, scope string) error
-}
-
-// groupSayRequest sets a workspace's say: its level, her words, or both.
+// groupSayRequest sets a workspace's say: her words.
 type groupSayRequest struct {
-	AssistantMode project.AssistantMode `json:"assistant_mode"`
-	Words         *string               `json:"words"`
+	Words *string `json:"words"`
 }
 
-// setGroupSayHandler sets the workspace's say from its settings: the level
-// its projects without their own follow, and her words, which they read
-// beside their own (W3). Raising the level hands every project that follows
-// it to Mayka, as raising a project's own does.
+// setGroupSayHandler sets the workspace's say from its settings: her words
+// on how the user likes her to work, which its projects read beside their
+// own (W3).
 func (api *API) setGroupSayHandler(w http.ResponseWriter, r *http.Request) {
 	request := groupSayRequest{}
 	if !decodeSingleJSON(w, r, &request) {
 		return
 	}
-	if request.AssistantMode == "" && request.Words == nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "assistant_mode or words is required")
+	if request.Words == nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "words is required")
 		return
 	}
-	if request.AssistantMode != "" && !request.AssistantMode.IsValid() {
-		writeError(w, http.StatusBadRequest, "invalid_assistant_mode", "assistant_mode must be builds or assists")
-		return
-	}
-	stored, err := api.setGroupSay(r.Context(), r.PathValue("id"), request.AssistantMode, request.Words)
+	stored, err := api.setGroupSay(r.Context(), r.PathValue("id"), request.Words)
 	if err != nil {
-		if errors.Is(err, errAssistantModeUnavailable) {
+		if errors.Is(err, errSayUnavailable) {
 			writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "the workspace's say cannot be kept")
 			return
 		}
@@ -248,9 +218,12 @@ func (api *API) setGroupSayHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, api.groupResponse(stored), "workspace")
 }
 
-// setGroupSay sets a workspace's level (unless mode is empty) and her words
-// (unless nil), from its settings or her set_say in its chat.
-func (api *API) setGroupSay(ctx context.Context, groupID string, mode project.AssistantMode, words *string) (group.Group, error) {
+// errSayUnavailable is a say with nowhere to be kept.
+var errSayUnavailable = errors.New("how Mayka works here cannot be changed")
+
+// setGroupSay sets her words in a workspace's say, from its settings or her
+// set_say in its chat.
+func (api *API) setGroupSay(ctx context.Context, groupID string, words *string) (group.Group, error) {
 	stored, err := api.groups.GetGroup(ctx, groupID)
 	if err != nil {
 		return group.Group{}, err
@@ -258,39 +231,11 @@ func (api *API) setGroupSay(ctx context.Context, groupID string, mode project.As
 	if words != nil {
 		keeper, ok := api.conversations.(sayKeeper)
 		if !ok {
-			return group.Group{}, errAssistantModeUnavailable
+			return group.Group{}, errSayUnavailable
 		}
 		if err := keeper.SetSay(ctx, groupID, *words); err != nil {
 			return group.Group{}, err
 		}
 	}
-	if mode == "" || mode == stored.AssistantMode {
-		return stored, nil
-	}
-	// The projects that follow it, as they were, to tell which it raises.
-	projects, err := api.projects.List(ctx)
-	if err != nil {
-		return group.Group{}, err
-	}
-	updated, err := api.groups.SetAssistantMode(ctx, groupID, mode)
-	if err != nil {
-		return group.Group{}, err
-	}
-	if marker, ok := api.conversations.(handOverMarker); ok && mode == project.AssistantModeBuilds {
-		// Cards dismissed in its chats before no longer stand.
-		if err := marker.MarkHandedOver(ctx, groupID); err != nil {
-			log.Printf("mark workspace %s handed over: %v", groupID, err)
-		}
-	}
-	for _, member := range projects {
-		if member.GroupID != groupID || !member.FollowsGroup() {
-			continue
-		}
-		before := member
-		before.GroupAssistantMode = stored.AssistantMode
-		after := member
-		after.GroupAssistantMode = updated.AssistantMode
-		api.raised(ctx, before, after)
-	}
-	return updated, nil
+	return stored, nil
 }

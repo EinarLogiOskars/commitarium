@@ -93,12 +93,13 @@ func (watcher Watcher) Facts(ctx context.Context, scope string) []string {
 	return texts
 }
 
-// idleLook wakes a project's assistant once when, under Build everything,
-// nothing runs or waits on the user and the vision still has open items.
+// idleLook wakes a project's assistant once when work the user handed her
+// is not finished (a goal is on), nothing runs or waits on the user, and
+// the goal still has open items.
 func (watcher Watcher) idleLook(ctx context.Context, scope string) {
 	service := watcher.Service
 	current, err := service.config.Projects.GetByID(ctx, scope)
-	if err != nil || !current.BuildsEverything() || watcher.Visions == nil || watcher.Toolchains == nil {
+	if err != nil || !service.Driving(ctx, scope) || watcher.Visions == nil || watcher.Toolchains == nil {
 		return
 	}
 	stored, err := service.readProject(ctx, scope)
@@ -118,7 +119,11 @@ func (watcher Watcher) idleLook(ctx context.Context, scope string) {
 	if state.Vision == nil || state.active() {
 		return
 	}
-	open := openItems(*state.Vision, state.Features, stored.Goal.dropped())
+	// Only what was handed to her: the rest of the vision waits for the
+	// user's word.
+	open := slices.DeleteFunc(openItems(*state.Vision, state.Features, stored.Goal.dropped()), func(item GoalItem) bool {
+		return !slices.ContainsFunc(stored.Goal.Items, func(held GoalItem) bool { return held.ID == item.ID })
+	})
 	if len(open) == 0 {
 		return
 	}

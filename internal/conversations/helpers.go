@@ -315,7 +315,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 				service.noteResearch(ctx, helper.projectOr(scope), helper.Title, state.Text)
 				continue
 			}
-			stored.propose(*helper, state.Text, service.buildsEverything(ctx, helper.projectOr(scope)), now)
+			stored.propose(*helper, state.Text, service.Driving(ctx, helper.projectOr(scope)), now)
 		case HelperFinished:
 			helper.Done = true
 		case HelperFailed:

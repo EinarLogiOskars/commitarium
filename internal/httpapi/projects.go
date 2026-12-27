@@ -40,12 +40,6 @@ type projectResponse struct {
 	App            bool                   `json:"app"`
 	// Imported: the project arrived with code already written.
 	Imported bool `json:"imported,omitempty"`
-	// AssistantMode is the level of Mayka's say that holds in the project:
-	// its own, or its workspace's when it set none (W3). OwnAssistantMode is
-	// its own, null when it follows its workspace ("Same as workspace") or,
-	// outside one, Ask first.
-	AssistantMode    project.AssistantMode  `json:"assistant_mode"`
-	OwnAssistantMode *project.AssistantMode `json:"own_assistant_mode"`
 	// GroupID is the workspace the project belongs to; absent in none.
 	GroupID           string                     `json:"group_id,omitempty"`
 	DialogueLimits    dialogueLimitsResponse     `json:"dialogue_limits"`
@@ -497,160 +491,6 @@ func (api *API) updateProjectAppHandler(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, newProjectResponse(updated), "project")
 }
 
-type assistantModeRequest struct {
-	AssistantMode json.RawMessage `json:"assistant_mode"`
-}
-
-// assistantModeInherit, or null, clears a project's own level: "Same as
-// workspace" (W3).
-const assistantModeInherit = "inherit"
-
-// updateProjectAssistantModeHandler sets the level of Mayka's say in a
-// project: Build everything (builds) or Ask first (assists) (ADR-041), or
-// clears it (null or "inherit"), so it follows its workspace's, which
-// outside a workspace is Ask first. The path and field keep ADR-027's name.
-func (api *API) updateProjectAssistantModeHandler(w http.ResponseWriter, r *http.Request) {
-	body := assistantModeRequest{}
-	if !decodeSingleJSON(w, r, &body) {
-		return
-	}
-	var request struct{ AssistantMode project.AssistantMode }
-	switch raw := strings.TrimSpace(string(body.AssistantMode)); raw {
-	case "":
-		writeError(w, http.StatusBadRequest, "invalid_assistant_mode", "assistant_mode is required: builds, assists, or null to follow the workspace")
-		return
-	case "null", `"` + assistantModeInherit + `"`:
-		request.AssistantMode = project.AssistantModeUnset
-	default:
-		if json.Unmarshal(body.AssistantMode, &request.AssistantMode) != nil || !request.AssistantMode.IsValid() {
-			writeError(w, http.StatusBadRequest, "invalid_assistant_mode", "assistant_mode must be builds, assists, or null to follow the workspace")
-			return
-		}
-	}
-	if _, ok := api.projects.(ProjectAssistantModeService); !ok {
-		writeError(w, http.StatusServiceUnavailable, "assistant_mode_unavailable", "how much Mayka does here cannot be changed")
-		return
-	}
-	updated, err := api.setAssistantMode(r.Context(), r.PathValue("id"), request.AssistantMode)
-	if err != nil {
-		switch {
-		case errors.Is(err, project.ErrNotFound):
-			writeError(w, http.StatusNotFound, "project_not_found", "project not found")
-		case errors.Is(err, project.ErrInvalidAssistantMode):
-			writeError(w, http.StatusBadRequest, "invalid_assistant_mode", "assistant_mode must be builds, assists, or null to follow the workspace")
-		default:
-			log.Printf("update project assistant mode %q: %v", r.PathValue("id"), err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		}
-		return
-	}
-	writeJSON(w, http.StatusOK, newProjectResponse(updated), "project")
-}
-
-// setAssistantMode sets a project's assistant mode, the level of Mayka's say
-// (ADR-041), from the Project settings switcher or her set_say, or clears it
-// (AssistantModeUnset) so it follows its workspace's. When the level that
-// holds rises to Build everything, the project is handed to her (raised).
-func (api *API) setAssistantMode(ctx context.Context, projectID string, mode project.AssistantMode) (project.Project, error) {
-	settings, ok := api.projects.(ProjectAssistantModeService)
-	if !ok {
-		return project.Project{}, errAssistantModeUnavailable
-	}
-	before, err := api.projects.GetByID(ctx, projectID)
-	if err != nil && !errors.Is(err, project.ErrNotFound) {
-		log.Printf("read project %q before its assistant mode: %v", projectID, err)
-	}
-	updated, err := settings.UpdateAssistantMode(ctx, projectID, mode)
-	if err == nil {
-		updated = api.raised(ctx, before, updated)
-	}
-	return updated, err
-}
-
-// raised follows a change of the level of Mayka's say that holds in a
-// project, however it changed: its own level, its workspace's, or a move
-// into another workspace.
-//
-// When it rose to Build everything, the project is handed to her. Building
-// everything runs on its own: runs go through to the merge gate and merge
-// once every gate passes, as a new app's do, so no phase or merge waits on a
-// user who handed the project over; and she takes it from here at once.
-// That holds for the work already under way too: what waits for its merge
-// to be approved merges now.
-//
-// When it fell back to Ask first, merges are the user's again, for what is
-// under way as for what starts after.
-func (api *API) raised(ctx context.Context, before, updated project.Project) project.Project {
-	if before.BuildsEverything() && !updated.BuildsEverything() {
-		if _, err := api.projects.UpdateMergePolicy(ctx, updated.ID, project.MergePolicyRequireUserApproval); err == nil {
-			updated.MergePolicy = project.MergePolicyRequireUserApproval
-		} else {
-			log.Printf("have merges of project %q wait for the user: %v", updated.ID, err)
-		}
-		api.openWorkMerges(ctx, updated.ID, project.MergePolicyRequireUserApproval)
-		return updated
-	}
-	if !updated.BuildsEverything() || before.BuildsEverything() {
-		return updated
-	}
-	if _, autoErr := api.projects.UpdateAutonomyPolicy(ctx, updated.ID, project.AutonomyPolicyRunToCompletion); autoErr == nil {
-		updated.AutonomyPolicy = project.AutonomyPolicyRunToCompletion
-	} else {
-		log.Printf("run project %q to completion: %v", updated.ID, autoErr)
-	}
-	if _, autoErr := api.projects.UpdateMergePolicy(ctx, updated.ID, project.MergePolicyAutoAfterGates); autoErr == nil {
-		updated.MergePolicy = project.MergePolicyAutoAfterGates
-		api.openWorkMerges(ctx, updated.ID, project.MergePolicyAutoAfterGates)
-	} else {
-		log.Printf("merge project %q after its gates: %v", updated.ID, autoErr)
-	}
-	api.handOverToAssistant(ctx, updated.ID)
-	return updated
-}
-
-// openWorkMerges gives a project's work already under way the merge policy
-// the project now has, and, when that merges by itself, merges what waits
-// for approval now, one after another in the background, as the user's
-// Merge would: what cannot merge yet (a check still runs) merges by itself
-// once it can.
-func (api *API) openWorkMerges(ctx context.Context, projectID string, policy project.MergePolicy) {
-	store, ok := api.execution.(interface {
-		SetOpenMergePolicy(context.Context, string, project.MergePolicy) ([]string, error)
-	})
-	if !ok {
-		return
-	}
-	waiting, err := store.SetOpenMergePolicy(ctx, projectID, policy)
-	if err != nil {
-		log.Printf("set the merge policy of project %q's open work: %v", projectID, err)
-		return
-	}
-	if policy != project.MergePolicyAutoAfterGates || len(waiting) == 0 || api.realWorkflow == nil {
-		return
-	}
-	background := context.WithoutCancel(ctx)
-	go func() {
-		for _, runID := range waiting {
-			_, waits, err := api.mergeRun(background, runID, runID+":merge-on-build-everything")
-			if err == nil || waits != "" {
-				// Merged, being brought up to date, or waiting on its
-				// validation, after which it merges by itself.
-				continue
-			}
-			// It cannot merge as it is: the workflow's own automatic merge
-			// notes why as a blocker, which Mayka is woken to recover.
-			if merger, ok := api.realWorkflow.(validatedMerger); ok {
-				err = merger.MergeAfterValidation(background, runID)
-			}
-			if err != nil {
-				log.Printf("merge run %q now that its project builds everything: %v", runID, err)
-			}
-		}
-	}()
-}
-
-var errAssistantModeUnavailable = errors.New("how much Mayka does here cannot be changed")
-
 func (api *API) updateProjectAutonomyPolicyHandler(w http.ResponseWriter, r *http.Request) {
 	request := autonomyPolicyRequest{}
 	decoder := json.NewDecoder(r.Body)
@@ -975,7 +815,6 @@ func newProjectResponse(storedProject project.Project) projectResponse {
 		AutonomyPolicy: storedProject.AutonomyPolicy,
 		App:            storedProject.App,
 		Imported:       storedProject.Imported,
-		AssistantMode:  storedProject.Assistant(),
 		GroupID:        storedProject.GroupID,
 		DialogueLimits: dialogueLimitsResponse{
 			PlanningRounds:             storedProject.DialogueLimits.PlanningRounds,
@@ -987,9 +826,6 @@ func newProjectResponse(storedProject project.Project) projectResponse {
 		},
 		RepositoryStatus: "needs_setup",
 		CreatedAt:        storedProject.CreatedAt,
-	}
-	if own := storedProject.AssistantMode; own.IsValid() {
-		response.OwnAssistantMode = &own
 	}
 	if storedProject.ForgejoRepository != nil {
 		response.RepositoryStatus = "ready"

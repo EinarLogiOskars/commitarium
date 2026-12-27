@@ -375,19 +375,24 @@ type approveActionRequest struct {
 	ReviewerModel string `json:"reviewer_model,omitempty"`
 }
 
-// buildsEverything reports whether the level of Mayka's say that holds where
-// an action acts is Build everything: a project's (its own or its
-// workspace's), or a workspace's own, for her set_say there.
-func (api *API) buildsEverything(ctx context.Context, target string) bool {
-	if conversations.IsGroup(target) {
-		if api.groups == nil {
-			return false
-		}
-		stored, err := api.groups.GetGroup(ctx, target)
-		return err == nil && stored.AssistantMode == project.AssistantModeBuilds
+// handed reports whether the work order an action acts on is Mayka's to
+// finish, merge included (ADR-044): it merges by itself once its gates
+// pass, as work made for a goal's item or on the user's word does, or the
+// user handed it to her with the goal.
+func (api *API) handed(ctx context.Context, target string, action conversations.Action) bool {
+	if action.WorkOrderID == "" || action.Type == featureartifact.AssistantCreateWorkOrder || api.features == nil ||
+		conversations.IsGroup(target) {
+		return false
 	}
-	owner, err := api.projects.GetByID(ctx, target)
-	return err == nil && owner.BuildsEverything()
+	stored, err := api.features.GetByID(ctx, target, action.WorkOrderID)
+	if err != nil {
+		return false
+	}
+	if stored.MergePolicy == project.MergePolicyAutoAfterGates {
+		return true
+	}
+	conversation, err := api.conversations.Get(ctx, target)
+	return err == nil && conversation.Goal.Hands(stored.ID)
 }
 
 // approveConversationActionHandler runs one action the assistant proposed,
@@ -546,7 +551,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// (ADR-041).
 	if approvedByAutopilot(r.Context()) {
 		if reason := conversations.HardLimit(action, conversations.Limits{
-			Builds: api.buildsEverything(r.Context(), target), Theirs: theirs, Premium: premium,
+			Handed: api.handed(r.Context(), target, action), Theirs: theirs, Premium: premium,
 		}); reason != "" {
 			writeError(w, http.StatusConflict, "left_for_user", "it waits for the user's approval: "+reason)
 			return
@@ -697,7 +702,10 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			writeConversationError(w, err)
 			return
 		}
-		result, ok = fmt.Sprintf("Autopilot is on: finish P%d.", action.Priority), true
+		result, ok = fmt.Sprintf("Mayka builds P%d.", action.Priority), true
+		if action.Priority == conversations.AllPriorities {
+			result = "Mayka builds the rest of the vision."
+		}
 	default:
 		writeError(w, http.StatusBadRequest, "unknown_action", "the action is not one Commitarium can run")
 		return
@@ -899,6 +907,12 @@ func (api *API) applyCreateWorkOrder(
 	description = documents.WithAttached(description, api.attachedDocuments(ctx, projectID, action.Attachments))
 	// The assistant's work order is its own to drive (ADR-027).
 	overrides.CreatedBy = feature.CreatedByAssistant
+	if api.finishes(ctx, projectID, action) {
+		// Handed to her to finish: it runs through and merges once its
+		// gates pass, with no step waiting on the user (ADR-044).
+		merge, autonomy := project.MergePolicyAutoAfterGates, project.AutonomyPolicyRunToCompletion
+		overrides.MergePolicy, overrides.AutonomyPolicy = &merge, &autonomy
+	}
 	created, err := api.features.Create(ctx, projectID, action.Title, description, overrides)
 	if err != nil {
 		log.Printf("create the assistant's work order %q: %v", action.Title, err)
@@ -921,6 +935,22 @@ func (api *API) applyCreateWorkOrder(
 		return "", "", false
 	}
 	return "Created and started the work order “" + created.Title + "” (" + created.ID + ").", created.ID, true
+}
+
+// finishes reports whether a new work order of the assistant's is hers to
+// finish without the user: they said so when they asked for it (Finish,
+// which only an asked action keeps), or it is for an item of the goal they
+// handed her. Work she thought of herself keeps the project's own policies,
+// so its merge waits for the user's word.
+func (api *API) finishes(ctx context.Context, projectID string, action conversations.Action) bool {
+	if action.Finish && action.Asked {
+		return true
+	}
+	if action.VisionItemID == "" {
+		return false
+	}
+	conversation, err := api.conversations.Get(ctx, projectID)
+	return err == nil && conversation.Goal.Holds(action.VisionItemID)
 }
 
 // itemToLink is the vision item a new work order of the assistant's takes
