@@ -82,7 +82,7 @@ describe("priorityProgress", () => {
     ],
   };
 
-  it("counts top-level items per priority, in order, leaving empty ones out", () => {
+  it("counts slices per priority, in order, leaving empty ones out", () => {
     const features = [
       order("fea_a", { state: "implementing" }),
       order("fea_g1", { state: "completed" }),
@@ -90,14 +90,14 @@ describe("priorityProgress", () => {
       order("fea_c", { state: "completed" }),
     ];
     expect(priorityProgress(plan, features)).toEqual([
-      { level: 0, done: 2, total: 2 },
+      { level: 0, done: 3, total: 3 },
       { level: 1, done: 1, total: 2 },
     ]);
   });
 
-  it("counts a group as done only when every item under it is", () => {
+  it("counts each finished slice of a group that is not done yet", () => {
     const features = [order("fea_g1", { state: "completed" }), order("fea_g2")];
-    expect(priorityProgress(plan, features)[0]).toEqual({ level: 0, done: 0, total: 2 });
+    expect(priorityProgress(plan, features)[0]).toEqual({ level: 0, done: 1, total: 3 });
   });
 });
 

@@ -27,18 +27,29 @@ export interface PriorityProgress {
   total: number;
 }
 
-/** How far each priority (P0, P1, …) is, by its top-level items. Empty
- * priorities are left out. */
+/** The slices under items: the items with nothing under them, each a
+ * work order's worth. An item without sub-items is its own one slice. */
+function slices(items: VisionItem[]): VisionItem[] {
+  return items.flatMap((item) => (item.items?.length ? slices(item.items) : [item]));
+}
+
+/** How far each priority (P0, P1, …) is, by its slices rather than its
+ * top-level items, so the count moves with each work order that merges: a
+ * feature of five slices is five steps, not one. Empty priorities are left
+ * out. */
 export function priorityProgress(plan: VisionPlan, features: Feature[]): PriorityProgress[] {
   const byId = new Map(features.map((f) => [f.id, f]));
   return [...plan.priorities]
     .filter((p) => p.items.length > 0)
     .sort((a, b) => a.level - b.level)
-    .map((p) => ({
-      level: p.level,
-      done: p.items.filter((item) => itemDone(item, byId)).length,
-      total: p.items.length,
-    }));
+    .map((p) => {
+      const all = slices(p.items);
+      return {
+        level: p.level,
+        done: all.filter((item) => itemDone(item, byId)).length,
+        total: all.length,
+      };
+    });
 }
 
 export type WorkTone = "running" | "waiting" | "you";
