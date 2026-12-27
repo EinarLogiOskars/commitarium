@@ -2,6 +2,8 @@ import { request } from "./client";
 import type {
   DesignBrief,
   Feature,
+  KeptPlans,
+  PlanRecord,
   ProjectToolchain,
   Vision,
   VisionMode,
@@ -79,50 +81,45 @@ export const setUpProject = (
     body: { presets, frameworks },
   });
 
-/** How planning starts: idea is what the user wants to plan, when they came
- * with one; withMessage says their message with it is sent right after.
- * Without either, the assistant opens by asking what to plan. */
-export interface PlanningStart {
-  idea?: string;
-  withMessage?: boolean;
-}
+const list = <T>(value: T[] | null | undefined): T[] => value ?? [];
 
-/** Plan the project's vision with the assistant, from goal when it has none
- * yet, or resume paused planning; its assistant is woken to plan it with the
- * user. With chat, planning belongs to that chat, and moves there from
- * another (ADR-039). */
-export const startPlanning = (
-  id: string,
-  goal: string,
-  chat?: string,
-  start: PlanningStart = {},
-): Promise<Vision> =>
-  request(`${visionPath(id)}/planning`, {
+/** A plan as the coordinator answers it, its lists never null (a plan kept
+ * from before plans had slices of their own has none). */
+const kept = (plan: PlanRecord): PlanRecord => ({
+  ...plan,
+  status: plan.status === "not_started" ? "not_started" : "built",
+  stale: !!plan.stale,
+  decisions: list(plan.decisions),
+  open_questions: list(plan.open_questions),
+  items: list(plan.items),
+  uses: list(plan.uses),
+  slices: list(plan.slices),
+});
+
+/** The plans and research the project keeps, also before it has a vision. */
+export const listPlans = (id: string): Promise<KeptPlans> =>
+  request<KeptPlans>(`${visionPath(id)}/plans`).then((answer) => ({
+    plans: list(answer.plans).map(kept),
+    research: list(answer.research).map((note) => ({ ...note, sources: list(note.sources) })),
+  }));
+
+/** Build it: the plan's slices become vision items. With autopilot, Mayka
+ * sets the project up and builds them; otherwise the user does. */
+export const buildPlan = (id: string, planId: string, autopilot: boolean): Promise<Vision> =>
+  request(`${visionPath(id)}/plans/${encodeURIComponent(planId)}/build`, {
     method: "POST",
-    body: {
-      goal,
-      ...(chat ? { chat } : {}),
-      ...(start.idea ? { idea: start.idea } : {}),
-      ...(start.withMessage ? { with_message: true } : {}),
-    },
+    body: { autopilot },
   });
 
-/** Stop planning: the plan is kept as it is and nothing is built; starting
- * planning again resumes it. */
-export const pausePlanning = (id: string): Promise<Vision> =>
-  request(`${visionPath(id)}/planning/pause`, { method: "POST" });
+/** Delete a plan that is not built. Only the plan goes: the research and
+ * files it used are the project's. */
+export const deletePlan = (id: string, planId: string): Promise<void> =>
+  request(`${visionPath(id)}/plans/${encodeURIComponent(planId)}`, { method: "DELETE" });
 
-/** Switch plan mode off without keeping the plan: the session's draft,
- * notes, and unbuilt plan changes are dropped and the vision is put back as
- * it was before it, built work kept. vision is null when the session had
- * created it. */
-export const discardPlanning = (id: string): Promise<{ vision: Vision | null; removed: boolean }> =>
-  request(`${visionPath(id)}/planning/discard`, { method: "POST" });
-
-/** Build it: the vision is the plan as it stands. With autopilot, the
- * assistant sets the project up and builds it; otherwise the user does. */
-export const finishPlanning = (id: string, autopilot: boolean): Promise<Vision> =>
-  request(`${visionPath(id)}/planning/finish`, { method: "POST", body: { autopilot } });
+/** Begin a new project: goal becomes its vision's statement, and Mayka is
+ * woken in its chat to plan it with the user toward its first plan. */
+export const beginVision = (id: string, goal: string): Promise<Vision> =>
+  request(`${visionPath(id)}/begin`, { method: "POST", body: { goal } });
 
 /** Add a top-level item to a priority of the vision, optionally linking a
  * work order done outside the plan. */

@@ -172,26 +172,20 @@ func TestAnAutopilotCardSettlesOnceAutopilotTookItOn(t *testing.T) {
 	}
 }
 
-type planningStub struct{ status vision.PlanningStatus }
-
-func (stub *planningStub) Get(context.Context, string) (vision.Vision, error) {
-	return vision.Vision{Planning: &vision.Planning{Status: stub.status}}, nil
-}
-
-// A Build it card waits while the plan is being made, and settles once the
+// A Build it card waits while its plan is not built, and settles once the
 // plan was built some other way, such as from the plan page.
 func TestABuildItCardSettlesOnceThePlanIsBuilt(t *testing.T) {
 	service, _ := newTestService(t)
 	service.config.Projects = gapProjects{mode: project.AssistantModeAssists}
 	service.config.Features = &featuresStub{}
-	planning := &planningStub{status: vision.PlanningOpen}
-	service.config.Visions = planning
+	visions := &keptVision{plans: []vision.PlanRecord{{ID: "plan-a1", Status: vision.PlanNotStarted}}}
+	service.config.Visions = visions
 	stored, err := service.read("prj_test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stored.Actions = append(stored.Actions, Action{ID: "act_build", Status: ActionProposed,
-		AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantBuildPlan, Title: "Build it"}})
+		AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantBuildPlan, Title: "Build it", PlanID: "plan-a1"}})
 	if err := service.write(stored); err != nil {
 		t.Fatal(err)
 	}
@@ -210,9 +204,9 @@ func TestABuildItCardSettlesOnceThePlanIsBuilt(t *testing.T) {
 		return Action{}
 	}
 	if action := build(); action.Status != ActionProposed {
-		t.Fatalf("while planning, the card = %s %q, want it waiting", action.Status, action.Result)
+		t.Fatalf("before building, the card = %s %q, want it waiting", action.Status, action.Result)
 	}
-	planning.status = vision.PlanningBuilt
+	visions.plans[0].Status = vision.PlanBuilt
 	if action := build(); action.Status != ActionApplied || !action.Settled || action.Result != AlreadyBuilt {
 		t.Fatalf("after building, the card = %s settled=%v %q, want settled %q",
 			action.Status, action.Settled, action.Result, AlreadyBuilt)

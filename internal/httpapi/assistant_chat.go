@@ -563,7 +563,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	// The work order the action touched, for the app to open; a new one's ID
 	// is known only once it exists.
 	workOrderID := action.WorkOrderID
-	projectID, workspaceID := "", ""
+	projectID, workspaceID, planID := "", "", ""
 	// A helper the action started, whose questions and results come back to
 	// the assistant (ADR-035).
 	var helper *conversations.Helper
@@ -646,22 +646,25 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	case featureartifact.AssistantRevise:
 		result, ok = api.applyRevise(w, r, scope, action)
 	case featureartifact.AssistantUpdatePlan:
-		result, ok = api.applyUpdatePlan(w, r, scope, action)
+		result, planID, ok = api.applyUpdatePlan(w, r, target, action)
 	case featureartifact.AssistantBuildPlan:
-		if api.planBuilt(r.Context(), target) {
-			// Built from the plan page or another chat's card first: the
-			// card settles rather than fail.
-			conversation, err := api.conversations.Settle(r.Context(), scope, actionID, conversations.AlreadyBuilt)
-			if err != nil {
-				writeConversationError(w, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, conversation, "assistant conversation")
+		plan, settled, err := api.planToBuild(r.Context(), target, action)
+		if err != nil {
+			writeError(w, http.StatusConflict, "plan_not_built", "the plan could not be built: "+err.Error())
 			return
 		}
-		result, ok = api.applyBuildPlan(w, r, target)
+		if settled != "" {
+			// Built from the plan page or another chat's card first, or
+			// deleted: the card settles rather than fail.
+			api.settleCard(w, r, scope, actionID, settled)
+			return
+		}
+		result, ok = api.applyBuildPlan(w, r, target, plan)
 	case featureartifact.AssistantStartPlanning:
-		result, ok = api.applyStartPlanning(w, r, scope, action)
+		// A card from when a plan was opened in a chat: there is nothing
+		// to open any more.
+		api.settleCard(w, r, scope, actionID, "Plans are no longer opened: ask Mayka for a plan and she writes it.")
+		return
 	case featureartifact.AssistantSetSay:
 		result, ok = api.applySetSay(w, r, target, action)
 	case featureartifact.AssistantDropGoalItem:
@@ -713,7 +716,7 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 		result += " The user chose " + strings.Join(chosen, " and ") + "."
 	}
 	api.keepBuildsOn(r.Context(), action, workOrderID)
-	conversation, err := api.conversations.Resolve(r.Context(), scope, actionID, status, result, conversations.Created{WorkOrderID: workOrderID, ProjectID: projectID, WorkspaceID: workspaceID, Helper: helper})
+	conversation, err := api.conversations.Resolve(r.Context(), scope, actionID, status, result, conversations.Created{WorkOrderID: workOrderID, ProjectID: projectID, WorkspaceID: workspaceID, PlanID: planID, Helper: helper})
 	if err != nil {
 		writeConversationError(w, err)
 		return
@@ -729,6 +732,17 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusBadGateway, "project_not_started", err.Error())
 			return
 		}
+	}
+	writeJSON(w, http.StatusOK, conversation, "assistant conversation")
+}
+
+// settleCard settles a card that is no longer needed, with why, and answers
+// its conversation.
+func (api *API) settleCard(w http.ResponseWriter, r *http.Request, scope, actionID, result string) {
+	conversation, err := api.conversations.Settle(r.Context(), scope, actionID, result)
+	if err != nil {
+		writeConversationError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, conversation, "assistant conversation")
 }

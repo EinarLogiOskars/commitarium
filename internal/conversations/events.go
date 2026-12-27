@@ -947,17 +947,6 @@ func (service *Service) WakeChat(ctx context.Context, scope, chat, note, text st
 	return service.wake(ctx, scope, chat, note, text, false)
 }
 
-// TellChat notes something in one of the scope's chats, as WakeChat does,
-// for the assistant to hear with its next turn there, without starting one:
-// the user's message that follows at once starts it (ADR-039: /plan and a
-// message). If none comes, the watcher starts it at its next look.
-func (service *Service) TellChat(ctx context.Context, scope, chat, note, text string) error {
-	if chat == "" {
-		return ErrNotFound
-	}
-	return service.wakeQuietly(ctx, scope, chat, note, text, false, false)
-}
-
 // HandOver records that Mayka's say became Build everything and wakes her
 // to take the project over. Cards the user dismissed before no longer
 // stand: raising her say hands that work back to her.
@@ -969,11 +958,6 @@ func (service *Service) HandOver(ctx context.Context, scope string) error {
 }
 
 func (service *Service) wake(ctx context.Context, scope, chat, note, text string, handOver bool) error {
-	return service.wakeQuietly(ctx, scope, chat, note, text, handOver, true)
-}
-
-// wakeQuietly is wake, which looks for the turn at once only with nudge.
-func (service *Service) wakeQuietly(ctx context.Context, scope, chat, note, text string, handOver, nudge bool) error {
 	text = strings.TrimSpace(text)
 	if scope == TopLevel || !scopePattern.MatchString(scope) || text == "" {
 		return ErrNotFound
@@ -1023,7 +1007,7 @@ func (service *Service) wakeQuietly(ctx context.Context, scope, chat, note, text
 	stored.UpdatedAt = now
 	err = service.write(stored)
 	done()
-	if err == nil && nudge {
+	if err == nil {
 		service.nudgeWatcher()
 	}
 	return err

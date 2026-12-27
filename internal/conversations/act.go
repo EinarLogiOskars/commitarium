@@ -189,6 +189,10 @@ func actOutcome(action Action) string {
 		if action.WorkOrderID != "" {
 			text += " Work order " + action.WorkOrderID + "."
 		}
+		if action.Type == featureartifact.AssistantUpdatePlan && action.PlanID != "" {
+			// What build_plan and a later update_plan name it by.
+			text += " Its plan_id is " + action.PlanID + "."
+		}
 		if action.Result != "" {
 			text += " " + action.Result
 		}

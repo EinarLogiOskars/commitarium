@@ -17,22 +17,22 @@ import { ASSISTANT_CHANGED, WORK_CHANGED } from "./AssistantDrawer";
 import { ORDER_STATE_LABEL } from "./chatActivity";
 import { itemDone, priorityProgress, type PriorityProgress } from "./projectCardData";
 import { Markdown } from "./Markdown";
-import { openAssistant, openAssistantOn } from "../attention/askAssistant";
-import { Overlay } from "./Overlay";
-import { PlanDocumentView } from "./PlanPage";
-import { DecisionGroups, PlanInsights, ProjectDocuments, ResearchList } from "./PlanInsights";
-import { planPhase } from "./planMode";
+import { openAssistantOn } from "../attention/askAssistant";
+import { PlanView } from "./PlanPage";
+import { DecisionGroups, ProjectDocuments, ProjectResearch } from "./ProjectResearch";
+import { useKeptPlans } from "./useKeptPlans";
 import {
-  plannedFrom,
-  plansOf,
+  builtDecisions,
+  isBuilt,
   selectPlan,
+  shownPlans,
   sliceRows,
-  withoutTopic,
   type ShownPlan,
 } from "./visionPlans";
 import { rememberIdea, rememberedIdea } from "./visionSession";
 import type {
   Feature,
+  KeptPlans,
   Vision,
   VisionItem,
   VisionMode,
@@ -80,11 +80,10 @@ export function VisionView({
   const [draft, setDraft] = useState<VisionPlan | null>(null);
   const [rewriting, setRewriting] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  // The tab on screen: null for the overview, or a plan's ID.
+  // The tab on screen: null for the overview, a plan's ID, or RESEARCH.
   const [tab, setTab] = useState<string | null>(null);
-  // The plan being written, or Insights, over the page while planning.
-  const [planOverlay, setPlanOverlay] = useState<null | "plan" | "insights">(null);
-  const closeOverlay = useCallback(() => setPlanOverlay(null), []);
+  // The project's plans and research, which it may have before a vision.
+  const { kept = NOTHING_KEPT, reload: reloadKept } = useKeptPlans(projectId);
 
   const loadVision = useCallback(async () => {
     try {
@@ -106,6 +105,7 @@ export function VisionView({
     setSession(null);
     setDraft(null);
     setRewriting(false);
+    setTab(null);
     setLoaded(false);
     setError(null);
     void loadVision();
@@ -215,16 +215,16 @@ export function VisionView({
 
   const plan = vision?.plan;
   const lowConfidence = plan && plan.confidence !== "high" && plan.guesses.length > 0;
-  const plans = plansOf(vision);
-  // The tab on screen: the overview, or one of the plans.
+  const plans = shownPlans(kept.plans, vision);
+  // The tab on screen: the overview, one of the plans, or the research.
   const selected = selectPlan(plans, tab);
-  const overview = !selected;
-  const planning = vision?.planning;
-  const planningOn = planning?.status === "planning";
+  const onResearch = tab === RESEARCH && !selected;
+  const overview = !selected && !onResearch;
+  const tabs = plans.length > 0 || kept.research.length > 0 || onResearch;
   const progress = new Map(
     plan ? priorityProgress(plan, [...features.values()]).map((p) => [p.level, p]) : [],
   );
-  const from = plannedFrom(plans);
+  const decisions = builtDecisions(kept.plans);
 
   return (
     <div className="vision">
@@ -242,8 +242,12 @@ export function VisionView({
         )}
       </div>
       {error && <div className="banner banner--error">{error}</div>}
-      {vision && !draft && !session && !rewriting && plans.length > 0 && (
-        <nav className="rail__tabs vision__tabs" role="tablist" aria-label="Vision and its plans">
+      {!draft && !session && !rewriting && tabs && (
+        <nav
+          className="rail__tabs vision__tabs"
+          role="tablist"
+          aria-label="Vision, plans and research"
+        >
           <button
             role="tab"
             aria-selected={overview}
@@ -259,15 +263,27 @@ export function VisionView({
               aria-selected={selected?.id === p.id}
               className={`rail__tab ${selected?.id === p.id ? "rail__tab--on" : ""}`}
               onClick={() => setTab(p.id)}
-              title={p.built_at ? `Built ${new Date(p.built_at).toLocaleDateString()}` : undefined}
+              title={
+                isBuilt(p)
+                  ? p.built_at
+                    ? `Built ${new Date(p.built_at).toLocaleDateString()}`
+                    : undefined
+                  : `Not started · written ${new Date(p.updated_at).toLocaleDateString()}`
+              }
             >
               {p.title}
+              {!isBuilt(p) && <span className="vision__tab-state"> · not started</span>}
             </button>
           ))}
+          <button
+            role="tab"
+            aria-selected={onResearch}
+            className={`rail__tab ${onResearch ? "rail__tab--on" : ""}`}
+            onClick={() => setTab(RESEARCH)}
+          >
+            Research
+          </button>
         </nav>
-      )}
-      {overview && (planningOn || planning?.status === "paused") && (
-        <PlanningNote vision={vision!} onOpen={setPlanOverlay} />
       )}
 
       {session ? (
@@ -277,6 +293,34 @@ export function VisionView({
             setSession(null);
           }}
         />
+      ) : selected ? (
+        <PlanView
+          key={selected.id}
+          projectId={projectId}
+          plan={selected}
+          research={kept.research}
+          builtSlices={
+            isBuilt(selected) && plan ? (
+              <BuiltSlices record={selected} plan={plan} features={features} onOpen={onOpenOrder} />
+            ) : undefined
+          }
+          onChanged={() => {
+            reloadKept();
+            void loadVision();
+          }}
+          onDeleted={() => {
+            setTab(null);
+            reloadKept();
+          }}
+        />
+      ) : onResearch ? (
+        <section className="panel">
+          <h3>Research</h3>
+          <p className="muted note">
+            What Mayka looked up in this project. It is kept whether or not a plan came of it.
+          </p>
+          <ProjectResearch projectId={projectId} notes={kept.research} />
+        </section>
       ) : !vision || rewriting ? (
         <WriteVision
           rewriting={!!vision}
@@ -297,10 +341,6 @@ export function VisionView({
             void loadVision();
           }}
         />
-      ) : selected ? (
-        plan && (
-          <PlanRecordView record={selected} plan={plan} features={features} onOpen={onOpenOrder} />
-        )
       ) : (
         plan && (
           <>
@@ -362,16 +402,10 @@ export function VisionView({
                 </details>
               </section>
             )}
-            {from.decisions.length > 0 && (
+            {decisions.length > 0 && (
               <section className="panel">
                 <h3>Decisions</h3>
-                <DecisionGroups lines={from.decisions} empty="Nothing decided yet." />
-              </section>
-            )}
-            {from.research.length > 0 && (
-              <section className="panel">
-                <h3>Research</h3>
-                <ResearchList notes={from.research} empty={null} />
+                <DecisionGroups lines={decisions} empty="Nothing decided yet." />
               </section>
             )}
             <section className="panel">
@@ -422,63 +456,17 @@ export function VisionView({
           </>
         )
       )}
-      {planOverlay === "plan" && (
-        <Overlay title="Plan" onClose={closeOverlay}>
-          <PlanDocumentView projectId={projectId} onBack={closeOverlay} inOverlay />
-        </Overlay>
-      )}
-      {planOverlay === "insights" && vision && (
-        <Overlay title="Insights" onClose={closeOverlay}>
-          <PlanInsights projectId={projectId} vision={vision} />
-        </Overlay>
-      )}
     </div>
   );
 }
 
-// Planning in progress, over the vision's overview: the plan being written
-// opens over the page, as on the Plan card, and the vision itself stays the
-// overview (ADR-039: the planning workspace page is gone).
-function PlanningNote({
-  vision,
-  onOpen,
-}: {
-  vision: Vision;
-  onOpen: (what: "plan" | "insights") => void;
-}) {
-  const planning = vision.planning!;
-  const open = planning.status === "planning";
-  return (
-    <div className="banner vision__planning">
-      <span>
-        {open
-          ? planning.round
-            ? "The next round is being planned in a chat. The plan is built when you press Build it."
-            : "This project is being planned in a chat. The plan is built when you press Build it."
-          : "The plan is set aside, kept as it is. Ask Mayka to pick it up again, or use the Plan card."}
-      </span>
-      <span className="row">
-        {open && (
-          <button className="ghost" onClick={() => onOpen("plan")}>
-            {planPhase(planning) === "drafted" ? "Open the plan" : "The plan"}
-          </button>
-        )}
-        <button className="ghost" onClick={() => onOpen("insights")}>
-          Insights
-        </button>
-        {open && (
-          <button className="ghost" onClick={() => openAssistant(true)}>
-            Talk to Mayka
-          </button>
-        )}
-      </span>
-    </div>
-  );
-}
+/** The Research tab, apart from any plan's ID. */
+const RESEARCH = ":research";
+/** Until the project's plans and research are read. */
+const NOTHING_KEPT: KeptPlans = { plans: [], research: [] };
 
-// One plan the project was built from: its goal, written plan, decisions by
-// topic, research, and its slices with how far each has got.
-function PlanRecordView({
+// A built plan's slices as the vision has them, with how far each has got.
+function BuiltSlices({
   record,
   plan,
   features,
@@ -492,102 +480,52 @@ function PlanRecordView({
   const rows = sliceRows(plan, record.slices);
   const done = rows.filter((r) => itemDone(r.item, features)).length;
   return (
-    <>
-      <p className="muted note">
-        {record.round ? "A next round" : "The first plan"}
-        {record.built_at ? ` · built ${new Date(record.built_at).toLocaleString()}` : ""}
-        {record.document_path ? ` · ${record.document_path}` : ""}
-        {record.derived ? " · read from the vision as it was planned" : ""}
-      </p>
-      <section className="panel vision__statement">
-        <h3>Goal</h3>
-        <Markdown text={record.goal} />
-      </section>
-      {record.document && (
-        <section className="panel">
-          <details className="planning__fold">
-            <summary>
-              <strong>The written plan</strong>
-            </summary>
-            <article className="plan-page__document">
-              <Markdown text={record.document} />
-            </article>
-          </details>
-        </section>
-      )}
-      <section className="panel">
-        <h3>Decisions</h3>
-        <DecisionGroups
-          lines={record.decisions}
-          empty={
-            record.derived ? "This plan was written before decisions were kept." : "None recorded."
-          }
-        />
-      </section>
-      {record.open_questions.length > 0 && (
-        <section className="panel">
-          <h3>Left open</h3>
-          <p className="muted note">Built with Mayka&apos;s suggested default for each.</p>
-          <ul className="planning__list planning__list--open">
-            {record.open_questions.map((q) => (
-              <li key={q}>{withoutTopic(q)}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {record.research.length > 0 && (
-        <section className="panel">
-          <h3>Research</h3>
-          <ResearchList notes={record.research} empty={null} />
-        </section>
-      )}
-      <section className="panel">
-        <div className="vision__priority-head">
-          <h3>Slices</h3>
-          {rows.length > 0 && (
-            <span className="muted note">
-              {done} of {rows.length} done
-            </span>
-          )}
-        </div>
-        {rows.length === 0 ? (
-          <p className="muted note">The vision no longer has this plan&apos;s items.</p>
-        ) : (
-          <ul className="vision__items">
-            {rows.map(({ label, item }) => {
-              const linked = item.feature_id ? features.get(item.feature_id) : undefined;
-              const isDone = itemDone(item, features);
-              return (
-                <li key={item.id} className="vision__item">
-                  <div className="vision__row">
-                    <span className="vision__label">{label}</span>
-                    <div className="vision__text">
-                      <strong>{item.title}</strong>
-                    </div>
-                    <div className="row vision__actions">
-                      {isDone ? (
-                        <span className="pill pill--ok">Done</span>
-                      ) : item.items?.length ? null : item.feature_id ? (
-                        <span className="pill">
-                          {linked ? ORDER_STATE_LABEL[linked.state] : "Work order"}
-                        </span>
-                      ) : (
-                        <span className="muted note">Not started</span>
-                      )}
-                      {item.feature_id && (
-                        <button className="ghost" onClick={() => onOpen(item.feature_id!)}>
-                          Open
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+    <section className="panel">
+      <div className="vision__priority-head">
+        <h3>Slices</h3>
+        {rows.length > 0 && (
+          <span className="muted note">
+            {done} of {rows.length} done
+          </span>
         )}
-      </section>
-    </>
+      </div>
+      {rows.length === 0 ? (
+        <p className="muted note">The vision no longer has this plan&apos;s items.</p>
+      ) : (
+        <ul className="vision__items">
+          {rows.map(({ label, item }) => {
+            const linked = item.feature_id ? features.get(item.feature_id) : undefined;
+            const isDone = itemDone(item, features);
+            return (
+              <li key={item.id} className="vision__item">
+                <div className="vision__row">
+                  <span className="vision__label">{label}</span>
+                  <div className="vision__text">
+                    <strong>{item.title}</strong>
+                  </div>
+                  <div className="row vision__actions">
+                    {isDone ? (
+                      <span className="pill pill--ok">Done</span>
+                    ) : item.items?.length ? null : item.feature_id ? (
+                      <span className="pill">
+                        {linked ? ORDER_STATE_LABEL[linked.state] : "Work order"}
+                      </span>
+                    ) : (
+                      <span className="muted note">Not started</span>
+                    )}
+                    {item.feature_id && (
+                      <button className="ghost" onClick={() => onOpen(item.feature_id!)}>
+                        Open
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

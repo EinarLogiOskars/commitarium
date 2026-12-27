@@ -5,14 +5,13 @@ import { QUIET_GLYPH, type QuietLine, type QuietTone } from "./quietLines";
 // and what Mayka set going, left under the messages with a glyph column.
 
 /** A quiet line: its glyph, its text, and anything that goes with it (a
- * link, the lines under it). */
+ * link). */
 export function QuietRow({
   tone,
   title,
   pulse,
   live,
   children,
-  below,
 }: {
   tone: QuietTone;
   title?: string;
@@ -21,7 +20,6 @@ export function QuietRow({
   /** Its text pulses too, as "Mayka is writing the reply" does. */
   live?: boolean;
   children: ReactNode;
-  below?: ReactNode;
 }) {
   return (
     <div className={`quiet quiet--${tone}`} title={title || undefined}>
@@ -33,7 +31,6 @@ export function QuietRow({
         )}
         <span className={live ? "quiet__text live-text" : "quiet__text"}>{children}</span>
       </p>
-      {below}
     </div>
   );
 }

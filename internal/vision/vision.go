@@ -43,13 +43,19 @@ type Vision struct {
 	Source    string    `json:"source"`
 	Revision  int       `json:"revision"`
 	UpdatedAt time.Time `json:"updated_at"`
-	// Planning is set once the vision is planned with the assistant in the
-	// planning workspace (planning.go); it stays, built, as its record.
-	Planning *Planning `json:"planning,omitempty"`
-	// Plans are the planning sessions that were built, oldest first
-	// (plan_records.go): the first plan, then each next round.
+	// Plans are the plans Mayka wrote for the project, oldest first
+	// (plans.go), built or not; one that is not built changes nothing else
+	// here.
 	Plans []PlanRecord `json:"plans,omitempty"`
+	// Research is what research helpers found in the project, whatever it
+	// was for.
+	Research []ResearchNote `json:"research,omitempty"`
 }
+
+// written reports whether the record holds a vision. A project's plans and
+// research are kept in its record before it has one: such a record has no
+// statement, and reads as no vision yet.
+func (stored Vision) written() bool { return stored.Plan.Statement != "" }
 
 // Mode is how the assistant writes the vision.
 type Mode string
@@ -207,7 +213,7 @@ func (service *Service) Save(ctx context.Context, projectID string, plan feature
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	current, err := service.read(projectID)
+	current, err := service.record(projectID)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Vision{}, err
 	}
@@ -215,8 +221,8 @@ func (service *Service) Save(ctx context.Context, projectID string, plan feature
 		return Vision{}, ErrConflict
 	}
 	return service.write(Vision{
-		ProjectID: projectID, Plan: plan, Source: "user", Revision: current.Revision + 1, Planning: current.Planning,
-		Plans: current.Plans,
+		ProjectID: projectID, Plan: plan, Source: "user", Revision: current.Revision + 1,
+		Plans: current.Plans, Research: current.Research,
 	})
 }
 
@@ -637,19 +643,19 @@ func (service *Service) refresh(ctx context.Context, record sessionRecord) (sess
 		reply = attempt.Result.Summary
 		plan := *attempt.Result.VisionPlan
 		plan.Stack = knownStack(plan.Stack)
-		previous, readErr := service.read(record.ProjectID)
-		if readErr == nil {
+		previous, readErr := service.record(record.ProjectID)
+		if readErr == nil && previous.written() {
 			keepWorkOrders(plan.Priorities, previous.Plan)
 			// A rewrite that says nothing of the look keeps the brief.
 			if plan.Design == "" {
 				plan.Design = previous.Plan.Design
 			}
-		} else if !errors.Is(readErr, ErrNotFound) {
+		} else if readErr != nil && !errors.Is(readErr, ErrNotFound) {
 			return record, readErr
 		}
 		if _, err := service.write(Vision{
 			ProjectID: record.ProjectID, Plan: plan, Source: "assistant", Revision: previous.Revision + 1,
-			Planning: previous.Planning, Plans: previous.Plans,
+			Plans: previous.Plans, Research: previous.Research,
 		}); err != nil {
 			return record, err
 		}
@@ -685,7 +691,19 @@ func keepWorkOrders(priorities []featureartifact.VisionPriority, previous featur
 	}
 }
 
+// read returns the project's vision. A record that only keeps plans and
+// research is no vision yet.
 func (service *Service) read(projectID string) (Vision, error) {
+	stored, err := service.record(projectID)
+	if err == nil && !stored.written() {
+		return Vision{}, ErrNotFound
+	}
+	return stored, err
+}
+
+// record returns what is stored for the project: its vision, or, before it
+// has one, only its plans and research.
+func (service *Service) record(projectID string) (Vision, error) {
 	if !validProjectID(projectID) {
 		return Vision{}, ErrNotFound
 	}
@@ -700,6 +718,12 @@ func (service *Service) read(projectID string) (Vision, error) {
 	if json.Unmarshal(contents, &stored) != nil || stored.ProjectID != projectID {
 		return Vision{}, ErrUnavailable
 	}
+	for index := range stored.Plans {
+		// A plan kept from before plans had a status was built.
+		if stored.Plans[index].Status == "" {
+			stored.Plans[index].Status = PlanBuilt
+		}
+	}
 	return stored, nil
 }
 
@@ -707,8 +731,10 @@ func (service *Service) write(stored Vision) (Vision, error) {
 	if !validProjectID(stored.ProjectID) {
 		return Vision{}, ErrInvalid
 	}
-	if err := stored.Plan.Validate(); err != nil {
-		return Vision{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	if stored.written() {
+		if err := stored.Plan.Validate(); err != nil {
+			return Vision{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
 	}
 	stored.UpdatedAt = service.now()
 	if err := writeJSON(filepath.Join(service.root, "visions", stored.ProjectID+".json"), stored); err != nil {

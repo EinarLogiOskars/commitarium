@@ -1,6 +1,5 @@
 import type { AssistantAction } from "../api/assistant";
 import { appliedWhat } from "./actionCard";
-import type { PlanChange } from "./planMode";
 import type { TurnPiece } from "./appliedSummary";
 
 // The chat's quiet lines: Commitarium's event notes ("The brief for “Sort”
@@ -45,8 +44,8 @@ export interface QuietLine {
   briefFor?: string;
   /** For an accepted brief: its work order's title, lowercased. */
   accepts?: string;
-  /** For update_plan: it drafted or revised the written plan (it links to it). */
-  planDocument?: boolean;
+  /** For update_plan: the plan it wrote or revised, which the line opens. */
+  opensPlan?: string;
   /** Under way in the background: its text pulses, as Mayka's own line does. */
   live?: boolean;
 }
@@ -105,11 +104,7 @@ export function settledLine(line: QuietLine): QuietLine {
 }
 
 /** What Mayka set going, said in a line (without its glyph). */
-export function appliedLine(
-  action: AssistantAction,
-  change?: PlanChange,
-  running?: boolean,
-): QuietLine {
+export function appliedLine(action: AssistantAction, running?: boolean): QuietLine {
   const done = action.status === "applied";
   const line = (tone: QuietTone, kind: QuietKind, text: string): QuietLine => ({
     tone,
@@ -151,13 +146,10 @@ export function appliedLine(
         `${done ? "Answered" : "Answering"}: ${action.guidance ?? ""}`,
       );
     case "update_plan":
-      if (change?.document && done) {
-        return {
-          ...line("done", "plan", change.document === "drafted" ? "Plan drafted" : "Plan revised"),
-          planDocument: true,
-        };
-      }
-      return line(done ? "done" : "busy", "plan", done ? "Updated the plan" : "Updating the plan…");
+      // It says what it did in its result ("Wrote the plan “Sharing”.").
+      return done
+        ? { ...line("done", "plan", action.result || "Wrote the plan"), opensPlan: action.plan_id }
+        : line(action.status === "failed" ? "failed" : "busy", "plan", "Writing the plan…");
     case "research":
       // Research runs in the background: the line says it started, and the
       // strip above the chat box shows it running.
@@ -249,7 +241,8 @@ export function appliedLine(
                     : action.type === "build_plan"
                       ? ["plan", "Building the plan"]
                       : action.type === "start_planning"
-                        ? ["plan", "Opening a plan"]
+                        ? // A card kept from when a plan was opened in a chat.
+                          ["plan", "Opening a plan"]
                         : action.how === "back_to_ready"
                           ? ["work", "Starting the work over"]
                           : ["work", "Picking the work back up"];

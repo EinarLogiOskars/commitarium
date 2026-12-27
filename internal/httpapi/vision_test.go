@@ -95,13 +95,14 @@ func TestASliceWorkOrderCarriesTheWrittenPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if _, _, err := visions.StartPlanning(ctx, "prj_test", "A to-do app.", ""); err != nil {
+	plan, err := visions.WritePlan(ctx, "prj_test", vision.PlanDraft{
+		Title: "To-do app", Goal: "A to-do app.", Document: "# To-do app\n\n- [ ] 1. Lists\n- [ ] 2. Sharing",
+		Items: []featureartifact.PlanItem{{Title: "Lists"}, {Title: "Sharing"}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := visions.UpdatePlanning(ctx, "prj_test", vision.PlanningUpdate{
-		Document: "# To-do app\n\n- [ ] 1. Lists\n- [ ] 2. Sharing",
-		Items:    []featureartifact.PlanItem{{Title: "Lists"}, {Title: "Sharing"}},
-	}); err != nil {
+	if _, err := visions.BuildPlan(ctx, "prj_test", plan.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	features := &recordingFeatureService{createResult: feature.Feature{ID: "fea_x", ProjectID: "prj_test", State: feature.StateDraft}}

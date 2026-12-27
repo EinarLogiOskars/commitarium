@@ -33,7 +33,7 @@ func (api *API) getVisionHandler(w http.ResponseWriter, r *http.Request) {
 		writeVisionError(w, r.PathValue("id"), err)
 		return
 	}
-	writeJSON(w, http.StatusOK, stored, "vision")
+	api.writeVision(w, r, stored)
 }
 
 // repositoryFiles reads a file from a project's default branch.
@@ -87,7 +87,7 @@ func (api *API) saveVisionHandler(w http.ResponseWriter, r *http.Request) {
 		writeVisionError(w, r.PathValue("id"), err)
 		return
 	}
-	writeJSON(w, http.StatusOK, stored, "vision")
+	api.writeVision(w, r, stored)
 }
 
 type startVisionRequest struct {
@@ -200,7 +200,7 @@ func (api *API) startVisionWorkOrderHandler(w http.ResponseWriter, r *http.Reque
 	}
 	if item.FeatureID != "" {
 		if existing, err := api.features.GetByID(r.Context(), projectID, item.FeatureID); err == nil {
-			writeJSON(w, http.StatusOK, visionWorkOrderResponse{WorkOrder: newFeatureResponse(existing), Vision: stored}, "vision work order")
+			writeJSON(w, http.StatusOK, visionWorkOrderResponse{WorkOrder: newFeatureResponse(existing), Vision: api.withStale(r.Context(), stored)}, "vision work order")
 			return
 		}
 	}
@@ -233,7 +233,7 @@ func (api *API) startVisionWorkOrderHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	api.wakeForUsersWorkOrder(r.Context(), created)
-	writeJSON(w, http.StatusCreated, visionWorkOrderResponse{WorkOrder: newFeatureResponse(created), Vision: linked}, "vision work order")
+	writeJSON(w, http.StatusCreated, visionWorkOrderResponse{WorkOrder: newFeatureResponse(created), Vision: api.withStale(r.Context(), linked)}, "vision work order")
 }
 
 func writeVisionError(w http.ResponseWriter, projectID string, err error) {
@@ -246,8 +246,10 @@ func writeVisionError(w http.ResponseWriter, projectID string, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_vision", err.Error())
 	case errors.Is(err, vision.ErrConflict):
 		writeError(w, http.StatusConflict, "vision_conflict", err.Error())
-	case errors.Is(err, vision.ErrNotPlanning):
-		writeError(w, http.StatusConflict, "vision_not_planning", err.Error())
+	case errors.Is(err, vision.ErrPlanNotFound):
+		writeError(w, http.StatusNotFound, "plan_not_found", err.Error())
+	case errors.Is(err, vision.ErrPlanBuilt):
+		writeError(w, http.StatusConflict, "plan_built", err.Error())
 	case errors.Is(err, vision.ErrNotReady):
 		writeError(w, http.StatusConflict, "vision_assistant_busy", err.Error())
 	case errors.Is(err, vision.ErrUnavailable):
@@ -291,7 +293,7 @@ func (api *API) addVisionItemHandler(w http.ResponseWriter, r *http.Request) {
 		writeVisionError(w, projectID, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, addVisionItemResponse{Vision: stored, ItemID: itemID}, "vision item")
+	writeJSON(w, http.StatusCreated, addVisionItemResponse{Vision: api.withStale(r.Context(), stored), ItemID: itemID}, "vision item")
 }
 
 // withSlice ends a vision item's work order description with what it hears

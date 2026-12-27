@@ -99,7 +99,7 @@ on, and you see the workshop behind them."
 
 1. Settings > General > Developer mode.
 2. The sidebar: projects and their chats. The plant app is a project.
-3. The chat with Mayka in the centre; the cards beside it: plan, work
+3. The chat with Mayka in the centre; the cards beside it: plans, work
    orders, agents at work, preview, sync.
 4. How much Mayka does: Ask first (she asks before work starts) or Build
    everything (she owns it), plus anything you tell her. Apps start on Build
@@ -118,7 +118,9 @@ Opens with: "For something bigger than a tweak, think it through first."
 1. In the plant app's chat, ask for a plan: "Plan this with me: let me share
    plants with my partner, so we both see what needs water."
 2. Mayka asks what she needs, then writes a plan in commit-sized slices.
-3. Build it: autopilot starts the slices; two run side by side.
+3. Build it, on the card under her reply: autopilot starts the slices; two
+   run side by side. Say the plan is also kept on the Vision page, to build
+   later or not at all.
 4. Switch the project to Ask first for a moment: a merge waits for you;
    approve it.
 

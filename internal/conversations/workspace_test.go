@@ -150,7 +150,7 @@ func TestAWorkspaceChatActsOnItsProjectsAsTheirOwn(t *testing.T) {
 		return Action{}
 	}
 	api, ui := byType("prj_api", featureartifact.AssistantRecoverWorkOrder), byType("prj_ui", featureartifact.AssistantRecoverWorkOrder)
-	docs, research := byType("prj_docs", featureartifact.AssistantStartWorkOrder), byType("", featureartifact.AssistantResearch)
+	docs, research := byType("prj_docs", featureartifact.AssistantStartWorkOrder), byType("prj_api", featureartifact.AssistantResearch)
 	heard := strings.Join(stored.PendingEvents, "\n")
 	if !strings.Contains(heard, "names it in project_id") || !strings.Contains(heard, "“Elsewhere” (prj_out) is not in this workspace") {
 		t.Fatalf("she hears = %q", heard)
@@ -365,8 +365,8 @@ func TestHerToolsActionsDedupeWhateverProjectTheyName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	research := featureartifact.AssistantAction{Type: featureartifact.AssistantResearch, Reason: "A fact", Title: "VAT",
-		Description: "The VAT rate?"}
+	research := featureartifact.AssistantAction{Type: featureartifact.AssistantDelegate, Reason: "A fact", Title: "VAT",
+		Description: "Write up the VAT rates."}
 	named := research
 	named.ProjectID = "prj_api"
 	if _, err := service.Act(t.Context(), stored.AttemptID, named); err != nil {

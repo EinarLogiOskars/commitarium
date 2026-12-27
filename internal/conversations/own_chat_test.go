@@ -99,7 +99,7 @@ func TestHerOwnChatActsInEveryProject(t *testing.T) {
 		return Action{}
 	}
 	api, ui := byType("prj_api", featureartifact.AssistantRecoverWorkOrder), byType("prj_ui", featureartifact.AssistantRecoverWorkOrder)
-	say, research := byType("prj_out", featureartifact.AssistantSetSay), byType("", featureartifact.AssistantResearch)
+	say, research := byType("prj_out", featureartifact.AssistantSetSay), byType("prj_api", featureartifact.AssistantResearch)
 	heard := strings.Join(stored.PendingEvents, "\n")
 	// She hears why, for the first of them (maxRefusals).
 	for _, want := range []string{
@@ -170,8 +170,9 @@ func TestHerOwnChatActsInEveryProject(t *testing.T) {
 	}
 }
 
-// Her own chat carries what a workspace's does, but goals and plan mode
-// stay with a project, set_say always names one, and it makes workspaces.
+// Her own chat carries what a workspace's does, a plan for the project it
+// names included, but goals stay with a project, set_say always names one,
+// and it makes workspaces.
 func TestWhatHerOwnChatCarries(t *testing.T) {
 	service, _ := shopService(t)
 	ctx := t.Context()
@@ -180,12 +181,19 @@ func TestWhatHerOwnChatCarries(t *testing.T) {
 	}
 	for _, kind := range []featureartifact.AssistantActionType{
 		featureartifact.AssistantStartAutopilot, featureartifact.AssistantDropGoalItem,
-		featureartifact.AssistantStartPlanning, featureartifact.AssistantUpdatePlan,
 	} {
 		action := on(kind, "prj_api")
 		if reason := service.checkProject(ctx, TopLevel, OwnChat, &action); !strings.Contains(reason, "is done in a project's own chat") {
 			t.Errorf("%s in her own chat: %q", kind, reason)
 		}
+	}
+	plan := on(featureartifact.AssistantUpdatePlan, "prj_api")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &plan); reason != "" || plan.ProjectID != "prj_api" {
+		t.Errorf("a plan for the API from her own chat: %q %+v", reason, plan)
+	}
+	plan.ProjectID = ""
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &plan); !strings.Contains(reason, "names it in project_id") {
+		t.Errorf("a plan for no project: %q", reason)
 	}
 	say := on(featureartifact.AssistantSetSay, "")
 	if reason := service.checkProject(ctx, TopLevel, OwnChat, &say); !strings.Contains(reason, "names it in project_id") {
@@ -200,9 +208,15 @@ func TestWhatHerOwnChatCarries(t *testing.T) {
 	if reason := service.checkProject(ctx, TopLevel, OwnChat, &workspace); reason != "" {
 		t.Errorf("a new workspace: %q", reason)
 	}
+	// Research may name the project that keeps what it finds; a helper's
+	// answer names none.
 	research := on(featureartifact.AssistantResearch, "prj_api")
-	if reason := service.checkProject(ctx, TopLevel, OwnChat, &research); reason != "" || research.ProjectID != "" {
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &research); reason != "" || research.ProjectID != "prj_api" {
 		t.Errorf("research: %q %+v", reason, research)
+	}
+	answer := on(featureartifact.AssistantAnswerHelper, "prj_api")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &answer); reason != "" || answer.ProjectID != "" {
+		t.Errorf("an answer to a helper: %q %+v", reason, answer)
 	}
 	start := on(featureartifact.AssistantStartWorkOrder, "prj_out")
 	if reason := service.checkProject(ctx, TopLevel, OwnChat, &start); reason != "" || projectOf(TopLevel, start) != "prj_out" {

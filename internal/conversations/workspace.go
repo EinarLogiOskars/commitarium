@@ -94,7 +94,9 @@ func (service *Service) checkProject(ctx context.Context, scope, chat string, ac
 		}
 		return strings.ReplaceAll(string(action.Type), "_", " ") + " is done in a project's own chat, not " + where
 	}
-	if !needs {
+	// Research may name the project it is for, which then keeps what it
+	// finds; anything else that needs no project names none.
+	if !needs && (action.Type != featureartifact.AssistantResearch || action.ProjectID == "") {
 		action.ProjectID = ""
 		return ""
 	}

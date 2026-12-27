@@ -72,7 +72,6 @@ export const CARD_IN_APP: ReadonlySet<string> = new Set([
   "set_homelab",
   "accept_brief",
   "apply_stack",
-  "start_planning",
 ]);
 
 /**

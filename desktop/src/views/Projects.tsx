@@ -4,7 +4,7 @@ import { deleteProject } from "../ipc";
 import { ApiError } from "../api/client";
 import { ImportProject } from "./ImportProject";
 import { openAssistantOn } from "../attention/askAssistant";
-import { startPlanning } from "../api/vision";
+import { beginVision } from "../api/vision";
 import { listAutopilotGoals, type AutopilotGoal } from "../api/assistant";
 import {
   ProjectDefaultsFields,
@@ -63,8 +63,8 @@ export function Projects({
   }, [reachable]);
 
   // A project created with an idea opens with the assistant on its vision,
-  // which also recommends the stack, or in the planning workspace, where the
-  // user plans it with the assistant before anything is built.
+  // which also recommends the stack, or with its idea as its goal and Mayka
+  // planning it with the user in its chat.
   const submit = async (mode: "describe" | "plan" | null) => {
     if (!name.trim()) return;
     setCreating(true);
@@ -79,9 +79,9 @@ export function Projects({
       setIdea("");
       await load();
       if (mode === "plan" && description) {
-        // Planning starts from the idea and wakes the project's assistant;
-        // the project opens on the planning workspace.
-        await startPlanning(created.id, description, undefined, { idea: description });
+        // The idea becomes the project's goal, and Mayka is woken in its
+        // chat to plan it with the user toward its first plan.
+        await beginVision(created.id, description);
       }
       onSelect(created.id);
       if (mode === "describe" && description) {
@@ -221,7 +221,7 @@ export function Projects({
               type="button"
               onClick={() => void submit("plan")}
               disabled={creating || !name.trim()}
-              title="Plan it with Mayka beside a live plan, then build it."
+              title="Talk it through with Mayka in the project's chat. She writes a plan, and you decide when to build it."
             >
               Plan it with Mayka
             </button>

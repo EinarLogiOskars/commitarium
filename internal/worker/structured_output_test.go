@@ -371,82 +371,65 @@ func TestResolveAssistantTurn(t *testing.T) {
 	}
 }
 
-// While a vision is planned, every turn carries the plan, which resolves to
-// an update_plan ahead of the turn's own actions; other turns have no plan.
-func TestResolveAssistantPlanningTurn(t *testing.T) {
-	resolved, err := ResolveStructuredOutput(OutputContractAssistantPlanningTurn, []byte(`{
-		"message": "Who uses it?",
-		"actions": [{"type":"research","reason":"r","title":"GitHub's API","description":"Rate limits?","vision_item_id":"",
-			"steps":"","lead_agent":"","lead_model":"","reviewer_agent":"","reviewer_model":"","work_order_id":"","when":""}],
-		"notes": "",
-		"plan": {"goal":"A dashboard of open pull requests.","decisions":[" Dark theme "],"open_questions":["Who uses it?",""],
-			"items":[{"priority":0,"title":"List pull requests","description":"Open ones, newest first."}],
-			"stack_presets":[],"frameworks":""}}`))
+// A plan is written with one update_plan among the turn's actions, whole:
+// the written plan and its slices, sub-items too (PLAN_MODE_PLAN.md PM6).
+// There is no plan for every turn to carry, and no plan to open first.
+func TestAPlanIsOneActionOfAnOrdinaryTurn(t *testing.T) {
+	resolved, err := ResolveStructuredOutput(OutputContractAssistantTurn, []byte(`{
+		"message": "Here is the plan. Want me to build it?", "notes": "",
+		"actions": [
+			{"type":"update_plan","reason":"The user asked for a plan","title":" Sharing ","description":"Share a list with a link.",
+				"plan_id":"","plan_document":" # Sharing\n\n- [ ] 1. Share links ",
+				"plan_items":[{"priority":0,"title":"Sharing","description":"Share a list.","items":[{"title":" Share links ","description":"A link per list."}]}],
+				"decisions":[" Links expire "],"open_questions":["Who may share?",""],"plan_uses":["Sharing in other apps","share-sheet.png"],
+				"stack_presets":[],"frameworks":""},
+			{"type":"build_plan","reason":"Offer to build it","plan_id":""}]}`))
 	if err != nil || resolved.AssistantTurn == nil || len(resolved.AssistantTurn.Actions) != 2 {
 		t.Fatalf("resolved = %+v err=%v", resolved, err)
 	}
 	plan := resolved.AssistantTurn.Actions[0]
-	if plan.Type != featureartifact.AssistantUpdatePlan || plan.Description != "A dashboard of open pull requests." ||
-		len(plan.Decisions) != 1 || plan.Decisions[0] != "Dark theme" || len(plan.OpenQuestions) != 1 ||
-		len(plan.PlanItems) != 1 || resolved.AssistantTurn.Actions[1].Type != featureartifact.AssistantResearch {
+	if plan.Type != featureartifact.AssistantUpdatePlan || plan.Title != "Sharing" ||
+		plan.PlanDocument != "# Sharing\n\n- [ ] 1. Share links" || len(plan.PlanItems) != 1 ||
+		len(plan.PlanItems[0].Items) != 1 || plan.PlanItems[0].Items[0].Title != "Share links" ||
+		len(plan.Decisions) != 1 || plan.Decisions[0] != "Links expire" || len(plan.OpenQuestions) != 1 || len(plan.PlanUses) != 2 ||
+		resolved.AssistantTurn.Actions[1].Type != featureartifact.AssistantBuildPlan {
 		t.Fatalf("actions = %+v", resolved.AssistantTurn.Actions)
 	}
-	if _, err := ResolveStructuredOutput(OutputContractAssistantPlanningTurn,
-		[]byte(`{"message":"x","actions":[],"notes":""}`)); !errors.Is(err, ErrInvalidStructuredOutput) {
-		t.Fatalf("a planning turn without a plan: %v", err)
+	schema := OutputJSONSchema(OutputContractAssistantTurn).(map[string]any)
+	if slices.Contains(schema["required"].([]string), "plan") {
+		t.Fatal("a turn still carries a plan of its own")
 	}
-	required := func(contract OutputContract) []string {
-		return OutputJSONSchema(contract).(map[string]any)["required"].([]string)
+	action := schema["properties"].(map[string]any)["actions"].(map[string]any)["items"].(map[string]any)
+	types := action["properties"].(map[string]any)["type"].(map[string]any)["enum"].([]string)
+	if !slices.Contains(types, "update_plan") || !slices.Contains(types, "build_plan") || slices.Contains(types, "start_planning") {
+		t.Fatalf("action types = %v", types)
 	}
-	if !slices.Contains(required(OutputContractAssistantPlanningTurn), "plan") ||
-		slices.Contains(required(OutputContractAssistantTurn), "plan") {
-		t.Fatal("only the planning turn requires the plan")
+	for _, field := range []string{"plan_id", "plan_document", "plan_items", "decisions", "open_questions", "plan_uses"} {
+		if !slices.Contains(action["required"].([]string), field) {
+			t.Fatalf("an action's schema does not ask for %s", field)
+		}
 	}
-	plain, err := ResolveStructuredOutput(OutputContractAssistantTurn, []byte(`{"message":"x","actions":[],"notes":""}`))
-	if err != nil || len(plain.AssistantTurn.Actions) != 0 {
-		t.Fatalf("plain turn = %+v err=%v", plain, err)
+	item := action["properties"].(map[string]any)["plan_items"].(map[string]any)["items"].(map[string]any)
+	if !slices.Contains(item["required"].([]string), "items") {
+		t.Fatal("a plan item's schema does not ask for its slices")
 	}
-}
-
-// A planning turn's plan may carry the written plan and slices as sub-items
-// (PLAN_MODE_PLAN.md PM6); the schema asks for both.
-func TestResolveAssistantPlanningTurnWithTheWrittenPlan(t *testing.T) {
-	resolved, err := ResolveStructuredOutput(OutputContractAssistantPlanningTurn, []byte(`{
-		"message": "Here is the first draft.", "actions": [], "notes": "", "chat_title": "", "questions": [],
-		"plan": {"goal":"","step":"review","covered":[],"decisions":[],"open_questions":[],"stack_presets":[],"frameworks":"",
-			"items":[{"priority":2,"title":"Sharing","description":"Share a list.","items":[{"title":" Share links ","description":"A link per list."}]}],
-			"document":" # Sharing\n\n- [ ] 1. Share links "}}`))
-	if err != nil || resolved.AssistantTurn == nil {
-		t.Fatalf("resolved = %+v err=%v", resolved, err)
-	}
-	plan := resolved.AssistantTurn.Actions[0]
-	if plan.PlanDocument != "# Sharing\n\n- [ ] 1. Share links" || len(plan.PlanItems) != 1 ||
-		len(plan.PlanItems[0].Items) != 1 || plan.PlanItems[0].Items[0].Title != "Share links" {
-		t.Fatalf("plan = %+v", plan)
-	}
-	properties := OutputJSONSchema(OutputContractAssistantPlanningTurn).(map[string]any)["properties"].(map[string]any)
-	planSchema := properties["plan"].(map[string]any)
-	item := planSchema["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)
-	if !slices.Contains(planSchema["required"].([]string), "document") || !slices.Contains(item["required"].([]string), "items") {
-		t.Fatal("the plan's schema does not ask for the written plan and slices")
+	if _, err := ResolveStructuredOutput(OutputContractAssistantTurn, []byte(`{"message":"Planning it.","notes":"","actions":[
+		{"type":"start_planning","reason":"Several screens to settle"}]}`)); !errors.Is(err, ErrInvalidStructuredOutput) {
+		t.Fatalf("opening a plan = %v", err)
 	}
 }
 
 // A turn's questions resolve with it, trimmed to their limits; a question
 // that does not fit is left out rather than failing the turn.
 func TestResolveAssistantTurnQuestions(t *testing.T) {
-	resolved, err := ResolveStructuredOutput(OutputContractAssistantPlanningTurn, []byte(`{
+	resolved, err := ResolveStructuredOutput(OutputContractAssistantTurn, []byte(`{
 		"message": "Got it: a dashboard for your team.", "actions": [], "notes": "", "chat_title": "",
 		"questions": [
 			{"text":"Light or dark?","options":["Light","Dark","Follow the system"],"suggested":1},
 			{"text":"Only one?","options":["Yes"],"suggested":0}
-		],
-		"plan": {"goal":"","step":"look","covered":["purpose","look"],"decisions":[],"open_questions":[],"items":[],"stack_presets":[],"frameworks":""}}`))
+		]}`))
 	if err != nil || resolved.AssistantTurn == nil || len(resolved.AssistantTurn.Questions) != 1 {
 		t.Fatalf("resolved = %+v err=%v", resolved, err)
-	}
-	if plan := resolved.AssistantTurn.Actions[0]; plan.PlanStep != "look" || strings.Join(plan.PlanCovered, ",") != "purpose,look" {
-		t.Fatalf("plan = %+v", plan)
 	}
 	if question := resolved.AssistantTurn.Questions[0]; question.Text != "Light or dark?" || len(question.Options) != 3 ||
 		question.Suggested != 1 {
@@ -454,26 +437,6 @@ func TestResolveAssistantTurnQuestions(t *testing.T) {
 	}
 	if !slices.Contains(OutputJSONSchema(OutputContractAssistantTurn).(map[string]any)["required"].([]string), "questions") {
 		t.Fatal("the turn's schema does not ask for questions")
-	}
-}
-
-// A turn outside planning may suggest plan mode; a planning turn may not.
-func TestOnlyATurnOutsidePlanningSuggestsPlanMode(t *testing.T) {
-	types := func(contract OutputContract) []string {
-		schema := OutputJSONSchema(contract).(map[string]any)
-		actions := schema["properties"].(map[string]any)["actions"].(map[string]any)
-		action := actions["items"].(map[string]any)["properties"].(map[string]any)
-		return action["type"].(map[string]any)["enum"].([]string)
-	}
-	if !slices.Contains(types(OutputContractAssistantTurn), "start_planning") ||
-		slices.Contains(types(OutputContractAssistantPlanningTurn), "start_planning") {
-		t.Fatal("start_planning belongs only to turns outside planning")
-	}
-	resolved, err := ResolveStructuredOutput(OutputContractAssistantTurn, []byte(`{"message":"Let's plan it.","actions":[
-		{"type":"start_planning","reason":"Several screens to settle","title":"","description":"A team dashboard"}],"notes":""}`))
-	if err != nil || len(resolved.AssistantTurn.Actions) != 1 ||
-		resolved.AssistantTurn.Actions[0].Type != featureartifact.AssistantStartPlanning {
-		t.Fatalf("resolved = %+v err=%v", resolved, err)
 	}
 }
 

@@ -1,24 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { PlanRecord, Vision, VisionPlan, VisionPlanning } from "../api/types";
+import type { PlanRecord, Vision, VisionPlan } from "../api/types";
 import {
-  discardEffect,
-  discardSummary,
+  builtDecisions,
+  checkPlanMessage,
   groupByTopic,
-  plannedFrom,
-  plansOf,
   selectPlan,
+  shownPlans,
   sliceRows,
   topicOf,
+  unbuiltPlans,
+  writtenSlices,
 } from "./visionPlans";
-
-const planning = (over: Partial<VisionPlanning> = {}): VisionPlanning => ({
-  status: "planning",
-  decisions: [],
-  open_questions: [],
-  research: [],
-  started_at: "2026-10-01T00:00:00Z",
-  ...over,
-});
 
 const plan = (over: Partial<VisionPlan> = {}): VisionPlan => ({
   statement: "Keep stock in step.",
@@ -56,14 +48,21 @@ const vision = (over: Partial<Vision> = {}): Vision => ({
 const record = (id: string, over: Partial<PlanRecord> = {}): PlanRecord => ({
   id,
   title: id,
+  status: "built",
+  stale: false,
   goal: "g",
   decisions: [],
   open_questions: [],
-  research: [],
+  items: [],
+  uses: [],
   slices: [],
-  started_at: "2026-10-01T00:00:00Z",
+  written_at: "2026-10-01T00:00:00Z",
+  updated_at: "2026-10-01T00:00:00Z",
   ...over,
 });
+
+const unbuilt = (id: string, written: string, over: Partial<PlanRecord> = {}): PlanRecord =>
+  record(id, { status: "not_started", written_at: written, updated_at: written, ...over });
 
 describe("groupByTopic", () => {
   it("files lines under their topic in checklist order, Other last, each once", () => {
@@ -86,111 +85,81 @@ describe("groupByTopic", () => {
   });
 });
 
-describe("plansOf and selectPlan", () => {
-  it("lists the stored plans, and the overview for no or an unknown tab", () => {
-    const plans = [record("plan-1", { title: "Initial plan" }), record("plan-2")];
-    const shown = plansOf(vision({ plans }));
-    expect(shown.map((p) => p.id)).toEqual(["plan-1", "plan-2"]);
-    expect(selectPlan(shown, "plan-2")?.id).toBe("plan-2");
+describe("the plans the Vision page lists", () => {
+  it("puts those not started first, newest first, then the built ones as kept", () => {
+    const plans = [
+      record("first", { title: "Initial plan" }),
+      unbuilt("sharing", "2026-11-01T00:00:00Z"),
+      record("round-2"),
+      unbuilt("export", "2026-12-01T00:00:00Z"),
+    ];
+    const shown = shownPlans(plans, vision());
+    expect(shown.map((p) => p.id)).toEqual(["export", "sharing", "first", "round-2"]);
+    expect(unbuiltPlans(plans).map((p) => p.id)).toEqual(["export", "sharing"]);
+    expect(selectPlan(shown, "sharing")?.id).toBe("sharing");
     expect(selectPlan(shown, null)).toBeUndefined();
     expect(selectPlan(shown, "gone")).toBeUndefined();
   });
 
-  it("reads an Initial plan from a vision planned before plan records", () => {
-    const [initial] = plansOf(
-      vision({
-        planning: planning({
-          status: "built",
-          decisions: ["data: nightly"],
-          document: "# Digest",
-          document_path: "docs/plans/digest.md",
-        }),
-      }),
-    );
+  it("lists a project's plans before it has a vision", () => {
+    const shown = shownPlans([unbuilt("first", "2026-11-01T00:00:00Z")], null);
+    expect(shown.map((p) => [p.id, p.status])).toEqual([["first", "not_started"]]);
+    expect(shownPlans([], null)).toEqual([]);
+  });
+
+  it("reads an Initial plan from a vision written without one", () => {
+    const [waiting, initial] = shownPlans([unbuilt("sharing", "2026-11-01T00:00:00Z")], vision());
+    expect(waiting.id).toBe("sharing");
     expect(initial).toMatchObject({
       id: "initial",
       title: "Initial plan",
+      status: "built",
       derived: true,
-      decisions: ["data: nightly"],
-      slices: ["digest", "send"],
+      goal: "Keep stock in step.",
+      slices: ["read", "digest", "send"],
     });
-    // A vision written without planning: its goal and every item.
-    expect(plansOf(vision())[0].slices).toEqual(["read", "digest", "send"]);
+    // Not once a plan was built, nor for a vision with only its goal.
+    expect(shownPlans([record("first")], vision()).map((p) => p.id)).toEqual(["first"]);
+    expect(shownPlans([], vision({ plan: plan({ priorities: [] }) }))).toEqual([]);
   });
 
-  it("has no plan while a first planning is still in progress", () => {
-    expect(plansOf(vision({ planning: planning() }))).toEqual([]);
-    expect(plansOf(null)).toEqual([]);
+  it("takes the vision's decisions from its built plans only, each once", () => {
+    expect(
+      builtDecisions([
+        record("a", { decisions: ["x", "y"] }),
+        unbuilt("b", "2026-11-01T00:00:00Z", { decisions: ["not yet"] }),
+        record("c", { decisions: ["y", "z"] }),
+      ]),
+    ).toEqual(["x", "y", "z"]);
   });
 
-  it("merges what the plans were planned from", () => {
-    const note = { title: "APIs", findings: "f", sources: [], added_at: "t" };
-    const from = plannedFrom([
-      record("a", { decisions: ["x", "y"], research: [note] }),
-      record("b", { decisions: ["y", "z"], research: [note] }),
+  it("numbers an unbuilt plan's slices as its document does", () => {
+    expect(
+      writtenSlices([
+        { priority: 0, title: "Share link", description: "d" },
+        {
+          priority: 1,
+          title: "Digest",
+          description: "",
+          items: [{ title: "Send it", description: "s" }],
+        },
+      ]).map((s) => [s.label, s.title, s.later, s.sub]),
+    ).toEqual([
+      ["1", "Share link", false, false],
+      ["2", "Digest", true, false],
+      ["2.1", "Send it", true, true],
     ]);
-    expect(from.decisions).toEqual(["x", "y", "z"]);
-    expect(from.research).toHaveLength(1);
+    expect(writtenSlices([])).toEqual([]);
   });
 
-  it("labels a plan's slices in build-plan order", () => {
+  it("labels a built plan's slices in build-plan order", () => {
     expect(sliceRows(plan(), ["send", "read", "gone"]).map((r) => r.label)).toEqual([
       "P0.1",
       "P0.2.1",
     ]);
   });
-});
 
-describe("discardEffect", () => {
-  it("offers nothing to discard unless planning is on or paused", () => {
-    expect(discardEffect(vision())).toBeNull();
-    expect(discardEffect(vision({ planning: planning({ status: "built" }) }))).toBeNull();
-    expect(discardEffect(vision({ planning: planning({ status: "paused" }) }))).not.toBeNull();
-  });
-
-  it("drops the session's unbuilt changes and keeps built work", () => {
-    const before = plan({
-      priorities: [
-        {
-          level: 0,
-          items: [{ id: "read", title: "Read stock", description: "", feature_id: "ftr_read" }],
-        },
-      ],
-    });
-    const effect = discardEffect(
-      vision({
-        planning: planning({
-          decisions: ["a", "b"],
-          research: [{ title: "t", findings: "f", sources: [], added_at: "x" }],
-          document: "# Digest",
-          before: { existed: true, plan: before },
-        }),
-      }),
-    )!;
-    expect(effect).toMatchObject({
-      removesVision: false,
-      document: true,
-      decisions: 2,
-      research: 1,
-      items: ["Digest", "Send it"],
-      built: 1,
-    });
-    expect(discardSummary(effect)).toBe(
-      "Drops the draft, 2 decisions, 1 research note and 2 unbuilt items from this session and puts the vision back as it was; 1 built item stays as it is.",
-    );
-  });
-
-  it("says when the session made the vision and nothing is built", () => {
-    const unbuilt = plan({
-      priorities: [{ level: 0, items: [{ id: "a", title: "A", description: "" }] }],
-    });
-    const effect = discardEffect(
-      vision({
-        plan: unbuilt,
-        planning: planning({ before: { existed: false, plan: unbuilt } }),
-      }),
-    )!;
-    expect(effect.removesVision).toBe(true);
-    expect(discardSummary(effect)).toMatch(/the vision it started/);
+  it("asks Mayka to check a stale plan by its title", () => {
+    expect(checkPlanMessage("Sharing")).toMatch(/^Check the plan “Sharing” against the code/);
   });
 });

@@ -300,7 +300,7 @@ func (api *API) applyAnswerHelper(
 
 // researcher starts research for the assistant.
 type researcher interface {
-	StartResearch(ctx context.Context, scope, actionID, title, question string) (conversations.Helper, error)
+	StartResearch(ctx context.Context, scope, projectID, actionID, title, question string) (conversations.Helper, error)
 }
 
 // applyResearch starts a research helper on the action's question, on the
@@ -313,7 +313,13 @@ func (api *API) applyResearch(
 		writeError(w, http.StatusServiceUnavailable, "assistant_unavailable", "research needs real agents")
 		return "", nil, false
 	}
-	helper, err := starter.StartResearch(r.Context(), scope, action.ID, action.Title, action.Description)
+	// The project it names, from a workspace's chat or Mayka's own, keeps
+	// what it finds, while the chat still reaches that project.
+	projectID := action.ProjectID
+	if projectID != "" && conversations.Reaches(r.Context(), api.projects, scope, projectID) != nil {
+		projectID = ""
+	}
+	helper, err := starter.StartResearch(r.Context(), scope, projectID, action.ID, action.Title, action.Description)
 	if err != nil {
 		writeError(w, http.StatusConflict, "research_not_started", "the research could not be started: "+err.Error())
 		return "", nil, false

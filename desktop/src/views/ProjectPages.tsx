@@ -4,7 +4,7 @@ import { WorkGraph } from "./WorkGraph";
 import { getProject } from "../api/projects";
 import { createSession } from "../api/features";
 import { getProjectToolchain } from "../api/toolchains";
-import { getOpenVisionSession, getVision } from "../api/vision";
+import { getOpenVisionSession } from "../api/vision";
 import { ApiError } from "../api/client";
 import { WORK } from "../vocab";
 import type { AttentionItem, Project, ProjectToolchain, WorkKind } from "../api/types";
@@ -42,7 +42,7 @@ export function useProjectPages(
     page: PageTarget | null;
     setPage: (page: PageTarget | null) => void;
     onLoaded?: (name: string) => void;
-    /** A project just created from an idea, or being planned, opens on its vision. */
+    /** A project just created from an idea opens on its vision. */
     openOnLoad?: boolean;
   },
 ) {
@@ -112,15 +112,6 @@ export function useProjectPages(
       }
     } catch {
       setToolchain(null);
-    }
-    // A project being planned opens on its vision, which shows the planning
-    // in progress and opens the plan and its insights.
-    if (openOnLoad) {
-      getVision(id)
-        .then((vision) => {
-          if (vision.planning?.status === "planning") setPage({ mode: "vision" });
-        })
-        .catch(() => undefined);
     }
   }, [id, onLoaded, openOnLoad, setPage]);
 

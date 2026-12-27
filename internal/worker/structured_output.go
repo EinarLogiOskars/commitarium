@@ -123,9 +123,7 @@ func OutputJSONSchema(contract OutputContract) any {
 			[]string{"action", "message", "goal", "areas", "considerations", "open_questions"},
 		)
 	case OutputContractAssistantTurn:
-		return assistantTurnSchema(false)
-	case OutputContractAssistantPlanningTurn:
-		return assistantTurnSchema(true)
+		return assistantTurnSchema()
 	case OutputContractVisionPlan:
 		text := map[string]any{"type": "string"}
 		done := map[string]any{
@@ -502,7 +500,7 @@ func ResolveStructuredOutput(
 			return StructuredOutput{}, invalidStructuredOutput("work order brief response has an unknown action")
 		}
 
-	case OutputContractAssistantTurn, OutputContractAssistantPlanningTurn:
+	case OutputContractAssistantTurn:
 		var response struct {
 			Message   string                              `json:"message"`
 			Actions   []featureartifact.AssistantAction   `json:"actions"`
@@ -516,17 +514,6 @@ func ResolveStructuredOutput(
 			Show      string                              `json:"show"`
 			ShowIn    bool                                `json:"show_inside"`
 			Approve   []string                            `json:"approve"`
-			Plan      *struct {
-				Goal          string                     `json:"goal"`
-				Step          string                     `json:"step"`
-				Covered       []string                   `json:"covered"`
-				Decisions     []string                   `json:"decisions"`
-				OpenQuestions []string                   `json:"open_questions"`
-				Items         []featureartifact.PlanItem `json:"items"`
-				StackPresets  []string                   `json:"stack_presets"`
-				Frameworks    string                     `json:"frameworks"`
-				Document      string                     `json:"document"`
-			} `json:"plan"`
 		}
 		if err := decodeStructuredOutput(raw, &response); err != nil {
 			return StructuredOutput{}, err
@@ -543,23 +530,6 @@ func ResolveStructuredOutput(
 		}.Normalize()
 		if err != nil {
 			return StructuredOutput{}, invalidStructuredOutput("assistant turn: %v", err)
-		}
-		if contract == OutputContractAssistantPlanningTurn {
-			// The plan is applied as an update_plan of its own, first, so the
-			// turn's other actions see it.
-			if response.Plan == nil {
-				return StructuredOutput{}, invalidStructuredOutput("planning turn has no plan")
-			}
-			plan, err := featureartifact.AssistantTurn{Actions: []featureartifact.AssistantAction{{
-				Type: featureartifact.AssistantUpdatePlan, Reason: "The plan as it stands", Description: response.Plan.Goal,
-				Decisions: response.Plan.Decisions, OpenQuestions: response.Plan.OpenQuestions,
-				PlanItems: response.Plan.Items, StackPresets: response.Plan.StackPresets, Frameworks: response.Plan.Frameworks,
-				PlanStep: response.Plan.Step, PlanCovered: response.Plan.Covered, PlanDocument: response.Plan.Document,
-			}}}.Normalize()
-			if err != nil {
-				return StructuredOutput{}, invalidStructuredOutput("planning turn: %v", err)
-			}
-			turn.Actions = append(plan.Actions, turn.Actions...)
 		}
 		return StructuredOutput{
 			Event: Event{Type: EventMessage, Text: response.Message}, Disposition: DispositionSucceeded,
@@ -759,17 +729,10 @@ func ResolveStructuredOutput(
 	}
 }
 
-// assistantTurnSchema is the project assistant's turn. While a project's
-// vision is being planned, every turn also carries the plan as it stands,
-// which Commitarium applies at once (ONE_CONVERSATION_PLAN.md phase 2).
-func assistantTurnSchema(planning bool) map[string]any {
+// assistantTurnSchema is the project assistant's turn.
+func assistantTurnSchema() map[string]any {
 	text := map[string]any{"type": "string"}
-	types := append([]string(nil), assistantActionTypes...)
-	if !planning {
-		// A plan is opened only in a chat that is not planning.
-		types = append(types, "start_planning")
-	}
-	action := assistantActionSchema(types)
+	action := AssistantActionSchema()
 	properties := map[string]any{
 		"message": text,
 		"actions": map[string]any{"type": "array", "items": action},
@@ -836,39 +799,6 @@ func assistantTurnSchema(planning bool) map[string]any {
 	// so they are shown and spoken while she writes the rest.
 	required := []string{"message", "show", "show_inside", "hang_up", "approve", "questions", "chat_title", "overview",
 		"remember", "forget", "notes", "actions"}
-	if planning {
-		// The keys of both planning checklists (vision.PlanningChecklist and
-		// RoundChecklist), and review.
-		planKeys := []string{"purpose", "round", "features", "data", "look", "details", "priorities", "stack", "review"}
-		properties["plan"] = objectSchema(
-			map[string]any{
-				"goal": map[string]any{"type": "string", "description": "What the project is for, in two or three sentences; empty keeps it."},
-				"step": map[string]any{"type": "string", "enum": planKeys,
-					"description": "The checklist key the conversation is mostly on now (round only for a next round); review once everything is covered or the user says go."},
-				"covered": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": planKeys},
-					"description": "Every checklist key the plan now covers well enough to build, in any order; it replaces the plan's list."},
-				"decisions":      map[string]any{"type": "array", "items": text, "description": "Every decision made so far, one short line each, starting with its checklist key and a colon (\"look: dark theme\"); it replaces the plan's list."},
-				"open_questions": map[string]any{"type": "array", "items": text, "description": "Every question still open, one short line each, starting with its checklist key and a colon (\"data: which repositories\"); it replaces the plan's list."},
-				"items": map[string]any{"type": "array", "description": "The whole build plan, in order; empty keeps it.", "items": objectSchema(
-					map[string]any{
-						"priority":    map[string]any{"type": "integer", "description": "0 for P0 (the first version), 1 for P1 (next), and so on."},
-						"title":       text,
-						"description": text,
-						"items": map[string]any{"type": "array", "description": "The item's slices, when it is one feature built in several commits: each a sub-item that one work order builds. Otherwise empty.",
-							"items": objectSchema(map[string]any{"title": text, "description": text}, []string{"title", "description"})},
-					},
-					[]string{"priority", "title", "description", "items"},
-				)},
-				"stack_presets": map[string]any{"type": "array", "items": text, "description": "The stack's runtime presets, by ID, once it is decided; empty keeps it."},
-				"frameworks":    map[string]any{"type": "string", "description": "With stack_presets: the frameworks to build it with, in a few words. Otherwise empty."},
-				"document": map[string]any{"type": "string", "description": "The written plan in markdown, in full: the first draft, or its revision. " +
-					"Starts with a # title; then the goal, decisions with their reasons, design notes, and the slices as a numbered checklist " +
-					"(\"- [ ] 1. <title> — <what changes>; done when <...>\"), the same slices as items. Empty keeps it; empty until you write the draft."},
-			},
-			[]string{"goal", "step", "covered", "decisions", "open_questions", "items", "stack_presets", "frameworks", "document"},
-		)
-		required = append(required, "plan")
-	}
 	return objectSchema(properties, required)
 }
 
@@ -919,21 +849,16 @@ func trimmedItems(items []string) []string {
 	return trimmed
 }
 
-// assistantActionTypes are her actions; start_planning is offered only in
-// a chat that is not planning.
-var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "build_plan", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
+// assistantActionTypes are her actions.
+var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "update_plan", "build_plan", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
 
 // AssistantActionSchema is one of Mayka's actions, as her turn's actions
 // list holds it and as her act tool takes it.
 func AssistantActionSchema() map[string]any {
-	return assistantActionSchema(append(append([]string(nil), assistantActionTypes...), "start_planning"))
-}
-
-func assistantActionSchema(types []string) map[string]any {
 	text := map[string]any{"type": "string"}
 	return objectSchema(
 		map[string]any{
-			"type":                 map[string]any{"type": "string", "enum": types},
+			"type":                 map[string]any{"type": "string", "enum": assistantActionTypes},
 			"reason":               map[string]any{"type": "string", "description": "Why, in a line. For drop_goal_item: why the user wants the item skipped."},
 			"title":                text,
 			"description":          text,
@@ -969,16 +894,33 @@ func assistantActionSchema(types []string) map[string]any {
 				"items": objectSchema(map[string]any{"work_order_id": text, "builds_on": map[string]any{"type": "array", "items": text}}, []string{"work_order_id", "builds_on"})},
 			"aliases": map[string]any{"type": "array", "description": "For deploy_app with a domain: the app's extra addresses, which reach the same app, each a domain and a name (empty for the domain itself). Otherwise empty.",
 				"items": objectSchema(map[string]any{"domain": text, "name": text}, []string{"domain", "name"})},
-			"app":          map[string]any{"type": "string", "description": "For set_app_access: the app's main address, such as notes.example.com, as the server's facts list it; empty is this project's app. Otherwise empty."},
-			"groups":       map[string]any{"type": "array", "items": text, "description": "For set_app_access or deploy_app with company: the groups that may open it; empty is anyone at the company. Otherwise empty."},
-			"test_app":     map[string]any{"type": "boolean", "description": "For delegate: true has the helper test the project's running app in a throwaway test copy of its main branch, with its test accounts and a browser; it reports with screenshots. Otherwise false."},
-			"asked":        map[string]any{"type": "boolean", "description": "True when the user's latest message asked for exactly this action and you guessed nothing it needs (such as an address, a domain or groups they did not give and the facts do not settle). For deploy_app, add_domain, install_authentik, set_app_access, set_apps_page and list_on_apps_page the app then applies it at once; for an action on a work order the user created, it lets you take it, and the work order becomes yours to drive; for continue_work_order on a round limit that is the user's, it says the guidance is the decision they just gave. Otherwise false."},
-			"take":         map[string]any{"type": "boolean", "description": "Your choice for this action: true takes it (Commitarium applies it right after your turn, unless a hard limit keeps it for the user), false asks for it as a card the user approves. When unsure, false."},
-			"level":        map[string]any{"type": "string", "enum": []string{"", "ask_first", "build_everything"}, "description": "For set_say: the new level of how much you do here; empty keeps it. Otherwise empty."},
-			"words":        map[string]any{"type": "string", "description": "For set_say: your own words, in full, for what the user told you about how much to do here beyond the level (\"advise only\", \"deploy after each change\"); empty keeps them. Otherwise empty."},
-			"project_id":   map[string]any{"type": "string", "description": "In a workspace's chat: the ID of the workspace's project the action acts on, for every action on a project (prj_…). Empty in a project's own chat, at the top level, and for research, answer_helper, revise, create_app, plan_project, the server's setup cards, a delegate that does not test an app, and the workspace cards."},
-			"workspace_id": map[string]any{"type": "string", "description": "For move_project: the workspace (grp_…) the projects move into; empty moves them out of their workspace. For delete_workspace: the workspace to delete; empty in that workspace's own chat. Otherwise empty."},
-			"project_ids":  map[string]any{"type": "array", "items": text, "description": "For create_workspace: existing projects (prj_…) to move into the new workspace; in a project's chat that project joins anyway. For move_project: the projects to move; in a project's chat only that project, or empty for it. Otherwise empty."},
+			"app":           map[string]any{"type": "string", "description": "For set_app_access: the app's main address, such as notes.example.com, as the server's facts list it; empty is this project's app. Otherwise empty."},
+			"groups":        map[string]any{"type": "array", "items": text, "description": "For set_app_access or deploy_app with company: the groups that may open it; empty is anyone at the company. Otherwise empty."},
+			"test_app":      map[string]any{"type": "boolean", "description": "For delegate: true has the helper test the project's running app in a throwaway test copy of its main branch, with its test accounts and a browser; it reports with screenshots. Otherwise false."},
+			"asked":         map[string]any{"type": "boolean", "description": "True when the user's latest message asked for exactly this action and you guessed nothing it needs (such as an address, a domain or groups they did not give and the facts do not settle). For deploy_app, add_domain, install_authentik, set_app_access, set_apps_page and list_on_apps_page the app then applies it at once; for an action on a work order the user created, it lets you take it, and the work order becomes yours to drive; for continue_work_order on a round limit that is the user's, it says the guidance is the decision they just gave. Otherwise false."},
+			"take":          map[string]any{"type": "boolean", "description": "Your choice for this action: true takes it (Commitarium applies it right after your turn, unless a hard limit keeps it for the user), false asks for it as a card the user approves. When unsure, false."},
+			"level":         map[string]any{"type": "string", "enum": []string{"", "ask_first", "build_everything"}, "description": "For set_say: the new level of how much you do here; empty keeps it. Otherwise empty."},
+			"words":         map[string]any{"type": "string", "description": "For set_say: your own words, in full, for what the user told you about how much to do here beyond the level (\"advise only\", \"deploy after each change\"); empty keeps them. Otherwise empty."},
+			"project_id":    map[string]any{"type": "string", "description": "In a workspace's chat: the ID of the workspace's project the action acts on, for every action on a project (prj_…). Empty in a project's own chat, at the top level, and for research, answer_helper, revise, create_app, plan_project, the server's setup cards, a delegate that does not test an app, and the workspace cards."},
+			"workspace_id":  map[string]any{"type": "string", "description": "For move_project: the workspace (grp_…) the projects move into; empty moves them out of their workspace. For delete_workspace: the workspace to delete; empty in that workspace's own chat. Otherwise empty."},
+			"project_ids":   map[string]any{"type": "array", "items": text, "description": "For create_workspace: existing projects (prj_…) to move into the new workspace; in a project's chat that project joins anyway. For move_project: the projects to move; in a project's chat only that project, or empty for it. Otherwise empty."},
+			"plan_id":       map[string]any{"type": "string", "description": "For build_plan: the plan to build, by its ID from the state; empty for the plan this same reply writes. For update_plan: the plan to revise; empty writes a new plan. Otherwise empty."},
+			"plan_document": map[string]any{"type": "string", "description": "For update_plan: the written plan in markdown, in full. Starts with a # title; then the goal, decisions with their reasons, design notes, and the slices as a numbered checklist (\"- [ ] 1. <title> — <what changes>; done when <...>\"), the same slices as plan_items. Otherwise empty."},
+			"plan_items": map[string]any{"type": "array", "description": "For update_plan: the plan's slices, in order, same titles as in plan_document. Otherwise empty.", "items": objectSchema(
+				map[string]any{
+					"priority":    map[string]any{"type": "integer", "description": "0 for what the plan needs first, 1 for what can wait, and so on."},
+					"title":       text,
+					"description": text,
+					"items": map[string]any{"type": "array", "description": "The item's slices, when it is one feature built in several commits: each a sub-item that one work order builds. Otherwise empty.",
+						"items": objectSchema(map[string]any{"title": text, "description": text}, []string{"title", "description"})},
+				},
+				[]string{"priority", "title", "description", "items"},
+			)},
+			"decisions":      map[string]any{"type": "array", "items": text, "description": "For update_plan: every decision the plan rests on, a short line each. Otherwise empty."},
+			"open_questions": map[string]any{"type": "array", "items": text, "description": "For update_plan: what is still open or assumed, a short line each. Otherwise empty."},
+			"plan_uses":      map[string]any{"type": "array", "items": text, "description": "For update_plan: the research (by title) and helper files such as mockups (by file name) the plan was written from. Otherwise empty."},
+			"stack_presets":  map[string]any{"type": "array", "items": text, "description": "For update_plan, when the plan decides the stack: its runtime presets, by ID. Otherwise empty."},
+			"frameworks":     map[string]any{"type": "string", "description": "With stack_presets: the frameworks to build with, in a few words. Otherwise empty."},
 		},
 		[]string{
 			"type", "reason", "title", "description", "vision_item_id", "steps",
@@ -987,6 +929,7 @@ func assistantActionSchema(types []string) map[string]any {
 			"work_order_id", "when", "how", "priority", "guidance", "after", "builds_on", "links", "after_project", "after_when", "helper", "brief", "app_brief", "assumptions",
 			"attachments", "domain", "name", "aliases", "app", "groups", "asked", "test_app", "take", "level", "words", "project_id",
 			"workspace_id", "project_ids",
+			"plan_id", "plan_document", "plan_items", "decisions", "open_questions", "plan_uses", "stack_presets", "frameworks",
 		},
 	)
 }

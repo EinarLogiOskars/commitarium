@@ -1,6 +1,6 @@
 import { request } from "./client";
 
-// The files attached to a project (planning mode): specs, API docs, sample
+// The files attached to a project: specs, API docs, sample
 // exports. The assistant, its helpers, and the agents read them in their
 // checkouts; they are never committed.
 

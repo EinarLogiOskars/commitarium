@@ -23,7 +23,7 @@ import (
 
 // StartResearch starts the research helper on question for the action, on
 // the assistant's agent and model. title names it in a few words.
-func (service *Service) StartResearch(ctx context.Context, scope, actionID, title, question string) (Helper, error) {
+func (service *Service) StartResearch(ctx context.Context, scope, projectID, actionID, title, question string) (Helper, error) {
 	settings, err := service.Readiness(ctx)
 	if err != nil {
 		return Helper{}, err
@@ -55,7 +55,12 @@ func (service *Service) StartResearch(ctx context.Context, scope, actionID, titl
 	}); err != nil {
 		return Helper{}, fmt.Errorf("%w: start the research: %v", ErrUnavailable, err)
 	}
-	return Helper{ID: id, Kind: HelperResearch, Title: title, Agent: settings.Agent}, nil
+	helper := Helper{ID: id, Kind: HelperResearch, Title: title, Agent: settings.Agent}
+	if !inProject(scope) {
+		// From a workspace's chat or her own, the project it names, if any.
+		helper.ProjectID = projectID
+	}
+	return helper, nil
 }
 
 // readResearch reads the research helper's attempt: its findings once it

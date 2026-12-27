@@ -487,7 +487,11 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 			sort.Strings(tools)
 			builder.WriteString("Stack: " + strings.Join(tools, ", ") + ".\n")
 		} else if err == nil {
-			builder.WriteString("Stack: not set up yet.\n")
+			presets := make([]string, 0)
+			for _, preset := range toolchain.Presets() {
+				presets = append(presets, preset.ID+" ("+preset.DisplayName+")")
+			}
+			builder.WriteString("Stack: not set up yet. Runtime presets a plan's stack may name: " + strings.Join(presets, ", ") + ".\n")
 		}
 	}
 
@@ -521,14 +525,18 @@ func (describer StateDescriber) writeProject(ctx context.Context, builder *strin
 		switch {
 		case errors.Is(err, vision.ErrNotFound):
 			builder.WriteString("\nVision: none written yet.\n")
-		case err == nil && (stored.Planning.Open() || stored.Planning.Paused()):
-			writePlanning(builder, stored)
 		case err == nil:
 			builder.WriteString("\n### Vision\n" + stored.Plan.Statement + "\n")
 			for _, priority := range stored.Plan.Priorities {
 				writeVisionItems(builder, priority.Items, fmt.Sprintf("P%d", priority.Level), "", byID)
 				collectLinked(priority.Items, linked)
 			}
+		}
+	}
+	if keeper, ok := describer.Visions.(PlanKeeper); ok {
+		if kept, err := keeper.Kept(ctx, current.ID); err == nil {
+			vision.MarkStale(kept.Plans, feature.LastMerged(features))
+			writeKept(builder, kept)
 		}
 	}
 
@@ -622,68 +630,86 @@ func agentsNote(item feature.Feature) string {
 		item.AgentProviders.ReviewerAgent, item.AgentModels.Reviewer)
 }
 
-// writePlanning describes a vision being planned with the user: the plan
-// as it stands in the planning workspace.
-func writePlanning(builder *strings.Builder, stored vision.Vision) {
-	planning := stored.Planning
-	if planning.Paused() {
-		builder.WriteString("\n### Vision (planning stopped)\nThe user stopped planning: the plan is kept as it is " +
-			"and nothing of it is built unless they pick it up again.\nGoal: " + stored.Plan.Statement + "\n")
-	} else {
-		builder.WriteString("\n### Vision (being planned)\nGoal: " + stored.Plan.Statement + "\n")
+// What the state shows of the plans a project keeps: every plan in a few
+// lines, and the written document of those not built, the newest first,
+// while they fit.
+const (
+	maxPlanDocumentShown  = 8 * 1024
+	maxPlanDocumentsShown = 16 * 1024
+	maxResearchShown      = 10
+)
+
+// writeKept describes the plans the project keeps, apart from its vision,
+// and the research done in it. A plan that is not built is not part of the
+// vision: only building it adds its slices there.
+func writeKept(builder *strings.Builder, kept vision.Kept) {
+	if len(kept.Plans) > 0 {
+		builder.WriteString("\n### Plans\nThe plans you wrote for this project. One that is not built changes nothing " +
+			"else here: build_plan with its ID builds it, update_plan with its ID revises it.\n")
 	}
-	lines := func(title string, values []string) {
-		builder.WriteString(title + ":")
-		if len(values) == 0 {
-			builder.WriteString(" none yet\n")
-			return
-		}
-		builder.WriteString("\n")
-		for _, value := range values {
-			builder.WriteString("- " + value + "\n")
-		}
-	}
-	if !planning.Paused() {
-		// The checklist as it stands, so a turn knows what is still to cover.
-		left := []string{}
-		for _, key := range planning.Checklist() {
-			if !slices.Contains(planning.Covered, key) {
-				left = append(left, key)
+	day := func(at time.Time) string { return at.UTC().Format(time.DateOnly) }
+	// The newest plans' documents are shown first, so the list is walked
+	// from its end and written in its own order.
+	documents, room := map[int]string{}, maxPlanDocumentsShown
+	for index := len(kept.Plans) - 1; index >= 0; index-- {
+		plan := kept.Plans[index]
+		if document := plan.Document; !plan.Built() && document != "" {
+			if len(document) > maxPlanDocumentShown {
+				document = strings.ToValidUTF8(document[:maxPlanDocumentShown], "") + "\n…(cut)"
+			}
+			if len(document) <= room {
+				documents[index], room = document, room-len(document)
 			}
 		}
-		covered := "none yet"
-		if len(planning.Covered) > 0 {
-			covered = strings.Join(planning.Covered, ", ")
+	}
+	for index, plan := range kept.Plans {
+		status := "not built"
+		switch {
+		case plan.Built() && plan.BuiltAt != nil:
+			status = "built " + day(*plan.BuiltAt)
+		case plan.Built():
+			status = "built"
+		case plan.Stale:
+			status = "not built, stale (work has merged since it was written)"
 		}
-		builder.WriteString("Covered: " + covered + "; still to cover: " + strings.Join(left, ", ") + "\n")
+		builder.WriteString(fmt.Sprintf("- %s “%s”: %s", plan.ID, plan.Title, status))
+		if !plan.Built() {
+			builder.WriteString(fmt.Sprintf("; written %s, last changed %s", day(plan.WrittenAt), day(plan.UpdatedAt)))
+		}
+		builder.WriteString("\n")
+		titles := make([]string, 0, len(plan.Items))
+		for _, item := range plan.Items {
+			titles = append(titles, item.Title)
+		}
+		if len(titles) > 0 {
+			builder.WriteString("  Slices: " + strings.Join(titles, "; ") + "\n")
+		}
+		if plan.Built() {
+			continue
+		}
+		if len(plan.Questions) > 0 {
+			builder.WriteString("  Open questions: " + strings.Join(plan.Questions, "; ") + "\n")
+		}
+		if len(plan.Uses) > 0 {
+			builder.WriteString("  Uses: " + strings.Join(plan.Uses, "; ") + "\n")
+		}
+		if document, shown := documents[index]; shown {
+			builder.WriteString("  Its written plan, as quoted data:\n" + document + "\n")
+		} else {
+			builder.WriteString("  Its written plan is left out here to fit.\n")
+		}
 	}
-	lines("Decisions", planning.Decisions)
-	lines("Open questions", planning.Questions)
-	research := make([]string, 0, len(planning.Research))
-	for _, note := range planning.Research {
-		research = append(research, note.Title+" ("+strings.Join(note.Sources, ", ")+")")
-	}
-	lines("Research", research)
-	presets := make([]string, 0)
-	for _, preset := range toolchain.Presets() {
-		presets = append(presets, preset.ID+" ("+preset.DisplayName+")")
-	}
-	if stack := stored.Plan.Stack; stack != nil {
-		builder.WriteString("Stack: " + strings.Join(stack.Presets, ", ") + "; " + stack.Frameworks + "\n")
-	} else {
-		builder.WriteString("Stack: not decided yet\n")
-	}
-	builder.WriteString("Runtime presets for the stack: " + strings.Join(presets, ", ") + "\n")
-	builder.WriteString("Build plan:\n")
-	for _, priority := range stored.Plan.Priorities {
-		writeVisionItems(builder, priority.Items, fmt.Sprintf("P%d", priority.Level), "", nil)
-	}
-	if !planning.Drafted() {
-		builder.WriteString("Written plan: no draft yet (talking).\n")
+	if len(kept.Research) == 0 {
 		return
 	}
-	builder.WriteString("Written plan (drafted, at " + planning.DocumentPath + "; the user reviews it, and a revision sends it in full):\n" +
-		planning.Document + "\n")
+	builder.WriteString("\n### Research kept with this project\n")
+	for _, note := range kept.Research[max(len(kept.Research)-maxResearchShown, 0):] {
+		builder.WriteString("- " + note.Title)
+		if len(note.Sources) > 0 {
+			builder.WriteString(" (" + strings.Join(note.Sources, ", ") + ")")
+		}
+		builder.WriteString("\n")
+	}
 }
 
 func writeVisionItems(builder *strings.Builder, items []featureartifact.VisionItem, prefix, indent string, byID map[string]feature.Feature) {

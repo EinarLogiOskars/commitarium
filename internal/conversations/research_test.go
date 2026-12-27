@@ -32,7 +32,7 @@ func TestResearchBringsItsFindingsBackToTheAssistant(t *testing.T) {
 	if err != nil || len(actions) != 1 || actions[0].ID != "act_vat" {
 		t.Fatalf("autopilot = %+v, %v", actions, err)
 	}
-	helper, err := service.StartResearch(t.Context(), TopLevel, "act_vat", "Iceland's VAT rates",
+	helper, err := service.StartResearch(t.Context(), TopLevel, "", "act_vat", "Iceland's VAT rates",
 		"Which VAT rates apply in Iceland, and when is a return due?")
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestResearchBringsItsFindingsBackToTheAssistant(t *testing.T) {
 // Research that stops short wakes the assistant to decide what next.
 func TestResearchThatFailsWakesTheAssistant(t *testing.T) {
 	service, worker := newTestService(t)
-	helper, err := service.StartResearch(t.Context(), "prj_test", "act_1", "Invoice format", "Which fields must an invoice have?")
+	helper, err := service.StartResearch(t.Context(), "prj_test", "", "act_1", "Invoice format", "Which fields must an invoice have?")
 	if err != nil {
 		t.Fatal(err)
 	}

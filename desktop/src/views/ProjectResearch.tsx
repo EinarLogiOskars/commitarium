@@ -9,77 +9,47 @@ import {
   removeDocument,
   type ProjectDocument,
 } from "../api/documents";
-import type { ResearchNote, Vision, VisionPlanning } from "../api/types";
+import type { ResearchNote } from "../api/types";
 import { openExternal } from "../ipc";
 import { DOCUMENTS_CHANGED } from "./Attachments";
 import { ASSISTANT_CHANGED } from "./chatEvents";
 import { Markdown } from "./Markdown";
-import { groupByTopic, TOPICS, withoutTopic } from "./visionPlans";
+import { groupByTopic } from "./visionPlans";
 
-// What the assistant works from while planning (the Plan card's Insights),
-// and the pieces the vision page shows of what the project was planned
-// from: decisions by topic, research with its sources, and the project's
-// documents. They took over from the planning workspace page (ADR-039).
+// What a project keeps of its planning besides the plans themselves, as the
+// Vision page shows it: the research done in it, a plan's decisions by
+// topic, and the project's documents.
 
-/** The checklist keys of a planning (vision.PlanningChecklist, or
- * RoundChecklist for a next round). */
-const CHECKLIST = ["purpose", "features", "data", "look", "details", "priorities", "stack"];
-const ROUND_CHECKLIST = ["round", "features", "data", "look", "details", "priorities"];
-
-/** The assistant's working notes for the planning session in progress:
- * what the plan covers, the decisions so far, the open questions, research
- * with its sources (and what it is still looking up), and the documents. */
-export function PlanInsights({ projectId, vision }: { projectId: string; vision: Vision }) {
-  const planning = vision.planning;
+/** The research kept with the project (ADR-043), the newest first: what
+ * Mayka looked up, for a plan or not, and what she is looking up now. */
+export function ProjectResearch({
+  projectId,
+  notes,
+}: {
+  projectId: string;
+  notes: ResearchNote[];
+}) {
   const researching = useResearching(projectId);
-  if (!planning) return <p className="muted">Nothing is being planned.</p>;
   return (
-    <div className="plan-insights">
-      <section>
-        <h3>What the plan covers</h3>
-        <CoveredList planning={planning} />
-      </section>
-      <section>
-        <h3>Decisions so far</h3>
-        <DecisionGroups lines={planning.decisions} empty="Nothing decided yet." />
-      </section>
-      <section>
-        <h3>Open questions</h3>
-        {planning.open_questions.length === 0 ? (
-          <p className="muted note">Nothing open.</p>
-        ) : (
-          <ul className="planning__list planning__list--open">
-            {planning.open_questions.map((q) => (
-              <li key={q}>{withoutTopic(q)}</li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section>
-        <h3>Research</h3>
-        {researching.length > 0 && (
-          <ul className="planning__list">
-            {researching.map((title) => (
-              <li key={title} className="assistant__applied--running">
-                <span className="assistant__pulse" aria-hidden /> Looking up {title}…
-              </li>
-            ))}
-          </ul>
-        )}
-        <ResearchList
-          notes={planning.research}
-          empty={
-            researching.length > 0
-              ? null
-              : "When something needs looking up, Mayka does it and the findings show here."
-          }
-        />
-      </section>
-      <section>
-        <h3>Documents</h3>
-        <ProjectDocuments projectId={projectId} />
-      </section>
-    </div>
+    <>
+      {researching.length > 0 && (
+        <ul className="planning__list planning__researching">
+          {researching.map((title) => (
+            <li key={title} className="assistant__applied--running">
+              <span className="assistant__pulse" aria-hidden /> Looking up {title}…
+            </li>
+          ))}
+        </ul>
+      )}
+      <ResearchList
+        notes={[...notes].reverse()}
+        empty={
+          researching.length > 0
+            ? null
+            : "When something needs looking up, Mayka does it and the findings are kept here."
+        }
+      />
+    </>
   );
 }
 
@@ -100,35 +70,6 @@ function useResearching(projectId: string): string[] {
     };
   }, [projectId]);
   return researching;
-}
-
-/** The planning's checklist, with what the plan covers ticked and the topic
- * the conversation is on marked. */
-export function CoveredList({ planning }: { planning: VisionPlanning }) {
-  const keys = planning.round ? ROUND_CHECKLIST : CHECKLIST;
-  const covered = new Set(planning.covered ?? []);
-  return (
-    <ul className="plan-covered">
-      {keys.map((key) => {
-        const label = TOPICS.find((t) => t.key === key)?.label ?? key;
-        const done = covered.has(key);
-        return (
-          <li
-            key={key}
-            className={`plan-covered__item ${done ? "plan-covered__item--done" : ""} ${
-              planning.step === key ? "plan-covered__item--now" : ""
-            }`}
-            title={planning.step === key ? "The conversation is on this now" : undefined}
-          >
-            <span className="plan-covered__mark" aria-hidden>
-              {done ? "✓" : ""}
-            </span>
-            {label}
-          </li>
-        );
-      })}
-    </ul>
-  );
 }
 
 /** Decisions grouped by their topic. */

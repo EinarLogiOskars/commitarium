@@ -162,7 +162,7 @@ func (api *API) createPlannedProject(w http.ResponseWriter, r *http.Request, nam
 
 // planProject starts planning a new project (ADR-038): the top-level chat
 // it came from moves into it as one of its chats, and startPlanning starts
-// its planning there. It answers the moved chat, or an empty conversation
+// it there. It answers the moved chat, or an empty conversation
 // when the chat could not move (an assistant without chats).
 func (api *API) planProject(
 	w http.ResponseWriter, r *http.Request, chat, projectID, name, notes, goal string,
@@ -196,10 +196,11 @@ func (api *API) planProject(
 	return current, true
 }
 
-// startPlanning starts a new project's planning in the chat that moved into
-// it (moved, or none): its assistant keeps notes in its own notes, and its
-// vision is planned from goal with the user. The assistant hears the chat's
-// transcript as planning starts, so nothing said there is asked again.
+// startPlanning starts a new project in the chat that moved into it (moved,
+// or none): its assistant keeps notes in its own notes, goal becomes its
+// vision's statement, and she is woken to plan it with the user toward its
+// first plan (beginVisionHandler). She hears the chat's transcript, so
+// nothing said there is asked again.
 func (api *API) startPlanning(ctx context.Context, projectID string, moved conversations.Conversation, notes, goal string) error {
 	ctx = conversations.InChat(ctx, moved.Chat)
 	conversation := "/api/v1/assistant/conversations/" + url.PathEscape(projectID)
@@ -208,9 +209,9 @@ func (api *API) startPlanning(ctx context.Context, projectID string, moved conve
 			return err
 		}
 	}
-	// Starting it wakes the project's assistant to plan it with the user.
-	return api.callOwn(ctx, http.MethodPost, "/api/v1/projects/"+url.PathEscape(projectID)+"/vision/planning", "",
-		startPlanningRequest{Goal: goal, Transcript: transcript(moved.Messages), Chat: moved.Chat, Idea: goal}, nil)
+	// Beginning it wakes the project's assistant to plan it with the user.
+	return api.callOwn(ctx, http.MethodPost, "/api/v1/projects/"+url.PathEscape(projectID)+"/vision/begin", "",
+		beginVisionRequest{Goal: goal, Transcript: transcript(moved.Messages), Chat: moved.Chat}, nil)
 }
 
 // overviewSeeder gives a new project its first overview.

@@ -668,8 +668,7 @@ func (session *session) partialEvents(partial partialStreamEvent) []worker.Event
 		case "text":
 			// Only what comes before the reply: words after it ("Done.")
 			// would be taken for a new start and the reply said twice.
-			if !session.replied && (session.outputContract == worker.OutputContractAssistantTurn ||
-				session.outputContract == worker.OutputContractAssistantPlanningTurn) {
+			if !session.replied && session.outputContract == worker.OutputContractAssistantTurn {
 				session.asideSeen++
 				session.asides[partial.Index] = &aside{stream: fmt.Sprintf("aside:%d", session.asideSeen)}
 			}
@@ -770,7 +769,7 @@ func isStructuredEnvelope(contract worker.OutputContract, text string) bool {
 		discriminator = "effect"
 	case worker.OutputContractSessionOpening:
 		discriminator = "title"
-	case worker.OutputContractAssistantTurn, worker.OutputContractAssistantPlanningTurn:
+	case worker.OutputContractAssistantTurn:
 		discriminator = "actions"
 	}
 	_, ok := object[discriminator]

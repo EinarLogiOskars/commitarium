@@ -118,17 +118,19 @@ company. Each part stands on its own.
 
 Behind the apps is a full software workshop. Turn on **Developer mode** in
 Settings to see it: your projects and their chats in a sidebar, the chat in
-the centre, and cards beside it for the plan, work orders, agents at work,
+the centre, and cards beside it for plans, work orders, agents at work,
 preview, and sync. Everything runs on your machine, in Docker, with a private
 Forgejo instance keeping the history.
 
 - **Independent review.** A lead agent builds and a reviewer, ideally from
   another provider, checks the plan and the code, as separate sessions, so no
   model signs off on its own work. Every change goes through a pull request.
-- **Plans.** To think a change through before anything is built, ask Mayka
-  for a plan; she also opens one herself when the work is big or vague. She
-  asks what she needs, can mock up what you will see, then writes a plan in
-  commit-sized slices, and **Build it** hands them to autopilot.
+- **Plans.** To think a change through before anything is built, talk it
+  over with Mayka; she also suggests it herself when the work is big or
+  vague. She asks what she needs, can look things up and mock up what you
+  will see, then writes a plan in commit-sized slices. The plan is kept with
+  the project, on its Vision page, and holds nothing back: **Build it** hands
+  its slices to autopilot now, later, or never.
 - **Work that fits the task.** A work order can run in full (clarify, plan,
   implement, review), planned, or as a quick change. Sessions let you steer an
   agent turn by turn for small edits.

@@ -21,18 +21,15 @@ func (projects listedProjects) List(context.Context) ([]project.Project, error) 
 func TestTheWrittenPlanReachesEachSlicesCheckout(t *testing.T) {
 	service, _ := newTestService(t)
 	ctx := t.Context()
-	if _, _, err := service.StartPlanning(ctx, "prj_shop", "Keep stock in step.", "main"); err != nil {
-		t.Fatal(err)
-	}
 	const document = "# Stock\n\n- [ ] 1. Read stock\n- [ ] 2. Report differences"
-	drafted, err := service.UpdatePlanning(ctx, "prj_shop", PlanningUpdate{
-		Document: document,
-		Items:    []featureartifact.PlanItem{{Title: "Read stock"}, {Title: "Report differences"}},
+	plan, err := service.WritePlan(ctx, "prj_shop", PlanDraft{
+		Goal: "Keep stock in step.", Document: document,
+		Items: []featureartifact.PlanItem{{Title: "Read stock"}, {Title: "Report differences"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := service.FinishPlanning(ctx, "prj_shop")
+	built, err := service.BuildPlan(ctx, "prj_shop", plan.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +39,7 @@ func TestTheWrittenPlanReachesEachSlicesCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	path := drafted.Planning.DocumentPath
+	path := plan.DocumentPath
 	ready := service.ForCheckouts(listedProjects{{
 		ID: "prj_shop", ForgejoRepository: &project.ForgejoRepository{Owner: "owner", Name: "shop"},
 	}})

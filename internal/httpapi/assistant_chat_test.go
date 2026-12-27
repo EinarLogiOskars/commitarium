@@ -28,8 +28,10 @@ type conversationStub struct {
 	action         conversations.Action
 	resolvedStatus conversations.ActionStatus
 	resolvedResult string
-	settled        bool
-	goalLevel      int
+	// resolvedCreated is what the resolved action created.
+	resolvedCreated conversations.Created
+	settled         bool
+	goalLevel       int
 	// handling names the work orders autopilot is on.
 	handling map[string]bool
 	// blockedAt is the blocker time attention last asked about.
@@ -153,8 +155,8 @@ func (stub *conversationStub) StopGoal(_ context.Context, scope string) (convers
 	return conversations.Conversation{Scope: scope}, nil
 }
 
-func (stub *conversationStub) Resolve(_ context.Context, _ string, _ string, status conversations.ActionStatus, result string, _ conversations.Created) (conversations.Conversation, error) {
-	stub.resolvedStatus, stub.resolvedResult = status, result
+func (stub *conversationStub) Resolve(_ context.Context, _ string, _ string, status conversations.ActionStatus, result string, created conversations.Created) (conversations.Conversation, error) {
+	stub.resolvedStatus, stub.resolvedResult, stub.resolvedCreated = status, result, created
 	return conversations.Conversation{}, nil
 }
 
