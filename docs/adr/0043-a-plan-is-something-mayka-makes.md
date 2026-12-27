@@ -46,8 +46,12 @@ What stands:
 - **Vision items only at Build it.** The same reply that writes a plan
   offers `build_plan` for it, a card the user approves, by tap or by a
   spoken yes on a call. Only then do the plan's slices become vision items,
-  in priorities after what the vision has, and the plan is marked built with
-  those items recorded. Building is optional and may come at any time or
+  in priorities after those of the vision that still have work to do
+  (priorities whose items are all delivered are used again), and the plan is
+  marked built with those items recorded. A Build it card always names the
+  one plan it builds: the plan its own reply wrote, or one named by ID. A
+  card that can name none is not kept, so no card builds a plan other than
+  the one it was offered for. Building is optional and may come at any time or
   never. There is no snapshot of the vision to put back: a plan that is not
   built never touched it, and one that is not wanted is deleted. Built plans
   stay as records.
@@ -56,7 +60,9 @@ What stands:
   it against the code as it is now, revise it, and say what changed before
   she offers to build it. Build it works all the same.
 - **Research belongs to the project.** Findings are kept with the project
-  whenever research finishes, whether or not a plan is ever written; helpers'
+  whenever research finishes, whether or not a plan is ever written (from a
+  workspace's chat or Mayka's own, with the project the research names);
+  helpers'
   files stay where they are. A plan only names what it used, so deleting a
   plan deletes nothing else, and another plan may use the same research.
 - **A new project starts the same way.** It is created with its goal as the

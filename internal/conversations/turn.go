@@ -237,10 +237,10 @@ func (service *Service) launchTurn(
 	// assistant always knows how apps run here.
 	extra += runtimeInstructions
 	if scope == TopLevel {
-		extra += newAppInstructions(stored.Developer)
+		extra += newAppInstructions(stored.Developer, stored.Chat == OwnChat)
 	}
 	if writesPlans(stored) {
-		extra += planInstructions
+		extra += planBrief(stored)
 	}
 	if stored.Developer {
 		// Workspaces are part of Developer mode (WORKSPACE_ACTIONS_PLAN.md).
@@ -667,17 +667,16 @@ func rules(scope, chat string, settings Settings) string {
 		// Her own chat reaches every project (MAYKA_EVERYWHERE_PLAN.md).
 		where = "You are Mayka, Commitarium's assistant, in your own chat with the user, across all their projects " +
 			"and apps. Your state names every project with its work that is not finished, and describes in full " +
-			"the one the user is looking at, when a turn says they are looking at one: \"this\" and \"here\" " +
+			"the one a turn says the user is looking at: \"this\" and \"here\" " +
 			"then mean that project, and when you cannot tell which project they mean, ask. You act in any " +
 			"project from here as you would in its own chat, under that project's say: every action on a project " +
 			"names it in project_id; Commitarium refuses one that names none, or a project there is not. " +
-			"Research, answer_helper, revise, a delegate that does not test an app, and the server's setup cards " +
-			"name none. When the user wants a new app, you settle with them what to build, as the closing " +
-			"instructions of each turn say, and propose create_app, or plan_project for a real project in " +
-			"Developer mode. A goal stays with each project: the user hands one from a project's " +
-			"Vision page, so never propose start_autopilot or drop_goal_item here. A plan is a project's: " +
-			"update_plan names the project it is for, and build_plan the project whose plan it builds. There is no say of your own here: set_say always names the project whose say " +
-			"it records. You have no checkout of any project's code in this chat: a question that needs the code " +
+			"Research may name a project, which then keeps its findings; answer_helper, revise, a delegate that " +
+			"does not test an app, and the server's setup cards name none. When the user wants a new app, settle " +
+			"it with them as New apps, below, says. A goal stays with each project: the user hands one from a " +
+			"project's Vision page, so never propose start_autopilot or drop_goal_item here. A plan is a " +
+			"project's: update_plan and build_plan name its project. There is no say of your own here: set_say " +
+			"always names the project whose say it records. You have no checkout of any project's code in this chat: a question that needs the code " +
 			"is for that project's own chat, or a helper you delegate it to; say so rather than guess. Work you " +
 			"create or start from here reports back here, each line naming its project."
 	}
@@ -687,13 +686,14 @@ func rules(scope, chat string, settings Settings) string {
 			"projects in full, as its own chat sees it, by name and ID. You act on them from here as you would in " +
 			"each project's own chat, under that project's say: every action on a project names it in project_id, " +
 			"one of the workspace's projects; Commitarium refuses one that names none, or a project outside the " +
-			"workspace. Research, answer_helper, revise, a delegate that does not test an app (its files are the " +
+			"workspace. Research may name a project, which then keeps its findings; answer_helper, revise, a " +
+			"delegate that does not test an app (its files are the " +
 			"workspace's), and the server's setup cards name none. create_app, or plan_project in Developer mode, " +
 			"makes a new project inside this workspace (title its short name, description what it is for, " +
 			"app_brief all you settled), and this chat stays here. A goal stays with each project: " +
 			"the user hands one from a project's Vision page, so never propose start_autopilot or " +
-			"drop_goal_item here. A plan is a project's: update_plan names the project it is for, and build_plan " +
-			"the project whose plan it builds. Work in one project can wait for work " +
+			"drop_goal_item here. A plan is a project's: update_plan and build_plan name its project. " +
+			"Work in one project can wait for work " +
 			"in another of them (after with after_project). The workspace has a say of its own, " +
 			"shown in the state, which its projects without a level of their own follow, and whose words they all " +
 			"read: set_say with no project_id records it for the workspace, and with project_id for that project alone."
@@ -855,21 +855,28 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 	var builder strings.Builder
 	builder.WriteString("\n\nYour latest proposed actions and what became of them (oldest first):\n")
 	for _, action := range actions {
-		outcome := string(action.Status)
+		outcome, waits := string(action.Status), false
 		switch action.Status {
 		case ActionProposed:
 			outcome = "waiting for the user's approval"
+			// What a call needs to take the user's spoken yes (voice.go):
+			// the card's ID, for every card the user settles, one left to
+			// them though she took it included.
+			waits = true
 			switch {
 			case action.Queued && action.Waits != nil:
+				waits = false
 				outcome = "queued until " + action.Waits.Once()
 				if action.Waits.Apart {
 					outcome += " (" + action.Waits.Project + " has left the workspace; it still waits)"
 				}
 			case action.Queued:
+				waits = false
 				outcome = "queued until the work it follows has merged"
 			case action.LeftForUser && action.LeftReason != "":
 				outcome = "you took it, but it waits for the user's approval: " + action.LeftReason
 			case taken(action) && !action.AutoTried:
+				waits = false
 				outcome = "taken, being applied"
 			}
 		case ActionApplied:
@@ -886,8 +893,7 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 				outcome = "dismissed before your say became Build everything; it no longer stands"
 			}
 		}
-		if outcome == "waiting for the user's approval" {
-			// What a call needs to take the user's spoken yes (voice.go).
+		if waits {
 			outcome += " (card " + action.ID
 			if tapOnly(action) {
 				outcome += ", by a tap on the screen only"
@@ -969,7 +975,7 @@ How you carry the work here:
 // build; or, in Developer mode only, plan it as a project. It steps back
 // every few rounds and builds whenever the user says go. Without Developer
 // mode, an app stays self-contained.
-func newAppInstructions(developer bool) string {
+func newAppInstructions(developer, own bool) string {
 	plan := `
 3. Beyond a self-contained app: it reaches other systems with credentials, runs as a server when the computer is off, or needs several services working together. The user does not use Developer mode, so never propose plan_project: plan the best self-contained version instead (the user enters or imports the data, and the app makes the file to upload, say), build it as in 1 or 2, say plainly in your message what that leaves out, put it in app_brief and in assumptions, and mention that Developer mode, in Settings, can take on the full thing.`
 	if developer {
@@ -989,7 +995,7 @@ How you settle an app at level 2, and what every create_app carries:
 - Every third round, step back: sum up in a few lines what you know, name what is still open, and either propose create_app with the open points as assumptions, or say in one line why one more answer matters.
 - When the user says go at any point ("go for it", "just build it"), propose create_app at once from what you have: fill each gap with a sensible default and list it in assumptions. Building on fewer answers is their call.
 - create_app: title is the app's short, friendly name; description sums up in two or three sentences what will be built, for the card; app_brief is everything you gathered, in full, for the writer who plans the app: what it is for and for whom, the language of its interface, each decision the user made, its design direction and where it is used, the research findings with their sources, and what is left out; assumptions are each thing you guessed, in a short line.
-- Light and dark: unless the user asked otherwise, an app with a screen gets a light and a dark theme, and a System / Light / Dark setting of its own that it remembers. It starts from the theme query parameter (light or dark) that Commitarium adds when it opens the app, and from the device's theme where there is none, as for visitors to a deployed app. List it among the assumptions and put it in app_brief.` + planProject(developer)
+- Light and dark: unless the user asked otherwise, an app with a screen gets a light and a dark theme, and a System / Light / Dark setting of its own that it remembers. It starts from the theme query parameter (light or dark) that Commitarium adds when it opens the app, and from the device's theme where there is none, as for visitors to a deployed app. List it among the assumptions and put it in app_brief.` + planProject(developer, own)
 }
 
 // workspaceInstructions tell Mayka, in Developer mode, what workspaces are
@@ -1016,12 +1022,17 @@ Workspaces. A workspace groups related projects, such as an API and the web and 
 }
 
 // planProject says how to propose a project to plan, in Developer mode.
-func planProject(developer bool) string {
+func planProject(developer, own bool) string {
 	if !developer {
 		return ""
 	}
-	return `
-- plan_project: title is the project's short name; description is its goal in two or three sentences; app_brief is everything settled so far, in full, for you to carry on with in the project; assumptions are what you guessed.
+	text := `
+- plan_project: title is the project's short name; description is its goal in two or three sentences; app_brief is everything settled so far, in full, for you to carry on with in the project; assumptions are what you guessed.`
+	if own {
+		// Her own chat stays where it is, so it has no topic to cut.
+		return text
+	}
+	return text + `
 - In Developer mode, a chat at the top level moves into the project that create_app or plan_project makes from it. When this chat talked of other things before the new project came up, topic_start is the opening words of the user's message where it did, copied exactly (at least five words): the chat becomes the project's chat from that message on, and what came before is deleted, as the card tells the user. Leave it empty when the whole chat is about the new project.`
 }
 
@@ -1063,6 +1074,16 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	}
 	if reason := service.checkProject(ctx, stored.Scope, stored.Chat, &proposed); reason != "" {
 		return reason
+	}
+	if proposed.Type == featureartifact.AssistantBuildPlan && proposed.PlanID == "" {
+		// A card always builds one plan it can name: the one its own reply
+		// wrote, whose ID it takes now, or once that plan is written
+		// (Resolve).
+		planID, coming := stored.planOfReply(messageID, proposed.ProjectID)
+		if planID == "" && !coming {
+			return "build_plan needs the plan's ID in plan_id, or an update_plan before it in the same reply"
+		}
+		proposed.PlanID = planID
 	}
 	action := Action{
 		ID: id, MessageID: messageID, AssistantAction: proposed, Status: ActionProposed, UpdatedAt: now,
@@ -1140,7 +1161,9 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 			// Cards of one reply stand side by side, and one being applied
 			// right now (goal.go) is left to finish.
 			// Each plan has a Build it card of its own.
+			// One that cannot name its plan yet replaces none.
 			if older.Type == proposed.Type && older.ProjectID == proposed.ProjectID && older.PlanID == proposed.PlanID &&
+				(proposed.Type != featureartifact.AssistantBuildPlan || proposed.PlanID != "") &&
 				older.Status == ActionProposed && !older.Queued && older.MessageID != messageID &&
 				!(taken(*older) && older.AutoTried && !older.LeftForUser) {
 				older.Status, older.Result, older.UpdatedAt = ActionDismissed, "A newer proposal replaced it.", now

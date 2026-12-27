@@ -113,9 +113,6 @@ const InitialPlanTitle = "Initial plan"
 
 const (
 	maxUnbuiltPlans  = 20
-	maxDecisions     = 40
-	maxQuestions     = 20
-	maxUses          = 30
 	maxResearchNotes = 30
 	maxFindingsBytes = 16 * 1024
 	maxSources       = 20
@@ -182,9 +179,10 @@ func (service *Service) WritePlan(ctx context.Context, projectID string, draft P
 		return PlanRecord{}, fmt.Errorf("%w: the written plan is too long", ErrInvalid)
 	case len(title) > featureartifact.MaxStepTextBytes || len(goal) > featureartifact.MaxGoalBytes:
 		return PlanRecord{}, fmt.Errorf("%w: the plan's title or goal is too long", ErrInvalid)
-	case len(decisions) > maxDecisions || len(questions) > maxQuestions || len(uses) > maxUses:
+	case len(decisions) > featureartifact.MaxPlanDecisions || len(questions) > featureartifact.MaxPlanQuestions ||
+		len(uses) > featureartifact.MaxPlanUses:
 		return PlanRecord{}, fmt.Errorf("%w: at most %d decisions, %d open questions and %d things used",
-			ErrInvalid, maxDecisions, maxQuestions, maxUses)
+			ErrInvalid, featureartifact.MaxPlanDecisions, featureartifact.MaxPlanQuestions, featureartifact.MaxPlanUses)
 	}
 	for _, text := range slices.Concat(decisions, questions, uses) {
 		if len(text) > featureartifact.MaxStepTextBytes {
@@ -265,11 +263,13 @@ func (service *Service) WritePlan(ctx context.Context, projectID string, draft P
 }
 
 // BuildPlan is the decision to build a plan: its slices become vision
-// items, in priorities of their own after what the vision already has, each
-// naming the written plan it is a slice of, and the plan is built. A
+// items, in priorities of their own after those of the vision that still
+// have work to do (delivered says which work orders have merged; nil knows
+// of none), each naming the written plan it is a slice of, and the plan is
+// built. A
 // project's first plan also sets what the vision says of the whole project:
 // its statement, and what is still open as its guesses.
-func (service *Service) BuildPlan(ctx context.Context, projectID, planID string) (Vision, error) {
+func (service *Service) BuildPlan(ctx context.Context, projectID, planID string, delivered func(workOrderID string) bool) (Vision, error) {
 	if _, err := service.projects.GetByID(ctx, projectID); err != nil {
 		return Vision{}, err
 	}
@@ -301,7 +301,7 @@ func (service *Service) BuildPlan(ctx context.Context, projectID, planID string)
 	if plan.Stack != nil {
 		vision.Stack = plan.Stack
 	}
-	vision, plan.Slices, err = addSlices(vision, plan.Items, nextPriority(vision), plan.DocumentPath)
+	vision, plan.Slices, err = addSlices(vision, plan.Items, nextPriority(vision, delivered), plan.DocumentPath)
 	if err != nil {
 		return Vision{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -420,16 +420,35 @@ func addSlice(
 	return plan, id, nil
 }
 
-// nextPriority is the priority after the plan's highest one, where the next
-// plan's slices go: P0 for a vision without items.
-func nextPriority(plan featureartifact.VisionPlan) int {
+// nextPriority is where the next plan's slices go: the priority after the
+// highest one that still has an item to deliver, and P0 where every item is
+// delivered or there is none. Priorities whose work is done are used again,
+// so plans built one after another do not pile up in the last one.
+func nextPriority(plan featureartifact.VisionPlan, delivered func(workOrderID string) bool) int {
 	next := 0
 	for _, priority := range plan.Priorities {
-		if len(priority.Items) > 0 {
+		if !allDelivered(priority.Items, delivered) {
 			next = max(next, priority.Level+1)
 		}
 	}
 	return min(next, 9) // P9 is the last priority there is
+}
+
+// allDelivered reports whether every item is delivered: marked done, or
+// with a work order that has merged; a group, when all its sub-items are.
+func allDelivered(items []featureartifact.VisionItem, delivered func(workOrderID string) bool) bool {
+	for _, item := range items {
+		switch {
+		case len(item.Items) > 0:
+			if !allDelivered(item.Items, delivered) {
+				return false
+			}
+		case item.Done || (item.FeatureID != "" && delivered != nil && delivered(item.FeatureID)):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func hasItems(plan featureartifact.VisionPlan) bool {

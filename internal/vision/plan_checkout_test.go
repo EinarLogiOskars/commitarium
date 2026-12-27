@@ -29,7 +29,7 @@ func TestTheWrittenPlanReachesEachSlicesCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := service.BuildPlan(ctx, "prj_shop", plan.ID)
+	built, err := service.BuildPlan(ctx, "prj_shop", plan.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

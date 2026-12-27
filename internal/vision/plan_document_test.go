@@ -31,7 +31,7 @@ func TestSlicesBecomeItemsAndBriefs(t *testing.T) {
 	if plan.DocumentPath != path {
 		t.Fatalf("the plan's path = %q", plan.DocumentPath)
 	}
-	built, err := service.BuildPlan(ctx, "prj_shop", plan.ID)
+	built, err := service.BuildPlan(ctx, "prj_shop", plan.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

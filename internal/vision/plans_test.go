@@ -114,7 +114,7 @@ func TestBuildingAPlanAddsItsSlicesAfterWhatTheVisionHas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	built, err := service.BuildPlan(ctx, "prj_shop", first.ID)
+	built, err := service.BuildPlan(ctx, "prj_shop", first.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestBuildingAPlanAddsItsSlicesAfterWhatTheVisionHas(t *testing.T) {
 		}
 	}
 	for name, err := range map[string]error{
-		"building it again": func() error { _, err := service.BuildPlan(ctx, "prj_shop", first.ID); return err }(),
+		"building it again": func() error { _, err := service.BuildPlan(ctx, "prj_shop", first.ID, nil); return err }(),
 		"revising it":       func() error { _, err := service.WritePlan(ctx, "prj_shop", PlanDraft{ID: first.ID}); return err }(),
 		"deleting it":       service.DeletePlan(ctx, "prj_shop", first.ID),
 	} {
@@ -145,7 +145,7 @@ func TestBuildingAPlanAddsItsSlicesAfterWhatTheVisionHas(t *testing.T) {
 	if _, err := service.LinkWorkOrder(ctx, "prj_shop", record.Slices[0], "ftr_read"); err != nil {
 		t.Fatal(err)
 	}
-	next, err := service.BuildPlan(ctx, "prj_shop", second.ID)
+	next, err := service.BuildPlan(ctx, "prj_shop", second.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestBuildingAPlanAddsItsSlicesAfterWhatTheVisionHas(t *testing.T) {
 		len(next.Plans[1].Slices) != 3 {
 		t.Fatalf("the next plan built = %+v", next)
 	}
-	if _, err := service.BuildPlan(ctx, "prj_shop", "plan-nope"); !errors.Is(err, ErrPlanNotFound) {
+	if _, err := service.BuildPlan(ctx, "prj_shop", "plan-nope", nil); !errors.Is(err, ErrPlanNotFound) {
 		t.Fatalf("building a plan that is not there = %v", err)
 	}
 }
@@ -216,7 +216,7 @@ func TestResearchIsKeptWithTheProjectWhateverBecomesOfAPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := service.BuildPlan(ctx, "prj_other", other.ID)
+	built, err := service.BuildPlan(ctx, "prj_other", other.ID, nil)
 	if err != nil || built.Plan.Statement != "Keep two shops' stock in step." || len(built.Research) != 1 || !built.Plans[0].Built() {
 		t.Fatalf("a first plan built without a vision = %+v, %v", built, err)
 	}
@@ -262,5 +262,41 @@ func TestAVisionFromBeforeKeptPlansStillReads(t *testing.T) {
 	}
 	if _, err := service.WritePlan(t.Context(), "prj_old", stockPlan()); err != nil {
 		t.Fatalf("a plan written next to it: %v", err)
+	}
+}
+
+// A plan's slices go after the priorities that still have work to do: ones
+// whose items are all delivered are used again, so plans built one after
+// another do not pile up in P9.
+func TestTheNextPlanGoesAfterWhatIsUnfinished(t *testing.T) {
+	item := func(id, workOrder string, done bool, subs ...featureartifact.VisionItem) featureartifact.VisionItem {
+		return featureartifact.VisionItem{ID: id, Title: id, FeatureID: workOrder, Done: done, Items: subs}
+	}
+	level := func(level int, items ...featureartifact.VisionItem) featureartifact.VisionPriority {
+		return featureartifact.VisionPriority{Level: level, Items: items}
+	}
+	merged := func(workOrderID string) bool { return strings.HasPrefix(workOrderID, "merged") }
+	for name, test := range map[string]struct {
+		priorities []featureartifact.VisionPriority
+		want       int
+	}{
+		"nothing yet":           {nil, 0},
+		"all delivered":         {[]featureartifact.VisionPriority{level(0, item("a", "merged_a", false)), level(1, item("b", "", true))}, 0},
+		"the first unfinished":  {[]featureartifact.VisionPriority{level(0, item("a", "", false)), level(1, item("b", "merged_b", false))}, 1},
+		"work under way":        {[]featureartifact.VisionPriority{level(0, item("a", "", true)), level(1, item("b", "ftr_running", false))}, 2},
+		"a group half done":     {[]featureartifact.VisionPriority{level(3, item("g", "", false, item("x", "", true), item("y", "", false)))}, 4},
+		"a group all done":      {[]featureartifact.VisionPriority{level(3, item("g", "", false, item("x", "", true), item("y", "merged_y", false)))}, 0},
+		"the last priority":     {[]featureartifact.VisionPriority{level(9, item("a", "", false))}, 9},
+		"an emptied priority":   {[]featureartifact.VisionPriority{level(4), level(1, item("a", "", false))}, 2},
+		"none known as merged":  {[]featureartifact.VisionPriority{level(2, item("a", "merged_a", false))}, 3},
+		"late work done, early": {[]featureartifact.VisionPriority{level(0, item("a", "", false)), level(8, item("b", "", true))}, 1},
+	} {
+		delivered := merged
+		if name == "none known as merged" {
+			delivered = nil
+		}
+		if got := nextPriority(featureartifact.VisionPlan{Priorities: test.priorities}, delivered); got != test.want {
+			t.Errorf("%s: P%d, want P%d", name, got, test.want)
+		}
 	}
 }

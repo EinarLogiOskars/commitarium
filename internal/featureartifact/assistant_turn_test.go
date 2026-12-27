@@ -2,6 +2,7 @@ package featureartifact
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -253,6 +254,29 @@ func TestANewPlanNeedsItsDocumentAndSlices(t *testing.T) {
 	if err := normalize(AssistantAction{Type: AssistantUpdatePlan, Reason: "Settled", PlanID: "plan-1a2b3c",
 		Decisions: []string{"Links expire"}}); err != nil {
 		t.Fatalf("a revision that sends only what changed = %v", err)
+	}
+	// The same bounds the plan is kept under, so none fails only once written.
+	lines := func(count int) []string {
+		lines := make([]string, count)
+		for index := range lines {
+			lines[index] = fmt.Sprintf("line %d", index)
+		}
+		return lines
+	}
+	plan.OpenQuestions, plan.PlanUses = lines(MaxPlanQuestions), lines(MaxPlanUses)
+	if err := normalize(plan); err != nil {
+		t.Fatalf("a plan at its bounds = %v", err)
+	}
+	for name, over := range map[string]func(*AssistantAction){
+		"decisions": func(a *AssistantAction) { a.Decisions = lines(MaxPlanDecisions + 1) },
+		"questions": func(a *AssistantAction) { a.OpenQuestions = lines(MaxPlanQuestions + 1) },
+		"uses":      func(a *AssistantAction) { a.PlanUses = lines(MaxPlanUses + 1) },
+	} {
+		long := plan
+		over(&long)
+		if err := normalize(long); !errors.Is(err, ErrInvalidArtifact) {
+			t.Fatalf("a plan with too many %s = %v", name, err)
+		}
 	}
 	plan.PlanDocument = strings.Repeat("x", MaxPlanDocumentBytes+1)
 	if err := normalize(plan); !errors.Is(err, ErrInvalidArtifact) {

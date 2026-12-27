@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,7 @@ func TestBuildItCardsFollowTheirPlans(t *testing.T) {
 	service, _ := newTestService(t)
 	now := time.Now()
 	stored := record{Conversation: Conversation{Scope: "prj_test", Developer: true}}
-	for index, planID := range []string{"plan-a", "plan-b", "plan-a", ""} {
+	for index, planID := range []string{"plan-a", "plan-b", "plan-a", "plan-c"} {
 		id := []string{"act_1", "act_2", "act_3", "act_4"}[index]
 		if reason := service.admit(t.Context(), &stored, featureartifact.AssistantAction{
 			Type: featureartifact.AssistantBuildPlan, Reason: "Build it", PlanID: planID,
@@ -152,14 +153,66 @@ func TestBuildItCardsFollowTheirPlans(t *testing.T) {
 	if !stored.settleStale(everything, nil, nil, nil, false, map[string]bool{"plan-a": true}, now) {
 		t.Fatal("nothing settled")
 	}
-	if b, a, unnamed := stored.Actions[1], stored.Actions[2], stored.Actions[3]; b.Result != PlanGone || !b.Settled ||
-		a.Result != AlreadyBuilt || !a.Settled || unnamed.Status != ActionProposed {
+	if b, a, c := stored.Actions[1], stored.Actions[2], stored.Actions[3]; b.Result != PlanGone || !b.Settled ||
+		a.Result != AlreadyBuilt || !a.Settled || c.Result != PlanGone {
 		t.Fatalf("settled = %+v", stored.Actions)
 	}
 	// Where plans cannot be read, the cards wait.
-	stored.Actions[3].PlanID = "plan-c"
+	stored.Actions[3].Status, stored.Actions[3].Settled = ActionProposed, false
 	if stored.settleStale(everything, nil, nil, nil, false, nil, now) {
 		t.Fatal("a card settled without knowing its plan")
+	}
+}
+
+// A Build it card always names the one plan it builds: the plan its own
+// reply wrote, at once when that plan is written already (by her tool,
+// during the turn) and otherwise once it is. A card with no plan to name is
+// refused, and one whose plan was not written goes.
+func TestABuildItCardIsBoundToItsPlan(t *testing.T) {
+	service, _ := newTestService(t)
+	ctx, now := t.Context(), time.Now()
+	offer := featureartifact.AssistantAction{Type: featureartifact.AssistantBuildPlan, Reason: "Offer to build it"}
+	stored := record{Conversation: Conversation{Scope: "prj_test", Developer: true}}
+	if reason := service.admit(ctx, &stored, offer, "act_0", "msg_0", now); !strings.Contains(reason, "needs the plan's ID") {
+		t.Fatalf("an offer for no plan: %q", reason)
+	}
+
+	// Written with her tool and applied before the offer is listed.
+	if reason := service.admit(ctx, &stored, sharingPlan(), "tool_1", "", now); reason != "" {
+		t.Fatal(reason)
+	}
+	stored.Actions[0].Status, stored.Actions[0].PlanID = ActionApplied, "plan-a"
+	if got := actOutcome(stored.Actions[0]); !strings.Contains(got, "Its plan_id is plan-a.") {
+		t.Fatalf("her tool's answer = %q", got)
+	}
+	stored.linkActed("msg_1")
+	if reason := service.admit(ctx, &stored, offer, "act_1", "msg_1", now); reason != "" || stored.Actions[1].PlanID != "plan-a" {
+		t.Fatalf("an offer after the plan was written: %q %+v", reason, stored.Actions[1])
+	}
+
+	// Two replies each write a plan and offer it: neither offer replaces
+	// the other while they cannot name their plans, nor after.
+	for _, reply := range []string{"msg_2", "msg_3"} {
+		if reason := service.admit(ctx, &stored, sharingPlan(), "write_"+reply, reply, now); reason != "" {
+			t.Fatal(reason)
+		}
+		if reason := service.admit(ctx, &stored, offer, "offer_"+reply, reply, now); reason != "" {
+			t.Fatal(reason)
+		}
+	}
+	if second, third := stored.Actions[3], stored.Actions[5]; second.Status != ActionProposed || second.PlanID != "" ||
+		third.Status != ActionProposed || stored.Actions[1].Status != ActionProposed {
+		t.Fatalf("offers = %+v", stored.Actions)
+	}
+	// The second reply's plan is written, the third's fails.
+	stored.Actions[2].Status, stored.Actions[2].PlanID = ActionApplied, "plan-b"
+	stored.Actions[4].Status = ActionFailed
+	if !stored.dropUnboundOffers(now) {
+		t.Fatal("the offer for a plan that was not written stays")
+	}
+	if second, third := stored.Actions[3], stored.Actions[5]; second.PlanID != "plan-b" || second.Status != ActionProposed ||
+		third.Status != ActionDismissed || third.Result != PlanNotWritten {
+		t.Fatalf("offers = %+v, %+v", second, third)
 	}
 }
 
@@ -227,7 +280,15 @@ func TestAnUnbuiltPlanLeavesTheProjectsFactsAlone(t *testing.T) {
 }
 
 func TestAProjectProposalLeavesTheQuestionsToPlanning(t *testing.T) {
-	text := newAppInstructions(true)
+	// Her own chat never moves into the project, so it is not told how a
+	// chat is cut where the project's topic starts.
+	if own := newAppInstructions(true, true); strings.Contains(own, "topic_start") || !strings.Contains(own, "plan_project: title") {
+		t.Fatal("her own chat is told to cut a chat that does not move")
+	}
+	text := newAppInstructions(true, false)
+	if !strings.Contains(text, "topic_start") {
+		t.Fatal("a chat that moves into its project is not told where to cut")
+	}
 	for _, want := range []string{"a reply proposing plan_project asks no question cards", "until they press Build it"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Developer mode's new-app instructions lack %q", want)
@@ -263,7 +324,7 @@ func TestAPlanIsWrittenFromAChatAcrossProjects(t *testing.T) {
 		if strings.Contains(put.SystemPrompt, "the rest is left out to fit") {
 			t.Fatalf("%s: the brief no longer fits: %d bytes", chat.name, len(put.SystemPrompt))
 		}
-		if !strings.Contains(put.Instructions, "update_plan names the project it is for") {
+		if !strings.Contains(put.Instructions, "update_plan and build_plan name its project") {
 			t.Fatalf("%s is not told to name the plan's project", chat.name)
 		}
 		plan := sharingPlan()
@@ -275,8 +336,9 @@ func TestAPlanIsWrittenFromAChatAcrossProjects(t *testing.T) {
 				{Type: featureartifact.AssistantBuildPlan, Reason: "Offer to build another", ProjectID: "prj_ui"},
 			}}})
 		conversation, err := service.Get(in, chat.scope)
-		if err != nil || len(conversation.Actions) != 3 {
-			t.Fatalf("%s: actions = %+v, %v (a plan for no project is refused)", chat.name, conversation.Actions, err)
+		if err != nil || len(conversation.Actions) != 2 {
+			t.Fatalf("%s: actions = %+v, %v (a plan for no project, and an offer for a project no plan was written for, are refused)",
+				chat.name, conversation.Actions, err)
 		}
 		write := conversation.Actions[0]
 		if write.Type != featureartifact.AssistantUpdatePlan || write.ProjectID != "prj_api" || !taken(write) {
@@ -287,8 +349,8 @@ func TestAPlanIsWrittenFromAChatAcrossProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		conversation, _ = service.Get(in, chat.scope)
-		if conversation.Actions[1].PlanID != "plan-1a2b3c" || conversation.Actions[2].PlanID != "" {
-			t.Fatalf("%s: offers = %+v", chat.name, conversation.Actions[1:])
+		if conversation.Actions[1].PlanID != "plan-1a2b3c" || conversation.Actions[1].ProjectID != "prj_api" {
+			t.Fatalf("%s: the offer = %+v", chat.name, conversation.Actions[1])
 		}
 	}
 
@@ -298,5 +360,100 @@ func TestAPlanIsWrittenFromAChatAcrossProjects(t *testing.T) {
 	plan.ProjectID = "prj_api"
 	if reason := service.admit(ctx, &stored, plan, "act_1", "msg_1", time.Now()); !strings.Contains(reason, "Developer mode") {
 		t.Fatalf("a plan from a workspace's chat outside Developer mode: %q", reason)
+	}
+}
+
+// Research from a workspace's chat or Mayka's own may name the project it
+// is for, one the chat reaches, and that project keeps what it finds;
+// research that names none is its chat's alone, as before.
+func TestResearchAcrossProjectsIsKeptWithTheProjectItNames(t *testing.T) {
+	service, worker := shopService(t)
+	visions := &keptVision{}
+	service.config.Visions = visions
+	ctx := t.Context()
+	research := func(projectID string) featureartifact.AssistantAction {
+		return featureartifact.AssistantAction{Type: featureartifact.AssistantResearch, Reason: "The user asked",
+			Title: "Share links", Description: "How do other apps expire share links?", ProjectID: projectID}
+	}
+	for _, chat := range []struct{ name, scope, chat string }{
+		{"a workspace's chat", "grp_shop", ""}, {"her own chat", TopLevel, OwnChat},
+	} {
+		named, loose := research("prj_api"), research("")
+		for name, action := range map[string]*featureartifact.AssistantAction{"prj_api": &named, "": &loose} {
+			if reason := service.checkProject(ctx, chat.scope, chat.chat, action); reason != "" || action.ProjectID != name {
+				t.Fatalf("%s: research for %q = %q, %+v", chat.name, name, reason, action)
+			}
+		}
+		gone := research("prj_nowhere")
+		if reason := service.checkProject(ctx, chat.scope, chat.chat, &gone); reason == "" {
+			t.Fatalf("%s: research for a project it does not reach is taken", chat.name)
+		}
+		// Another action that needs no project still names none.
+		answer := featureartifact.AssistantAction{Type: featureartifact.AssistantAnswerHelper, ProjectID: "prj_api"}
+		if reason := service.checkProject(ctx, chat.scope, chat.chat, &answer); reason != "" || answer.ProjectID != "" {
+			t.Fatalf("%s: answer_helper = %q, %+v", chat.name, reason, answer)
+		}
+
+		visions.research = nil
+		for index, projectID := range []string{"prj_api", ""} {
+			helper, err := service.StartResearch(ctx, chat.scope, projectID, fmt.Sprintf("act_%d", index), "Share links", "How?")
+			if err != nil || helper.ProjectID != projectID {
+				t.Fatalf("%s: helper = %+v, %v", chat.name, helper, err)
+			}
+			helper.Chat = chat.chat
+			stored, err := service.read(chat.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored.Helpers = append(stored.Helpers, helper)
+			if err := service.write(stored); err != nil {
+				t.Fatal(err)
+			}
+		}
+		worker.finish(workerhttp.TerminalResult{Outcome: workerhttp.OutcomeCompleted, Disposition: workerhttp.DispositionSucceeded,
+			Summary: "They expire after a week."})
+		Watcher{Service: service}.followHelpers(ctx, chat.scope)
+		if len(visions.research) != 1 || visions.research[0] != "prj_api: Share links: They expire after a week." {
+			t.Fatalf("%s: kept = %v", chat.name, visions.research)
+		}
+	}
+	// In a project's own chat it is that project's, whatever it names.
+	if helper, err := service.StartResearch(ctx, "prj_api", "prj_ui", "act_9", "Share links", "How?"); err != nil || helper.ProjectID != "" {
+		t.Fatalf("a project's own research = %+v, %v", helper, err)
+	}
+}
+
+// The system prompt is cut where it outgrows the worker's limit, and what is
+// cut is the brief that comes last. So each chat that writes plans keeps
+// room in the worst case: Developer mode, on a server whose facts are as
+// long as they get, deploying new work on its own.
+func TestTheSystemPromptKeepsRoomInEveryChat(t *testing.T) {
+	const room = 8 * 1024
+	service, worker := shopService(t)
+	ctx := t.Context()
+	if err := service.SetServerFacts(ServerFacts{Place: PlaceServer, Text: strings.Repeat("f", 2*maxFocusFacts)}); err != nil {
+		t.Fatal(err)
+	}
+	if !service.deploysNewWork(ctx) {
+		t.Fatal("the server does not deploy new work on its own")
+	}
+	for _, chat := range []struct{ name, scope, chat string }{
+		{"a project's chat", "prj_api", ""}, {"a workspace's chat", "grp_shop", ""}, {"her own chat", TopLevel, OwnChat},
+	} {
+		in := InChat(ctx, chat.chat)
+		if err := service.SetDeveloperMode(in, chat.scope, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.Send(in, chat.scope, "Hello", "msg-"+chat.scope); err != nil {
+			t.Fatal(err)
+		}
+		prompt := worker.puts[len(worker.puts)-1].SystemPrompt
+		t.Logf("%s: %d of %d bytes", chat.name, len(prompt), workerhttp.MaxSystemPromptBytes)
+		if !strings.Contains(prompt, strings.Repeat("f", maxFocusFacts-8)) || !strings.Contains(prompt, "Write the whole plan in one update_plan") {
+			t.Fatalf("%s: the worst case is not what was measured", chat.name)
+		}
+		if free := workerhttp.MaxSystemPromptBytes - len(prompt); free < room {
+			t.Errorf("%s: %d bytes of the system prompt are free, fewer than %d", chat.name, free, room)
+		}
 	}
 }

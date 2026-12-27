@@ -2996,7 +2996,11 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   `answer_helper` sends `guidance` to the helper `helper` names (`404
   helper_not_found` for one the assistant did not start). `research` looks
   `description` up on the web in a read-only attempt with no repository,
-  named by `title`; it runs at the top level too. `answer_helper` and
+  named by `title`; it runs at the top level too. In a project's chat its
+  findings are kept with that project; in a workspace's chat or Mayka's own
+  it may name a project the chat reaches in `project_id`, which then keeps
+  them, and research that names none is kept by its chat alone.
+  `answer_helper` and
   `research` change nothing in the project, so they are always taken. `after`,
   on a create or start, names a work order ID or another action's title it
   follows: autopilot holds it (`queued`) until that work has merged.
@@ -3045,14 +3049,23 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   one it revises that plan, where an empty `title`, `description` (the
   goal), `plan_document`, `plan_items` and stack keep what the plan has, and
   `decisions`, `open_questions` and `plan_uses` (the research and files it
-  drew on, by name) replace its lists. It is proposed only in Developer
+  drew on, by name) replace its lists: at most 40 decisions, 20 open
+  questions and 30 uses, checked as the turn is read and again where the
+  plan is kept. It is proposed only in Developer
   mode, in a project's own chat or, naming the project in `project_id`, in
   a workspace's chat or Mayka's own; changing nothing else in the project,
-  it is always taken; applied, its `plan_id` is the plan's. `build_plan` is a
-  card that builds the plan its `plan_id` names with autopilot, as Build it
-  does; proposed with no `plan_id` beside an `update_plan`, it gets that
-  plan's ID once the plan is written. A card whose plan was built some other
-  way, or deleted, settles. A stored `start_planning` card, from when plans
+  it is always taken; applied, its `plan_id` is the plan's, which her act
+  tool's answer names. `build_plan` is a card that builds the plan its
+  `plan_id` names with autopilot, as Build it does. A card always builds one
+  plan it can name: proposed with no `plan_id`, it is for the plan an
+  `update_plan` of the same reply writes for the same project, and takes
+  that plan's ID at once when the plan is written already (by her tool,
+  during the turn) or else once it is; with no such `update_plan` it is
+  refused, and when that plan is not written (the `update_plan` failed or
+  was dismissed) the card is dismissed. Approving a card that still names no
+  plan answers `409 plan_not_built` and builds nothing. One card waits per
+  plan: a newer card replaces the older one for the same plan only. A card
+  whose plan was built some other way, or deleted, settles. A stored `start_planning` card, from when plans
   were opened in a chat, settles without doing anything. `premium` lists its models that need approval (`ask_before`);
   `auto_tried` marks one the coordinator took over to apply.
 - `POST .../{scope}/actions/{actionID}/approve` with `{"start", "confirm_premium"}`
@@ -3219,11 +3232,12 @@ The vision carries what the project keeps: `"plans": [plan]` and
 as it is read: an unbuilt plan is stale when a work order merged after the
 plan was last written; it is a prompt to check the plan, and holds nothing
 back. `uses` names the research and files the plan drew on. `slices` are
-the IDs of the vision items a built plan became, and `document_path` where
-its document is committed (`docs/plans/<title>.md`). Research belongs to
-the project, not to a plan: findings are kept whenever the assistant's
-research finishes (the last 30, with the URLs after their "Sources:"),
-planned or not, and deleting a plan removes only the plan.
+the IDs of the vision items a built plan became. `document_path` is where
+its document is committed (`docs/plans/<title>.md`); it is set when the
+plan is written, and stays through revisions and building. Research belongs
+to the project, not to a plan: findings are kept whenever the assistant's
+research for the project finishes (the last 30, with the URLs after their
+"Sources:"), planned or not, and deleting a plan removes only the plan.
 
 - `GET /api/v1/projects/{id}/vision/plans` answers `{"plans", "research"}`,
   also for a project that has no vision yet (`GET .../vision` answers
@@ -3242,16 +3256,23 @@ planned or not, and deleting a plan removes only the plan.
   is not built (`204`; `404 plan_not_found`, `409 plan_built`).
 - `POST /api/v1/projects/{id}/vision/plans/{planID}/build` with
   `{"autopilot"}` is Build it, and answers the vision: the plan's items
-  become vision items in priorities after those the vision has, its
-  document is given its path, and the plan is `built`. The first plan of a
+  become vision items in priorities of their own, after the highest
+  priority that still has an item to deliver (a priority whose items are all
+  done or merged is used again, and P9 is the last), each naming the plan's
+  `document_path`, and the plan is `built`. The first plan of a
   project whose vision has no items also gives the vision its goal and its
   open questions as `guesses`; a plan's `stack` becomes the vision's. With
   `autopilot`, the project is set to `builds` and launched, as a new app is.
-  `404 plan_not_found`; `409 plan_built`.
+  `404 plan_not_found`; `409 plan_built`; `400 invalid_vision` when the
+  vision cannot take the items (a priority would hold too many, say), and
+  nothing is built; `502 autopilot_not_started` when the plan was built
+  into the vision but handing it to autopilot failed, so the plan stays
+  `built` and autopilot is started again from the project.
 - `POST /api/v1/projects/{id}/vision/begin` with `{"goal", "transcript",
   "chat"}` begins a new project: its vision is written with `goal` as its
   statement and no items (`400 invalid_vision` without a goal), and the
-  project's assistant is woken in `chat` (else its main chat) to plan it
+  project's assistant is woken in `chat` (else the project's most recently
+  used chat) to plan it
   with the user toward its first plan, titled "Initial plan". An optional
   `transcript`, the chat the project grew from, is quoted to her. A project
   that already has a vision is answered as is, and no one is woken.

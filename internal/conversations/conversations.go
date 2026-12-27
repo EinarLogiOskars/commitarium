@@ -1002,13 +1002,11 @@ func (service *Service) Resolve(ctx context.Context, scope, actionID string, sta
 			// The plan has its ID once it is written: her offer to build it,
 			// in the same reply, could not name it yet.
 			action.PlanID = created.PlanID
-			for other := range stored.Actions {
-				if offer := &stored.Actions[other]; offer.Type == featureartifact.AssistantBuildPlan &&
-					offer.MessageID == action.MessageID && offer.ProjectID == action.ProjectID &&
-					offer.PlanID == "" && offer.Status == ActionProposed {
-					offer.PlanID = created.PlanID
-				}
-			}
+		}
+		if action.Type == featureartifact.AssistantUpdatePlan {
+			// Her offer to build it, in the same reply, takes the plan's
+			// ID now, or goes when the plan was not written.
+			stored.dropUnboundOffers(service.now())
 		}
 		if status == ActionApplied && created.Helper != nil {
 			// Its questions and results come back to this chat.

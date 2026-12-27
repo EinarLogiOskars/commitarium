@@ -78,7 +78,8 @@ func (stored *record) settleStale(
 	mine func(Action) bool, titles map[string]string, states map[string]feature.State, blocked func(string) bool, canTell bool, plans map[string]bool,
 	at time.Time,
 ) bool {
-	settled := false
+	// A Build it card that names no plan, with none coming, goes.
+	settled := stored.dropUnboundOffers(at)
 	for index := range stored.Actions {
 		action := &stored.Actions[index]
 		if !mine(*action) {

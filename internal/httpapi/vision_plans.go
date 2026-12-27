@@ -27,7 +27,7 @@ type visionPlanner interface {
 	Begin(ctx context.Context, projectID, goal string) (vision.Vision, bool, error)
 	Kept(ctx context.Context, projectID string) (vision.Kept, error)
 	WritePlan(ctx context.Context, projectID string, draft vision.PlanDraft) (vision.PlanRecord, error)
-	BuildPlan(ctx context.Context, projectID, planID string) (vision.Vision, error)
+	BuildPlan(ctx context.Context, projectID, planID string, delivered func(workOrderID string) bool) (vision.Vision, error)
 	DeletePlan(ctx context.Context, projectID, planID string) error
 }
 
@@ -50,6 +50,20 @@ func (api *API) lastMerged(ctx context.Context, projectID string) time.Time {
 		return time.Time{}
 	}
 	return feature.LastMerged(items)
+}
+
+// merged says which of the project's work orders have merged, for a plan's
+// slices to go after the priorities that still have work to do.
+func (api *API) merged(ctx context.Context, projectID string) func(workOrderID string) bool {
+	done := map[string]bool{}
+	if api.features != nil {
+		if items, err := api.features.List(ctx, projectID); err == nil {
+			for _, item := range items {
+				done[item.ID] = item.State == feature.StateCompleted
+			}
+		}
+	}
+	return func(workOrderID string) bool { return done[workOrderID] }
 }
 
 // withStale is the vision as the API answers it: its plans marked stale
@@ -139,7 +153,7 @@ func (api *API) buildPlanHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	stored, err := planner.BuildPlan(r.Context(), projectID, r.PathValue("planID"))
+	stored, err := planner.BuildPlan(r.Context(), projectID, r.PathValue("planID"), api.merged(r.Context(), projectID))
 	if err != nil {
 		writeVisionError(w, projectID, err)
 		return
@@ -270,14 +284,13 @@ func (api *API) applyUpdatePlan(
 	return fmt.Sprintf("%s the plan “%s”.", wrote, plan.Title), plan.ID, true
 }
 
-// errNoPlanNamed is a Build it card that names no plan in a project that
-// does not have exactly one to build.
-var errNoPlanNamed = errors.New("the card names no plan, and the project does not have exactly one that is not built")
+// errNoPlanNamed is a Build it card that names no plan: it builds none,
+// rather than a plan it was not offered for.
+var errNoPlanNamed = errors.New("the card names no plan; ask Mayka to offer the plan again")
 
 // planToBuild is the plan a Build it card builds, and why the card is no
 // longer needed when it is not (conversations.PlanSettled). A card that
-// names no plan, as one stored before plans had IDs, is for the project's
-// one plan that is not built.
+// names no plan builds none.
 func (api *API) planToBuild(ctx context.Context, projectID string, action conversations.Action) (vision.PlanRecord, string, error) {
 	planner, ok := api.visions.(visionPlanner)
 	if !ok {
@@ -287,6 +300,9 @@ func (api *API) planToBuild(ctx context.Context, projectID string, action conver
 	if err != nil {
 		return vision.PlanRecord{}, "", err
 	}
+	if action.PlanID == "" {
+		return vision.PlanRecord{}, "", errNoPlanNamed
+	}
 	built := map[string]bool{}
 	var unbuilt []vision.PlanRecord
 	for _, plan := range kept.Plans {
@@ -294,12 +310,6 @@ func (api *API) planToBuild(ctx context.Context, projectID string, action conver
 		if !plan.Built() {
 			unbuilt = append(unbuilt, plan)
 		}
-	}
-	if action.PlanID == "" {
-		if len(unbuilt) != 1 {
-			return vision.PlanRecord{}, "", errNoPlanNamed
-		}
-		return unbuilt[0], "", nil
 	}
 	if settled := conversations.PlanSettled(action.AssistantAction, built); settled != "" {
 		return vision.PlanRecord{}, settled, nil

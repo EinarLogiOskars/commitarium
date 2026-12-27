@@ -312,7 +312,7 @@ func (service *Service) helpersChangedIn(ctx context.Context, scope, chat string
 			}
 			if helper.Kind == HelperResearch {
 				stored.found(helper, state.Text, now)
-				service.noteResearch(ctx, scope, helper.Title, state.Text)
+				service.noteResearch(ctx, helper.projectOr(scope), helper.Title, state.Text)
 				continue
 			}
 			stored.propose(*helper, state.Text, service.buildsEverything(ctx, helper.projectOr(scope)), now)

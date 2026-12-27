@@ -570,7 +570,15 @@ const (
 	maxAssumptions        = 20
 	maxAttachments        = 10
 	maxPlanItems          = 60
-	maxPlanLines          = 40
+)
+
+// What a plan holds at most of its decisions, open questions, and the
+// research and files it used: checked as her update_plan is read, and again
+// where the plan is kept (vision.WritePlan).
+const (
+	MaxPlanDecisions = 40
+	MaxPlanQuestions = 20
+	MaxPlanUses      = 30
 )
 
 // MaxBuildsOn bounds the work one work order builds on.
@@ -953,10 +961,13 @@ func (action AssistantAction) validate() error {
 		if action.PlanID == "" && (action.PlanDocument == "" || len(action.PlanItems) == 0) {
 			return fmt.Errorf("a new plan needs the written plan in plan_document and its slices in plan_items")
 		}
+		if len(action.Decisions) > MaxPlanDecisions || len(action.OpenQuestions) > MaxPlanQuestions ||
+			len(action.PlanUses) > MaxPlanUses {
+			return fmt.Errorf("a plan has at most %d decisions, %d open questions and %d things it used",
+				MaxPlanDecisions, MaxPlanQuestions, MaxPlanUses)
+		}
 		if len(action.Title) > MaxStepTextBytes || len(action.PlanID) > MaxStepTextBytes ||
 			len(action.Description) > MaxGoalBytes || len(action.Frameworks) > MaxStepTextBytes ||
-			len(action.Decisions) > maxPlanLines || len(action.OpenQuestions) > maxPlanLines ||
-			len(action.PlanUses) > maxPlanLines ||
 			len(action.PlanItems) > maxPlanItems || len(action.StackPresets) > maxVisionStackPresets ||
 			len(action.PlanDocument) > MaxPlanDocumentBytes {
 			return fmt.Errorf("the plan is too long")

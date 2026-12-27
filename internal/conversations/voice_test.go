@@ -59,3 +59,35 @@ func TestOnlyWaitingCardsAreApprovedAloud(t *testing.T) {
 		t.Fatalf("approved aloud = %v, want only the waiting start", got)
 	}
 }
+
+// A card left for the user though she took it (a Build it card, say) is
+// named by its ID in her state like any waiting card, so she can pass on a
+// spoken yes; one that needs a tap says so, and one still being applied or
+// queued has no card to approve.
+func TestACardLeftForTheUserCanBeApprovedAloud(t *testing.T) {
+	left := func(id string, kind featureartifact.AssistantActionType) Action {
+		return Action{ID: id, Status: ActionProposed, AutoTried: true, LeftForUser: true,
+			LeftReason:      "building a plan is the user's decision",
+			AssistantAction: featureartifact.AssistantAction{Type: kind, Take: true, Reason: "The user asked"}}
+	}
+	applying := Action{ID: "act_applying", Status: ActionProposed,
+		AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantResearch, Take: true}}
+	queued := Action{ID: "act_queued", Status: ActionProposed, Queued: true,
+		AssistantAction: featureartifact.AssistantAction{Type: featureartifact.AssistantStartWorkOrder}}
+	actions := []Action{left("act_build", featureartifact.AssistantBuildPlan), left("act_close", featureartifact.AssistantCloseWorkOrder), applying, queued}
+	text := recentActions(actions, nil)
+	for _, want := range []string{
+		"it waits for the user's approval: building a plan is the user's decision (card act_build)",
+		"(card act_close, by a tap on the screen only)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("state lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "card act_applying") || strings.Contains(text, "card act_queued") {
+		t.Fatalf("a card that is not waiting is offered for a spoken yes:\n%s", text)
+	}
+	if got := saidYesTo(actions, []string{"act_build", "act_close"}); len(got) != 1 || got[0] != "act_build" {
+		t.Fatalf("approved aloud = %v", got)
+	}
+}

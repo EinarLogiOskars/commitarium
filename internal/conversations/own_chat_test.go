@@ -99,7 +99,7 @@ func TestHerOwnChatActsInEveryProject(t *testing.T) {
 		return Action{}
 	}
 	api, ui := byType("prj_api", featureartifact.AssistantRecoverWorkOrder), byType("prj_ui", featureartifact.AssistantRecoverWorkOrder)
-	say, research := byType("prj_out", featureartifact.AssistantSetSay), byType("", featureartifact.AssistantResearch)
+	say, research := byType("prj_out", featureartifact.AssistantSetSay), byType("prj_api", featureartifact.AssistantResearch)
 	heard := strings.Join(stored.PendingEvents, "\n")
 	// She hears why, for the first of them (maxRefusals).
 	for _, want := range []string{
@@ -208,9 +208,15 @@ func TestWhatHerOwnChatCarries(t *testing.T) {
 	if reason := service.checkProject(ctx, TopLevel, OwnChat, &workspace); reason != "" {
 		t.Errorf("a new workspace: %q", reason)
 	}
+	// Research may name the project that keeps what it finds; a helper's
+	// answer names none.
 	research := on(featureartifact.AssistantResearch, "prj_api")
-	if reason := service.checkProject(ctx, TopLevel, OwnChat, &research); reason != "" || research.ProjectID != "" {
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &research); reason != "" || research.ProjectID != "prj_api" {
 		t.Errorf("research: %q %+v", reason, research)
+	}
+	answer := on(featureartifact.AssistantAnswerHelper, "prj_api")
+	if reason := service.checkProject(ctx, TopLevel, OwnChat, &answer); reason != "" || answer.ProjectID != "" {
+		t.Errorf("an answer to a helper: %q %+v", reason, answer)
 	}
 	start := on(featureartifact.AssistantStartWorkOrder, "prj_out")
 	if reason := service.checkProject(ctx, TopLevel, OwnChat, &start); reason != "" || projectOf(TopLevel, start) != "prj_out" {

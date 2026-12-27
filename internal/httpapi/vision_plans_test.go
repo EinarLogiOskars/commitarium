@@ -75,7 +75,7 @@ func (stub *planningVisions) WritePlan(_ context.Context, _ string, draft vision
 	return plan, nil
 }
 
-func (stub *planningVisions) BuildPlan(_ context.Context, projectID, planID string) (vision.Vision, error) {
+func (stub *planningVisions) BuildPlan(_ context.Context, projectID, planID string, _ func(string) bool) (vision.Vision, error) {
 	for index := range stub.plans {
 		if stub.plans[index].ID != planID {
 			continue
@@ -184,13 +184,15 @@ func TestPlansAreWrittenAndBuiltThroughTheAssistant(t *testing.T) {
 		t.Fatalf("plans = %+v, resolved = %q", server.visions.plans, server.stub.resolvedResult)
 	}
 
-	// A card that names no plan builds the one plan there is to build.
+	// A card that names no plan builds none, even where only one waits:
+	// it would not be the plan the card was offered for.
 	build := featureartifact.AssistantAction{Type: featureartifact.AssistantBuildPlan, Reason: "The user said go"}
-	server.visions.plans = append(server.visions.plans, vision.PlanRecord{ID: "plan-other", Title: "Digest", Status: vision.PlanNotStarted})
 	server.stub.action.AssistantAction, server.stub.action.Status = build, conversations.ActionProposed
-	if recorder := server.call(http.MethodPost, "/api/v1/assistant/conversations/prj_shop/actions/act_1/approve", `{}`); recorder.Code != http.StatusConflict {
-		t.Fatalf("a card naming none of two plans: status %d: %s", recorder.Code, recorder.Body.String())
+	if recorder := server.call(http.MethodPost, "/api/v1/assistant/conversations/prj_shop/actions/act_1/approve", `{}`); recorder.Code != http.StatusConflict ||
+		len(server.visions.built) != 0 {
+		t.Fatalf("a card naming no plan: status %d, built %v: %s", recorder.Code, server.visions.built, recorder.Body.String())
 	}
+	server.visions.plans = append(server.visions.plans, vision.PlanRecord{ID: "plan-other", Title: "Digest", Status: vision.PlanNotStarted})
 	build.PlanID = "plan-new"
 	server.approve(t, build)
 	if strings.Join(server.visions.built, ",") != "plan-new" || server.modes.received != project.AssistantModeBuilds ||
@@ -207,11 +209,6 @@ func TestPlansAreWrittenAndBuiltThroughTheAssistant(t *testing.T) {
 	server.approve(t, build)
 	if !server.stub.settled || server.stub.resolvedResult != conversations.PlanGone {
 		t.Fatalf("a deleted plan's card: settled=%v %q", server.stub.settled, server.stub.resolvedResult)
-	}
-	build.PlanID = ""
-	server.approve(t, build)
-	if strings.Join(server.visions.built, ",") != "plan-new,plan-other" {
-		t.Fatalf("built = %v", server.visions.built)
 	}
 
 	// A card from when plans were opened in a chat does nothing.

@@ -10,9 +10,11 @@ import type {
 
 /** The title of the plan a Build it card builds, or "" when nothing names
  * it: from the project's plans (titles, by "<project>/<plan id>"), else
- * from the update_plan that wrote it in this chat (the same reply's, for a
- * card that names no plan yet), else the card's own title. project is the
- * project the card acts on. */
+ * from the update_plan that wrote it in this chat (the same reply's, for
+ * the same project, for a card that names no plan yet), else the card's own
+ * title. Only an update_plan that was applied wrote a plan: one that failed,
+ * was dismissed or still waits lends no title. project is the project the
+ * card acts on. */
 export function buildPlanTitle(
   action: AssistantAction,
   actions: AssistantAction[],
@@ -23,7 +25,8 @@ export function buildPlanTitle(
   if (kept) return kept;
   let wrote = "";
   for (const other of actions) {
-    if (other.type !== "update_plan" || other.status === "failed" || !other.title.trim()) continue;
+    if (other.type !== "update_plan" || other.status !== "applied" || !other.title.trim()) continue;
+    if ((other.project_id ?? "") !== (action.project_id ?? "")) continue;
     const same = action.plan_id
       ? other.plan_id === action.plan_id
       : other.message_id === action.message_id;
@@ -106,7 +109,8 @@ const ONE_AT_A_TIME = new Set<AssistantActionType>([
 
 /** Why a proposed card cannot be acted on now, by its id: a newer card of
  * the same kind replaced it, or Mayka is answering a message written after
- * it, which may change it. */
+ * it, which may change it. Build it cards are one per plan, so the cards
+ * of two plans that wait both stand. */
 export function heldCards(
   messages: AssistantMessage[],
   actions: AssistantAction[],
@@ -124,6 +128,7 @@ export function heldCards(
         other.type === action.type &&
         // In a workspace's chat or her own, each project has its own.
         (other.project_id ?? "") === (action.project_id ?? "") &&
+        (other.plan_id ?? "") === (action.plan_id ?? "") &&
         ONE_AT_A_TIME.has(action.type) &&
         at(other) > at(action),
     );

@@ -47,6 +47,17 @@ describe("the plan a Build it card names", () => {
     expect(buildPlanTitle(offer, [], new Map(), "prj_shop")).toBe("The sharing plan");
   });
 
+  it("borrows no title from an update_plan that did not write a plan", () => {
+    const offer = card({ message_id: "msg_1", title: "" });
+    for (const status of ["failed", "dismissed", "proposed"] as const) {
+      expect(buildPlanTitle(offer, [{ ...wrote, status }, offer], new Map(), "prj_shop")).toBe("");
+    }
+    // Nor from the plan the same reply wrote for another project.
+    const elsewhere = { ...wrote, project_id: "prj_blog" };
+    const here = card({ message_id: "msg_1", project_id: "prj_shop" });
+    expect(buildPlanTitle(here, [elsewhere, here], new Map(), "prj_shop")).toBe("");
+  });
+
   it("is asked in a line, with or without a title", () => {
     expect(buildPlanAsk("Sharing")).toBe("Build the plan “Sharing”");
     expect(buildPlanAsk("")).toBe("Build the plan");
@@ -123,6 +134,26 @@ describe("heldCards", () => {
     );
     expect(held.get("a")).toMatch(/Replaced/);
     expect(held.has("b")).toBe(false);
+  });
+
+  it("keeps the Build it cards of two plans, and replaces an older one for the same plan", () => {
+    const build = (id: string, message_id: string, plan_id: string) => ({
+      ...card(id, message_id, "build_plan"),
+      plan_id,
+    });
+    const two = heldCards(
+      messages,
+      [build("a", "m1", "plan-a"), build("b", "m3", "plan-b")],
+      false,
+    );
+    expect(two.size).toBe(0);
+    const same = heldCards(
+      messages,
+      [build("a", "m1", "plan-a"), build("b", "m3", "plan-a")],
+      false,
+    );
+    expect(same.get("a")).toMatch(/Replaced/);
+    expect(same.has("b")).toBe(false);
   });
 
   it("keeps work orders side by side", () => {

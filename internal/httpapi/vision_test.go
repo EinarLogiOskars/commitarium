@@ -102,7 +102,7 @@ func TestASliceWorkOrderCarriesTheWrittenPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := visions.BuildPlan(ctx, "prj_test", plan.ID); err != nil {
+	if _, err := visions.BuildPlan(ctx, "prj_test", plan.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	features := &recordingFeatureService{createResult: feature.Feature{ID: "fea_x", ProjectID: "prj_test", State: feature.StateDraft}}

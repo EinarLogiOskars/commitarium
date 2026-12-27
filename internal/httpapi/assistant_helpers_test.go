@@ -309,7 +309,7 @@ type researchConversations struct {
 	questions []string
 }
 
-func (stub *researchConversations) StartResearch(_ context.Context, scope, actionID, title, question string) (conversations.Helper, error) {
+func (stub *researchConversations) StartResearch(_ context.Context, scope, _, actionID, title, question string) (conversations.Helper, error) {
 	stub.questions = append(stub.questions, scope+": "+question)
 	return conversations.Helper{ID: "rsc_1", Kind: conversations.HelperResearch, Title: title, Agent: "codex"}, nil
 }
