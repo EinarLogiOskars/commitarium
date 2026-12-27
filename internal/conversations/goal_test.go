@@ -1084,7 +1084,7 @@ func TestHandItemsStartsAGoalAndLaterWorkJoinsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	goal = conversation.Goal
-	if !goal.active() || ids(goal) != "share revoke export" || goal.Level != AllPriorities ||
+	if !goal.active() || ids(goal) != "share revoke export" || goal.Level != HandedItems ||
 		goal.Title != "Finish what you handed her" || !goal.StartedAt.Equal(started) ||
 		!goal.Hands("fea_share") || !goal.Hands("fea_export") {
 		t.Fatalf("after a second hand-over, goal = %+v", goal)
@@ -1122,5 +1122,40 @@ func TestHandItemsStartsAGoalAndLaterWorkJoinsIt(t *testing.T) {
 	if conversation, err = service.HandItems(ctx, "prj_test", "Printing", []string{"print"}); err != nil ||
 		!conversation.Goal.active() || ids(conversation.Goal) != "print" {
 		t.Fatalf("a hand-over after a stopped goal: %+v err=%v", conversation.Goal, err)
+	}
+}
+
+// A goal over a built plan stands for no priority: the user's word to
+// finish one still hands it over, and an item she dropped counts again
+// once it is handed to her anew.
+func TestAPlansGoalLeavesAPriorityToBeHanded(t *testing.T) {
+	service, _ := newTestService(t)
+	service.config.Visions = &visionStub{plan: featureartifact.VisionPlan{Priorities: []featureartifact.VisionPriority{
+		{Level: 0, Items: []featureartifact.VisionItem{{ID: "share", Title: "Share by link"}}},
+		{Level: 1, Items: []featureartifact.VisionItem{{ID: "export", Title: "Export as CSV"}}},
+	}}}
+	service.config.Features = &featuresStub{}
+	ctx := t.Context()
+	conversation, err := service.HandItems(ctx, "prj_test", "Sharing", []string{"share"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := Action{AssistantAction: featureartifact.AssistantAction{
+		Type: featureartifact.AssistantStartAutopilot, Priority: 1}, Status: ActionProposed}
+	if conversation.Goal.covers(card) {
+		t.Fatal("a plan's goal made handing over P1 needless")
+	}
+	if _, err := service.StartGoal(ctx, "prj_test", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.DropGoalItem(ctx, "prj_test", "export", "Not now"); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err = service.StartGoal(ctx, "prj_test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goal := conversation.Goal; !goal.Holds("export") || len(goal.Dropped) != 0 || goal.covers(card) {
+		t.Fatalf("goal = %+v, want export held again, nothing dropped", goal)
 	}
 }

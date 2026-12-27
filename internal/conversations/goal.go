@@ -37,6 +37,11 @@ var ErrNothingLeft = fmt.Errorf("%w: nothing left to do", ErrInvalid)
 // AllPriorities is the level of a goal that finishes the whole vision.
 const AllPriorities = -1
 
+// HandedItems is the level of a goal over items handed one hand-over at a
+// time (a built plan, or more work joining a goal): it stands for no
+// priority, so it makes no start_autopilot card needless (stale.go).
+const HandedItems = -2
+
 type GoalStatus string
 
 const (
@@ -198,7 +203,7 @@ func (service *Service) StartGoal(ctx context.Context, scope string, level int) 
 // has nothing to start yet, and the idle look tells her what is open once
 // nothing runs.
 func (service *Service) HandItems(ctx context.Context, scope, title string, itemIDs []string) (Conversation, error) {
-	return service.hand(ctx, scope, "“"+title+"”", AllPriorities, false, func(plan featureartifact.VisionPlan) []GoalItem {
+	return service.hand(ctx, scope, "“"+title+"”", HandedItems, false, func(plan featureartifact.VisionPlan) []GoalItem {
 		items := make([]GoalItem, 0, len(itemIDs))
 		for _, item := range priorityItems(plan, AllPriorities) {
 			if slices.Contains(itemIDs, item.ID) {
@@ -260,20 +265,31 @@ func (service *Service) hand(
 	text := fmt.Sprintf("Autopilot is on: finish %s (%d %s).", name, len(items), plural(len(items), "item", "items"))
 	if stored.Goal.active() {
 		// One goal holds everything handed to her: more work joins it.
-		added := 0
+		added, changed := 0, false
 		for _, item := range items {
+			// Handed again, an item she had dropped counts once more.
+			before := len(stored.Goal.Dropped)
+			stored.Goal.Dropped = slices.DeleteFunc(stored.Goal.Dropped, func(dropped GoalItem) bool { return dropped.ID == item.ID })
+			changed = changed || len(stored.Goal.Dropped) != before
 			if !slices.ContainsFunc(stored.Goal.Items, func(held GoalItem) bool { return held.ID == item.ID }) {
 				stored.Goal.Items = append(stored.Goal.Items, item)
 				added++
 			}
 			if item.WorkOrderID != "" && !slices.Contains(stored.Goal.Handed, item.WorkOrderID) {
 				stored.Goal.Handed = append(stored.Goal.Handed, item.WorkOrderID)
+				changed = true
 			}
 		}
 		if added == 0 {
+			if changed {
+				stored.UpdatedAt = now
+				if err := service.write(stored); err != nil {
+					return Conversation{}, err
+				}
+			}
 			return stored.Conversation, nil
 		}
-		stored.Goal.Title, stored.Goal.Level = "Finish what you handed her", AllPriorities
+		stored.Goal.Title, stored.Goal.Level = "Finish what you handed her", HandedItems
 		text = fmt.Sprintf("Autopilot also takes %s (%d more %s).", name, added, plural(added, "item", "items"))
 	} else {
 		handed := make([]string, 0)

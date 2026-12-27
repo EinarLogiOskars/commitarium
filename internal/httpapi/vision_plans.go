@@ -174,7 +174,7 @@ func (api *API) buildPlanHandler(w http.ResponseWriter, r *http.Request) {
 		// Its launch moves the project along, so it wakes no one.
 		ctx := context.WithValue(r.Context(), ownSetup{}, true)
 		if err := api.callOwn(ctx, http.MethodPost,
-			"/api/v1/assistant/conversations/"+url.PathEscape(projectID)+"/launch", "", nil, nil); err != nil {
+			"/api/v1/assistant/conversations/"+url.PathEscape(projectID)+"/launch?hands=plan", "", nil, nil); err != nil {
 			notStarted(err)
 			return
 		}

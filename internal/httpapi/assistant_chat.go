@@ -54,7 +54,14 @@ func (api *API) startLaunchHandler(w http.ResponseWriter, r *http.Request) {
 	if !emptyBody(w, r) {
 		return
 	}
-	conversation, err := api.conversations.StartLaunch(r.Context(), r.PathValue("scope"))
+	start := api.conversations.StartLaunch
+	// Build it's launch: the plan's items are handed already (ADR-044).
+	if planned, ok := api.conversations.(interface {
+		StartPlanLaunch(ctx context.Context, scope string) (conversations.Conversation, error)
+	}); ok && r.URL.Query().Get("hands") == "plan" {
+		start = planned.StartPlanLaunch
+	}
+	conversation, err := start(r.Context(), r.PathValue("scope"))
 	if err != nil {
 		writeConversationError(w, err)
 		return
@@ -907,7 +914,8 @@ func (api *API) applyCreateWorkOrder(
 	description = documents.WithAttached(description, api.attachedDocuments(ctx, projectID, action.Attachments))
 	// The assistant's work order is its own to drive (ADR-027).
 	overrides.CreatedBy = feature.CreatedByAssistant
-	if api.finishes(ctx, projectID, action) {
+	itemID := api.itemToLink(ctx, projectID, action)
+	if api.finishes(ctx, projectID, action, itemID) {
 		// Handed to her to finish: it runs through and merges once its
 		// gates pass, with no step waiting on the user (ADR-044).
 		merge, autonomy := project.MergePolicyAutoAfterGates, project.AutonomyPolicyRunToCompletion
@@ -919,7 +927,7 @@ func (api *API) applyCreateWorkOrder(
 		writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return "", "", false
 	}
-	if itemID := api.itemToLink(ctx, projectID, action); itemID != "" {
+	if itemID != "" {
 		if _, err := api.visions.LinkWorkOrder(ctx, projectID, itemID, created.ID); err != nil {
 			log.Printf("link work order %q to vision item %q: %v", created.ID, itemID, err)
 		}
@@ -942,15 +950,20 @@ func (api *API) applyCreateWorkOrder(
 // which only an asked action keeps), or it is for an item of the goal they
 // handed her. Work she thought of herself keeps the project's own policies,
 // so its merge waits for the user's word.
-func (api *API) finishes(ctx context.Context, projectID string, action conversations.Action) bool {
+func (api *API) finishes(ctx context.Context, projectID string, action conversations.Action, itemID string) bool {
 	if action.Finish && action.Asked {
 		return true
 	}
-	if action.VisionItemID == "" {
+	// The item it takes over, which may be that of the work order it
+	// replaces rather than one the action names.
+	if itemID == "" {
+		itemID = action.VisionItemID
+	}
+	if itemID == "" {
 		return false
 	}
 	conversation, err := api.conversations.Get(ctx, projectID)
-	return err == nil && conversation.Goal.Holds(action.VisionItemID)
+	return err == nil && conversation.Goal.Holds(itemID)
 }
 
 // itemToLink is the vision item a new work order of the assistant's takes

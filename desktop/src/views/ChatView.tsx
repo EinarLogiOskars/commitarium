@@ -120,6 +120,7 @@ import {
   appliedLine,
   dropRepeats,
   eventLine,
+  goalName,
   settledLine,
   foldQuiet,
   groupLine,
@@ -1979,7 +1980,7 @@ function ActionCard({
               : action.type === "add_vision_item"
                 ? `Add to the vision as P${action.priority}: ${action.title}`
                 : action.type === "start_autopilot"
-                  ? `Autopilot: finish P${action.priority}`
+                  ? `Autopilot: finish ${goalName(action.priority)}`
                   : action.type === "continue_work_order"
                     ? "Continue a work order"
                     : action.type === "recover_work_order"
@@ -2314,8 +2315,8 @@ function ActionCard({
         )}
         {action.type === "start_autopilot" && (
           <li>
-            Mayka creates and starts work orders for P{action.priority}'s open items without asking,
-            except with premium models. You can stop it at any time.
+            Mayka builds the open items of {goalName(action.priority)} and merges them without
+            asking, except with premium models. You can stop it at any time.
           </li>
         )}
         {action.auto_tried && action.status === "applied" && <li>Applied by autopilot</li>}

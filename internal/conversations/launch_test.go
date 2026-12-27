@@ -110,6 +110,42 @@ func TestALaunchKeepsTheGoalBuildItHandedHer(t *testing.T) {
 	}
 }
 
+// Stop holds through a Build it launch: once the project is set up, the
+// launch hands her nothing the user did not hand her.
+func TestAPlanLaunchHandsHerNothingAfterAStop(t *testing.T) {
+	service, _ := newTestService(t)
+	visions := &visionStub{plan: featureartifact.VisionPlan{
+		Stack: &featureartifact.VisionStack{Presets: []string{"node-lts"}},
+		Priorities: []featureartifact.VisionPriority{
+			{Level: 0, Items: []featureartifact.VisionItem{{ID: "log", Title: "Log a meal"}}},
+			{Level: 1, Items: []featureartifact.VisionItem{{ID: "goal", Title: "Calorie goal"}}},
+		},
+	}}
+	features := &featuresStub{features: []feature.Feature{{ID: "fea_setup", Title: projectSetupTitle, State: feature.StateCompleted}}}
+	service.config.Visions, service.config.Features = visions, features
+	watcher := Watcher{Service: service, Features: features, Visions: visions,
+		SetUp: func(context.Context, string, []string, string) error { return nil }}
+	if _, err := service.HandItems(t.Context(), "prj_test", "Meals", []string{"log"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StartPlanLaunch(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StopGoal(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		watcher.launch(t.Context(), "prj_test")
+	}
+	conversation, _ := service.Get(t.Context(), "prj_test")
+	if conversation.Launch == nil || conversation.Launch.Stage != LaunchBuilding {
+		t.Fatalf("launch = %+v", conversation.Launch)
+	}
+	if service.Driving(t.Context(), "prj_test") {
+		t.Fatalf("the launch handed her the vision after the user stopped her: %+v", conversation.Goal)
+	}
+}
+
 // The vision service stores a finished vision only when its conversation is
 // read. The watcher reads it itself, so a launch moves on with the Vision page
 // closed.
