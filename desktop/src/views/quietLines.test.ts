@@ -55,6 +55,14 @@ describe("event lines", () => {
       "needs",
     );
     expect(eventLine(`"Tidy the list" could not be merged.`).tone).toBe("failed");
+    expect(eventLine(`In “Shop” (p1): "Fix the upload that failed" has its plan ready.`).tone).toBe(
+      "info",
+    );
+    expect(
+      eventLine(`Autopilot queued "Fix the upload that failed": it starts once “Sort” has merged.`)
+        .tone,
+    ).toBe("info");
+    expect(eventLine("The research on “Why the build failed” is back.").tone).toBe("info");
     // What Mayka noted is no failure, whatever words the note holds.
     expect(eventLine("Remembered: The dashboard couldn't reach the apps.")).toMatchObject({
       tone: "info",

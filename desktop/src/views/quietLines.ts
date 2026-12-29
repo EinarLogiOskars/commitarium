@@ -74,8 +74,8 @@ const NEEDS_YOU =
 const MEMORY = /^(Remembered|Forgot): /;
 const FAILED = /\b(failed|could not|couldn't|stopped before it finished|did not hold)\b/i;
 
-/** The quoted title a note about a work order or session opens with. */
-const TITLE = /^(The session )?("(?:[^"\\]|\\.)*"|“[^”]*”)/;
+/** A quoted title anywhere in a note: a work order, a project, a helper's task. */
+const TITLE = /"(?:[^"\\]|\\.)*"|“[^”]*”/g;
 
 /** A Commitarium note in the chat, as a quiet line. */
 export function eventLine(text: string): QuietLine {
