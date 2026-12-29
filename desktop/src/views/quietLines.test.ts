@@ -45,6 +45,16 @@ describe("event lines", () => {
       kind: "autopilot",
     });
     expect(eventLine("“Sort” merged.")).toMatchObject({ tone: "done", kind: "merged" });
+    // Words in the work's title do not colour the line.
+    expect(
+      eventLine(
+        `"Fix the photo estimate failing with 'could not reach Claude'" has its plan ready.`,
+      ).tone,
+    ).toBe("info");
+    expect(eventLine(`"Fix the upload that failed" is blocked: the tests did not pass.`).tone).toBe(
+      "needs",
+    );
+    expect(eventLine(`"Tidy the list" could not be merged.`).tone).toBe("failed");
     // What Mayka noted is no failure, whatever words the note holds.
     expect(eventLine("Remembered: The dashboard couldn't reach the apps.")).toMatchObject({
       tone: "info",

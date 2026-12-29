@@ -74,6 +74,9 @@ const NEEDS_YOU =
 const MEMORY = /^(Remembered|Forgot): /;
 const FAILED = /\b(failed|could not|couldn't|stopped before it finished|did not hold)\b/i;
 
+/** The quoted title a note about a work order or session opens with. */
+const TITLE = /^(The session )?("(?:[^"\\]|\\.)*"|“[^”]*”)/;
+
 /** A Commitarium note in the chat, as a quiet line. */
 export function eventLine(text: string): QuietLine {
   const brief = BRIEF_READY.exec(text);
@@ -82,8 +85,11 @@ export function eventLine(text: string): QuietLine {
   }
   if (HELPER_ASKS.test(text)) return { tone: "info", kind: "helper-ask", count: 1, text };
   if (MEMORY.test(text)) return { tone: "info", kind: "note", count: 1, text };
-  if (NEEDS_YOU.test(text)) return { tone: "needs", kind: "note", count: 1, text };
-  if (FAILED.test(text)) return { tone: "failed", kind: "note", count: 1, text };
+  // The work's own title says nothing about how it went: "Fix the upload that
+  // failed" with its plan ready is no failure.
+  const said = text.replace(TITLE, "");
+  if (NEEDS_YOU.test(said)) return { tone: "needs", kind: "note", count: 1, text };
+  if (FAILED.test(said)) return { tone: "failed", kind: "note", count: 1, text };
   if (/^Autopilot/.test(text)) {
     return {
       tone: /^Autopilot finished/.test(text) ? "done" : "info",
