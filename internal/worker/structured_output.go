@@ -850,7 +850,7 @@ func trimmedItems(items []string) []string {
 }
 
 // assistantActionTypes are her actions.
-var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "withdraw_card", "continue_work_order", "recover_work_order", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "update_plan", "build_plan", "start_autopilot", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
+var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "withdraw_card", "continue_work_order", "recover_work_order", "approve_packages", "decline_packages", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "update_plan", "build_plan", "start_autopilot", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
 
 // AssistantActionSchema is one of Mayka's actions, as her turn's actions
 // list holds it and as her act tool takes it.
@@ -859,7 +859,7 @@ func AssistantActionSchema() map[string]any {
 	return objectSchema(
 		map[string]any{
 			"type":                 map[string]any{"type": "string", "enum": assistantActionTypes},
-			"reason":               map[string]any{"type": "string", "description": "Why, in a line. For drop_goal_item: why the user wants the item skipped. For withdraw_card: why the card is no longer needed, as the user reads it on the card."},
+			"reason":               map[string]any{"type": "string", "description": "Why, in a line. For drop_goal_item: why the user wants the item skipped. For withdraw_card: why the card is no longer needed, as the user reads it on the card. For decline_packages: why, as the lead is told."},
 			"title":                text,
 			"description":          text,
 			"vision_item_id":       map[string]any{"type": "string", "description": "For create_work_order: the vision item it delivers. For drop_goal_item: the goal's item to drop. Otherwise empty."},

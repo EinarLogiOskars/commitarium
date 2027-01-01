@@ -92,6 +92,9 @@ type Watcher struct {
 	Toolchains     ToolchainReader
 	VisionSessions VisionSessions
 	AgentLimited   func(ctx context.Context, agentID string) bool
+	// Packages, when set, reads the system packages a lead asked for, so
+	// the assistant hears when installing them failed (packages.go).
+	Packages PackageRequestReader
 	// Helpers, when set, reads the helpers the assistant started, so their
 	// questions and results come back to it (helpers.go).
 	Helpers HelperReader
@@ -396,10 +399,14 @@ type work struct {
 	// RoundCapHandled says the assistant already handled a round limit of
 	// the work order.
 	RoundCapHandled bool
-	State           feature.State
-	RunID           string
-	RunStatus       execution.RunStatus
-	WaitKind        execution.RunWaitKind
+	// Packages is how the packages the run's lead asked for stand, while
+	// the run waits for them and they are no longer only asked for:
+	// "installing", or "failed" with PackagesError why.
+	Packages, PackagesError string
+	State                   feature.State
+	RunID                   string
+	RunStatus               execution.RunStatus
+	WaitKind                execution.RunWaitKind
 }
 
 func (item work) signature() string {
@@ -415,6 +422,9 @@ func (item work) signature() string {
 	}
 	if item.RoundCapHandled {
 		signature += "|round-cap-handled"
+	}
+	if item.Packages != "" {
+		signature += "|packages-" + item.Packages
 	}
 	return signature
 }
@@ -472,6 +482,9 @@ func (watcher Watcher) snapshot(ctx context.Context, projectID string) (view, er
 							current.RoundCapHandled = true
 						}
 					}
+				}
+				if run.Status == execution.RunStatusWaitingForUser && run.WaitKind == execution.RunWaitKindBlocker {
+					current.Packages, current.PackagesError = packagesState(ctx, watcher.Packages, item.ProjectID, run)
 				}
 				if watcher.RetryWaits != nil && run.Status == execution.RunStatusWaitingForUser &&
 					run.WaitKind == execution.RunWaitKindBlocker && !run.Paused {
@@ -554,6 +567,14 @@ func (item work) event() (Event, bool) {
 		return Event{Text: name + " is waiting for " + item.LimitAgent + "'s usage limit to reset."}, true
 	case item.Retrying:
 		return Event{Text: name + " was interrupted and is retrying automatically."}, true
+	case item.Packages == packagesFailed:
+		// Whoever approved them, she hears it where the work is hers to
+		// move on; the user sees it among what needs them.
+		return Event{Text: name + ": installing the packages its lead asked for failed: " +
+			firstLine(item.PackagesError), Wake: true}, true
+	case item.Packages != "":
+		// Being installed: the lead goes on by itself once they are.
+		return Event{}, false
 	}
 	switch item.WaitKind {
 	case execution.RunWaitKindPaused:

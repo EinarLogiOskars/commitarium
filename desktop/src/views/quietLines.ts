@@ -222,6 +222,8 @@ export function appliedLine(action: AssistantAction, running?: boolean): QuietLi
             "Noting how much Mayka does here…",
           );
     case "recover_work_order":
+    case "approve_packages":
+    case "decline_packages":
     case "close_work_order":
     case "merge_work_order":
     case "link_work_orders":
@@ -232,26 +234,30 @@ export function appliedLine(action: AssistantAction, running?: boolean): QuietLi
     case "start_planning": {
       // These say what they did in their result ("Re-checked “Sort”.").
       const [kind, fallback]: [QuietKind, string] =
-        action.type === "close_work_order"
-          ? ["work", "Closing the work"]
-          : action.type === "merge_work_order"
-            ? ["work", "Merging the work"]
-            : action.type === "link_work_orders"
-              ? ["work", "Linking the work orders into a tree"]
-              : action.type === "add_vision_item"
-                ? ["vision", `Adding to the vision: ${action.title}`]
-                : action.type === "start_autopilot"
-                  ? ["autopilot", `Turning autopilot on for ${goalName(action.priority)}`]
-                  : action.type === "drop_goal_item"
-                    ? ["autopilot", "Dropping an item from the goal"]
-                    : action.type === "build_plan"
-                      ? ["plan", "Building the plan"]
-                      : action.type === "start_planning"
-                        ? // A card kept from when a plan was opened in a chat.
-                          ["plan", "Opening a plan"]
-                        : action.how === "back_to_ready"
-                          ? ["work", "Starting the work over"]
-                          : ["work", "Picking the work back up"];
+        action.type === "approve_packages"
+          ? ["work", "Approving the packages the work asked for"]
+          : action.type === "decline_packages"
+            ? ["work", "Declining the packages the work asked for"]
+            : action.type === "close_work_order"
+              ? ["work", "Closing the work"]
+              : action.type === "merge_work_order"
+                ? ["work", "Merging the work"]
+                : action.type === "link_work_orders"
+                  ? ["work", "Linking the work orders into a tree"]
+                  : action.type === "add_vision_item"
+                    ? ["vision", `Adding to the vision: ${action.title}`]
+                    : action.type === "start_autopilot"
+                      ? ["autopilot", `Turning autopilot on for ${goalName(action.priority)}`]
+                      : action.type === "drop_goal_item"
+                        ? ["autopilot", "Dropping an item from the goal"]
+                        : action.type === "build_plan"
+                          ? ["plan", "Building the plan"]
+                          : action.type === "start_planning"
+                            ? // A card kept from when a plan was opened in a chat.
+                              ["plan", "Opening a plan"]
+                            : action.how === "back_to_ready"
+                              ? ["work", "Starting the work over"]
+                              : ["work", "Picking the work back up"];
       return done
         ? line("done", kind, action.result || fallback)
         : line(action.status === "failed" ? "failed" : "busy", kind, `${fallback}…`);

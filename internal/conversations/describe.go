@@ -77,6 +77,9 @@ type StateDescriber struct {
 	// Blockers, when set, describe a blocked run in full (ADR-032): what
 	// failed, the agents' last messages, and the recoveries tried.
 	Blockers BlockerReader
+	// Packages, when set, reads the system packages a lead asked for, so a
+	// run that waits for them is described as that (packages.go).
+	Packages PackageRequestReader
 	// Documents, when set, lists the files attached to the project.
 	Documents DocumentLister
 	// TestAccounts, when set, lists the project's test logins.
@@ -787,7 +790,12 @@ func (describer StateDescriber) runNote(ctx context.Context, item feature.Featur
 		note += ": " + strings.ReplaceAll(reason, "\n", " ")
 	}
 	if run.Status == execution.RunStatusWaitingForUser && run.WaitKind == execution.RunWaitKindBlocker {
-		note += describer.blockerNote(ctx, run.ID)
+		if asked := describer.packageNote(ctx, item.ProjectID, run); asked != "" {
+			// What it waits for is an answer, not a failure to recover.
+			note += asked
+		} else {
+			note += describer.blockerNote(ctx, run.ID)
+		}
 	}
 	if run.Status == execution.RunStatusWaitingForUser && run.WaitKind == execution.RunWaitKindRoundCap {
 		note += describer.roundCapNote(ctx, runs, run.ID)

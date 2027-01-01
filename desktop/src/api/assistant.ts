@@ -80,6 +80,8 @@ export type AssistantActionType =
   | "set_say"
   | "continue_work_order"
   | "recover_work_order"
+  | "approve_packages"
+  | "decline_packages"
   | "close_work_order"
   | "merge_work_order"
   | "link_work_orders"
@@ -231,6 +233,8 @@ export interface AssistantAction {
   /** Mayka took the card back herself while it waited: it counts as
    * dismissed, and result is her reason. */
   withdrawn?: boolean;
+  /** She withdrew it on the user's no: its work is not offered again. */
+  on_users_no?: boolean;
   /** Autopilot holds it until the work it follows (after) has merged. */
   queued?: boolean;
   /** Autopilot created the work order without starting it; a queued start follows. */

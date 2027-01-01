@@ -111,7 +111,8 @@ func (goal *Goal) drivesItem(action featureartifact.AssistantAction) bool {
 			return item.ID == action.VisionItemID
 		})
 	case featureartifact.AssistantStartWorkOrder, featureartifact.AssistantChangeModels,
-		featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder:
+		featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder,
+		featureartifact.AssistantApprovePackages, featureartifact.AssistantDeclinePackages:
 		return action.WorkOrderID != "" && slices.ContainsFunc(goal.Items, func(item GoalItem) bool {
 			return item.WorkOrderID == action.WorkOrderID
 		})
@@ -1081,7 +1082,7 @@ func (service *Service) AutopilotHandles(ctx context.Context, scope, workOrderID
 		return false
 	}
 	for _, action := range stored.everyAction() {
-		if (action.Type == featureartifact.AssistantContinueWorkOrder || action.Type == featureartifact.AssistantRecoverWorkOrder) &&
+		if answersBlocker(action.Type) &&
 			action.WorkOrderID == workOrderID &&
 			action.Status == ActionProposed {
 			// One she took, or the goal's, applies once tried; one she asks

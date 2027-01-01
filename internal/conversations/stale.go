@@ -35,7 +35,8 @@ func StaleResult(action featureartifact.AssistantAction, state feature.State, bl
 		if state == feature.StateCancelled {
 			return "No longer needed: the work order was closed."
 		}
-	case featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder:
+	case featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder,
+		featureartifact.AssistantApprovePackages, featureartifact.AssistantDeclinePackages:
 		// A message to the lead may be sent while it works.
 		if action.How != "message" && canTell && !blocked {
 			return "No longer needed: the work order is not waiting on that blocker any more."
@@ -121,8 +122,7 @@ func (stored *record) settleStale(
 			continue
 		}
 		isBlocked := false
-		if canTell && (action.Type == featureartifact.AssistantContinueWorkOrder ||
-			action.Type == featureartifact.AssistantRecoverWorkOrder) {
+		if canTell && answersBlocker(action.Type) {
 			isBlocked = blocked(action.WorkOrderID)
 		}
 		result := StaleResult(action.AssistantAction, state, isBlocked, canTell)
@@ -278,4 +278,15 @@ func (service *Service) planItemOrders(ctx context.Context, scope string) map[st
 		walk(priority.Items)
 	}
 	return orders
+}
+
+// answersBlocker reports an action that answers a run's blocker: a
+// recovery, or an answer to the packages its lead asked for.
+func answersBlocker(kind featureartifact.AssistantActionType) bool {
+	switch kind {
+	case featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder,
+		featureartifact.AssistantApprovePackages, featureartifact.AssistantDeclinePackages:
+		return true
+	}
+	return false
 }

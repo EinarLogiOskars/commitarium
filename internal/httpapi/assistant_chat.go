@@ -627,6 +627,8 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 		result, ok = api.applyRecoverWorkOrder(w, r, target, action)
 	case featureartifact.AssistantRecoverWorkOrder:
 		result, ok = api.applyRecoverWorkOrder(w, r, target, action)
+	case featureartifact.AssistantApprovePackages, featureartifact.AssistantDeclinePackages:
+		result, ok = api.applyAnswerPackages(w, r, target, action)
 	case featureartifact.AssistantSetUpPreview:
 		result, workOrderID, ok = api.applySetUpPreview(w, r, target, action)
 	case featureartifact.AssistantDeployApp, featureartifact.AssistantSetAppsPage,
@@ -788,6 +790,7 @@ func (api *API) staleResult(ctx context.Context, scope string, action conversati
 	switch action.Type {
 	case featureartifact.AssistantStartWorkOrder, featureartifact.AssistantCloseWorkOrder,
 		featureartifact.AssistantContinueWorkOrder, featureartifact.AssistantRecoverWorkOrder,
+		featureartifact.AssistantApprovePackages, featureartifact.AssistantDeclinePackages,
 		featureartifact.AssistantMergeWorkOrder:
 	default:
 		return "", nil

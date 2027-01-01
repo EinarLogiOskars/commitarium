@@ -36,6 +36,45 @@ func TestEnvironmentAndValidationStoresPersistLifecycle(t *testing.T) {
 		t.Fatalf("approved packages = %v, %v", packages, err)
 	}
 
+	// A request whose install failed leaves the union until it is approved
+	// again, so one package that cannot be installed does not fail every
+	// later build.
+	broken := request
+	broken.ID, broken.AttemptID, broken.SystemPackages = "env_broken", "attempt_broken", []string{"no-such-package"}
+	if _, _, err := environments.Create(t.Context(), broken); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(2 * time.Second)
+	for _, step := range [][2]projectenvironment.Status{
+		{projectenvironment.StatusRequested, projectenvironment.StatusApproved},
+		{projectenvironment.StatusApproved, projectenvironment.StatusProvisioning},
+	} {
+		if _, _, err := environments.Transition(t.Context(), broken.ID, step[0], step[1], map[string]string{}, "", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if packages, err := environments.ListApprovedPackages(t.Context()); err != nil || len(packages) != 2 {
+		t.Fatalf("packages while installing = %v, %v", packages, err)
+	}
+	if _, _, err := environments.Transition(t.Context(), broken.ID, projectenvironment.StatusProvisioning,
+		projectenvironment.StatusFailed, map[string]string{}, "E: Unable to locate package no-such-package", at); err != nil {
+		t.Fatal(err)
+	}
+	if packages, err := environments.ListApprovedPackages(t.Context()); err != nil || !reflect.DeepEqual(packages, []string{"libvips-dev"}) {
+		t.Fatalf("packages after a failed install = %v, %v", packages, err)
+	}
+	if _, _, err := environments.Transition(t.Context(), broken.ID, projectenvironment.StatusFailed,
+		projectenvironment.StatusApproved, map[string]string{}, "", at); err != nil {
+		t.Fatal(err)
+	}
+	if packages, err := environments.ListApprovedPackages(t.Context()); err != nil || len(packages) != 2 {
+		t.Fatalf("packages once approved again = %v, %v", packages, err)
+	}
+	if _, _, err := environments.Transition(t.Context(), broken.ID, projectenvironment.StatusApproved,
+		projectenvironment.StatusRejected, map[string]string{}, "Not needed.", at); err != nil {
+		t.Fatal(err)
+	}
+
 	validations := NewValidationStore(db)
 	config := validation.Config{
 		ProjectID: "prj_execution_test", Commands: []string{"go test ./..."},

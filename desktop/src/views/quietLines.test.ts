@@ -120,6 +120,23 @@ describe("applied lines", () => {
     });
   });
 
+  it("note the packages Mayka approved or declined for a work order", () => {
+    const result = "Approved the system packages libcairo2 for “Export to PDF”.";
+    expect(appliedLine(action({ type: "approve_packages", result }))).toMatchObject({
+      tone: "done",
+      kind: "work",
+      text: result,
+    });
+    expect(appliedLine(action({ type: "approve_packages", status: "proposed" }))).toMatchObject({
+      tone: "busy",
+      text: "Approving the packages the work asked for…",
+    });
+    expect(appliedLine(action({ type: "decline_packages", status: "failed" }))).toMatchObject({
+      tone: "failed",
+      text: "Declining the packages the work asked for…",
+    });
+  });
+
   it("keep a helper's line still while it works: the strip shows it running", () => {
     const deck = action({ type: "delegate", title: "Pitch deck" });
     const working = appliedLine(deck, true);

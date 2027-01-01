@@ -103,9 +103,14 @@ func (store *ProjectEnvironmentStore) Transition(ctx context.Context, id string,
 	return updated, true, err
 }
 
+// ListApprovedPackages is the union every environment build installs. A
+// request whose install failed is left out until it is approved again: a
+// package that cannot be installed would otherwise fail every later build,
+// for other requests and for base image updates, and keep the workers on an
+// old image.
 func (store *ProjectEnvironmentStore) ListApprovedPackages(ctx context.Context) ([]string, error) {
 	rows, err := store.db.QueryContext(ctx, `SELECT packages_json FROM project_environment_requests
-		WHERE status IN ('approved', 'provisioning', 'ready', 'failed')`)
+		WHERE status IN ('approved', 'provisioning', 'ready')`)
 	if err != nil {
 		return nil, fmt.Errorf("list approved environment packages: %w", err)
 	}

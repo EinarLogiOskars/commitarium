@@ -153,6 +153,11 @@ func HardLimit(action Action, limits Limits) string {
 		// said in the chat or aloud, or given with the card.
 		return "merging it waits for your word."
 	}
+	if action.Type == featureartifact.AssistantApprovePackages && !limits.Handed && !action.Asked {
+		// Installing what an agent asks for is hers to decide only within
+		// work the user handed her to finish.
+		return "installing packages for work that is not Mayka's to finish needs your approval."
+	}
 	if action.Type == featureartifact.AssistantRecoverWorkOrder && action.How == "back_to_ready" && !limits.Handed && !action.Asked {
 		// Back to Ready throws work away: the user's call, unless they asked
 		// for it or the work is hers to finish, where she may start stuck
