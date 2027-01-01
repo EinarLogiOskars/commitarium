@@ -210,11 +210,18 @@ pub fn create(ctx: &Context, destination: &Path) -> Result<BackupResult, String>
     fs::create_dir_all(parent).map_err(|e| format!("create backup parent: {e}"))?;
     sweep_leftovers(parent);
     // Before anything stops: a backup that cannot fit would fill the disk
-    // and leave a stack that cannot start again.
+    // and leave a stack that cannot start again. A size or free space that
+    // cannot be read is no reason to go ahead. Free space is read last:
+    // measuring takes a while.
     report_backup_step(ctx, "Checking there is room…");
-    if let Ok(available) = fs2::available_space(parent) {
-        room_for(estimate_size()?, available)?;
-    }
+    let needed = estimate_size()?;
+    let available = fs2::available_space(parent).map_err(|e| {
+        format!(
+            "could not read the free space at {}, so no backup was started: {e}",
+            parent.display()
+        )
+    })?;
+    room_for(needed, available)?;
     let staging = tempfile::Builder::new()
         .prefix(STAGING_PREFIX)
         .tempdir_in(parent)
@@ -331,34 +338,59 @@ fn estimate_size() -> Result<u64, String> {
 }
 
 /// The size of the archive `source` would make, uncompressed: the same tar
-/// with the same things left out, counted instead of kept.
+/// with the same things left out, counted instead of kept. The stack runs
+/// meanwhile, and a file that goes as tar reads it fails the count, so it is
+/// taken once more before it is given up: a size that may be short is not
+/// one to go by.
 fn measure(image: &str, mount: &[&str], source: &str, leave_out: &[&str]) -> Result<u64, String> {
-    let output = docker::docker_command()
-        .args(["run", "--rm", "--user", "0"])
-        .args(mount)
-        .args(["--entrypoint", "/bin/sh", image, "-c"])
-        .arg(measure_script(source, leave_out))
-        .output()
-        .map_err(|e| format!("measure {source}: {e}"))?;
-    // The files are in use, so tar may warn of one that changed: only the
-    // count matters here.
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse()
-        .map_err(|_| {
+    let once = || -> Result<u64, String> {
+        let output = docker::docker_command()
+            .args(["run", "--rm", "--user", "0"])
+            .args(mount)
+            .args(["--entrypoint", "/bin/sh", image, "-c"])
+            .arg(measure_script(source, leave_out))
+            .output()
+            .map_err(|e| format!("measure {source}: {e}"))?;
+        measured(
+            output.status.success(),
+            &String::from_utf8_lossy(&output.stdout),
+        )
+        .ok_or_else(|| {
             format!(
-                "measure {source}: {}",
+                "could not measure {source}, so no backup was started: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             )
         })
+    };
+    once().or_else(|_| once())
 }
 
+/// The count, only when tar itself succeeded: `wc` counts whatever a tar
+/// that died had written.
+fn measured(succeeded: bool, output: &str) -> Option<u64> {
+    succeeded.then(|| output.trim().parse().ok()).flatten()
+}
+
+/// `pipefail`, so the script fails when tar does and not only when `wc`
+/// does.
 fn measure_script(source: &str, leave_out: &[&str]) -> String {
-    let leave_out: String = leave_out
+    let tar: Vec<String> = tar_words(source, leave_out, "-cf")
         .iter()
-        .map(|name| format!(" --exclude '{name}'"))
+        .map(|word| format!("'{word}'"))
         .collect();
-    format!("/bin/tar -C '{source}'{leave_out} -cf - . 2>/dev/null | wc -c")
+    format!("set -o pipefail; /bin/tar {} | wc -c", tar.join(" "))
+}
+
+/// What tar is told to archive `source`: the same for the archive that is
+/// kept and for the one that is only measured, so both leave out the same.
+/// `create` is `-czf` or `-cf`; the archive goes to stdout.
+fn tar_words(source: &str, leave_out: &[&str], create: &str) -> Vec<String> {
+    let mut words = vec!["-C".to_string(), source.to_string()];
+    for name in leave_out {
+        words.extend(["--exclude".to_string(), name.to_string()]);
+    }
+    words.extend([create.to_string(), "-".to_string(), ".".to_string()]);
+    words
 }
 
 fn report_backup_step(ctx: &Context, step: &str) {
@@ -658,9 +690,8 @@ fn export_component(
         File::create(destination).map_err(|e| format!("create {}: {e}", destination.display()))?;
     let status = docker::docker_command()
         .args(["run", "--rm", "--user", "0", "--volumes-from", container_id])
-        .args(["--entrypoint", "/bin/tar", image, "-C", source])
-        .args(leave_out.iter().flat_map(|name| ["--exclude", name]))
-        .args(["-czf", "-", "."])
+        .args(["--entrypoint", "/bin/tar", image])
+        .args(tar_words(source, leave_out, "-czf"))
         .stdout(Stdio::from(output))
         .stderr(Stdio::piped())
         .output()
@@ -1049,44 +1080,81 @@ mod tests {
             .expect("component")
     }
 
+    /// What tar leaves out of `name`'s archive, read back from the words it
+    /// is handed.
+    fn left_out(name: &str) -> Vec<String> {
+        let component = component(name);
+        let words = tar_words(component.source, component.leave_out, "-czf");
+        words
+            .windows(2)
+            .filter(|pair| pair[0] == "--exclude")
+            .map(|pair| pair[1].clone())
+            .collect()
+    }
+
     #[test]
-    fn only_mises_folders_at_the_root_are_left_out_of_the_toolchains() {
-        // Anchored with `./`, so `projects/<id>/data` or a chat's `cache`
-        // folder stays in: tar matches a bare name at any depth.
-        assert_eq!(
+    fn tar_is_told_to_leave_mises_folders_out_at_the_root_only() {
+        let words = tar_words(
+            "/var/lib/commitarium-toolchains",
             component("toolchains").leave_out,
-            ["./data", "./cache", "./state"]
+            "-czf",
         );
+        assert_eq!(
+            words,
+            [
+                "-C",
+                "/var/lib/commitarium-toolchains",
+                "--exclude",
+                "./data",
+                "--exclude",
+                "./cache",
+                "--exclude",
+                "./state",
+                "-czf",
+                "-",
+                "."
+            ]
+        );
+        // tar names what it archives from `.` as `./data/…`, and matches a
+        // bare name at any depth: every pattern here must start at the
+        // root, or `projects/<id>/data` and a chat's `cache` would go too.
+        let left_out = left_out("toolchains");
+        assert!(!left_out.is_empty());
+        for pattern in left_out {
+            let name = pattern.strip_prefix("./").expect("anchored at the root");
+            assert!(!name.is_empty() && !name.contains('/'), "{pattern}");
+        }
     }
 
     #[test]
-    fn working_copies_leave_out_only_what_tools_make_again() {
-        let leave_out = component("workspaces").leave_out;
-        assert!(leave_out.contains(&"node_modules"));
-        // Names a project may use for its own files stay in.
-        for kept in ["target", "build", "dist", "vendor", "bin", "data"] {
-            assert!(!leave_out.contains(&kept), "{kept}");
+    fn no_archive_leaves_out_a_pattern_or_a_name_a_project_may_use() {
+        for core in CORE_COMPONENTS {
+            for pattern in left_out(&core.name) {
+                let name = pattern.strip_prefix("./").unwrap_or(&pattern);
+                assert!(
+                    !name.is_empty() && !name.contains(['/', '*', '?', '[', '\'', ' ']),
+                    "{pattern}"
+                );
+            }
         }
-        // Nothing that could take a whole volume or a pattern with it.
-        for name in CORE_COMPONENTS.iter().flat_map(|core| core.leave_out) {
-            let bare = name.strip_prefix("./").unwrap_or(name);
-            assert!(
-                !bare.is_empty() && !bare.contains(['/', '*', '?', '[', '\'']),
-                "{name}"
-            );
+        // Left out at any depth, so only what no one names their own work.
+        let anywhere = left_out("workspaces");
+        assert!(anywhere.contains(&"node_modules".to_string()));
+        for kept in ["target", "build", "dist", "vendor", "bin", "data", "src"] {
+            assert!(!anywhere.iter().any(|name| name == kept), "{kept}");
         }
     }
 
     #[test]
-    fn a_backup_is_measured_with_the_same_things_left_out() {
+    fn a_backup_is_measured_with_the_same_things_left_out_and_fails_with_tar() {
         assert_eq!(
             measure_script("/var/lib/commitarium-toolchains", &["./data", "./cache"]),
-            "/bin/tar -C '/var/lib/commitarium-toolchains' --exclude './data' --exclude './cache' -cf - . 2>/dev/null | wc -c"
+            "set -o pipefail; /bin/tar '-C' '/var/lib/commitarium-toolchains' '--exclude' './data' '--exclude' './cache' '-cf' '-' '.' | wc -c"
         );
-        assert_eq!(
-            measure_script("/data", &[]),
-            "/bin/tar -C '/data' -cf - . 2>/dev/null | wc -c"
-        );
+        assert_eq!(measured(true, "20480\n"), Some(20480));
+        // tar died: what wc counted of it is not a size.
+        assert_eq!(measured(false, "512\n"), None);
+        assert_eq!(measured(true, ""), None);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::{docker, preview};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -60,6 +60,18 @@ pub struct ServerBackups {
     /// Which one is under way, for the app to tell a stopped stack from a
     /// server it cannot reach.
     underway: Arc<Mutex<Option<&'static str>>>,
+    /// Why the last nightly backup was not made, until one is.
+    trouble: Arc<Mutex<Option<String>>>,
+}
+
+/// Says a backup or restore is under way until it is dropped, however the
+/// work ends.
+struct Underway<'a>(&'a ServerBackups);
+
+impl Drop for Underway<'_> {
+    fn drop(&mut self) {
+        self.0.mark(None);
+    }
 }
 
 /// What a backup needs of the host to stop and start the stack.
@@ -76,6 +88,7 @@ impl ServerBackups {
             data_dir: data_dir.to_path_buf(),
             running: Arc::default(),
             underway: Arc::default(),
+            trouble: Arc::default(),
         }
     }
 
@@ -86,14 +99,58 @@ impl ServerBackups {
 
     /// Held while no backup or restore runs, and keeps one from starting:
     /// for whoever starts the stack. `None` while one runs.
-    pub(crate) fn quiet(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
-        self.running.try_lock().ok()
+    pub(crate) fn quiet(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.running.try_lock() {
+            Ok(held) => Some(held),
+            // A backup that panicked is over: it holds nothing back.
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// Waits for its turn: one backup or restore at a time.
+    fn turn(&self) -> MutexGuard<'_, ()> {
+        self.running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn mark(&self, what: Option<&'static str>) {
-        if let Ok(mut underway) = self.underway.lock() {
-            *underway = what;
-        }
+        *self
+            .underway
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = what;
+    }
+
+    fn begin(&self, what: &'static str) -> Underway<'_> {
+        self.mark(Some(what));
+        Underway(self)
+    }
+
+    /// One line for the server's facts while the nightly backup is not
+    /// being made: how old the backup kept is, and why. `None` while all is
+    /// well.
+    pub(crate) fn trouble(&self) -> Option<String> {
+        let error = self
+            .trouble
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()?;
+        Some(trouble_line(self.newest(), &error, now()))
+    }
+
+    /// When the newest backup kept was made.
+    fn newest(&self) -> Option<u64> {
+        self.list()
+            .ok()
+            .and_then(|kept| kept.first().map(|newest| newest.created_at_unix_seconds))
+    }
+
+    fn set_trouble(&self, error: Option<String>) {
+        *self
+            .trouble
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = error;
     }
 
     /// The backups kept, newest first.
@@ -127,17 +184,18 @@ impl ServerBackups {
     /// is kept, and the old one goes only once the new one is whole, so a
     /// backup that fails costs nothing.
     pub fn create(&self, stack: &Stack) -> Result<BackupResult, String> {
-        let _held = self.running.lock().map_err(|_| "a backup is unavailable")?;
+        let _held = self.turn();
         fs::create_dir_all(&self.dir).map_err(|e| format!("create {}: {e}", self.dir.display()))?;
         let name = format!("{PREFIX}{}", now());
         let destination = self.dir.join(&name);
-        self.mark(Some("backup"));
+        let underway = self.begin("backup");
         let result = self.with_context(stack, |ctx| backup::create(ctx, &destination));
-        self.mark(None);
+        drop(underway);
         // Whether it was made, not how the call ended: a backup is whole
         // and kept even when the stack did not start again after it.
         if destination.join("manifest.json").is_file() {
             self.keep_only(&name);
+            self.set_trouble(None);
         }
         result
     }
@@ -147,12 +205,10 @@ impl ServerBackups {
         if !self.list()?.iter().any(|kept| kept.name == name) {
             return Err("there is no such backup".into());
         }
-        let _held = self.running.lock().map_err(|_| "a backup is unavailable")?;
+        let _held = self.turn();
         let source = self.dir.join(name);
-        self.mark(Some("restore"));
-        let result = self.with_context(stack, |ctx| backup::restore(ctx, &source));
-        self.mark(None);
-        result
+        let _underway = self.begin("restore");
+        self.with_context(stack, |ctx| backup::restore(ctx, &source))
     }
 
     fn with_context<T>(
@@ -206,22 +262,20 @@ impl ServerBackups {
     ) {
         thread::spawn(move || {
             // What a host that was killed mid-backup left behind.
-            if let Ok(_held) = self.running.lock() {
+            {
+                let _held = self.turn();
                 backup::sweep_leftovers(&self.dir);
             }
             let mut failed_at = None;
             loop {
                 thread::sleep(CHECK_EVERY);
-                let newest = self
-                    .list()
-                    .ok()
-                    .and_then(|kept| kept.first().map(|newest| newest.created_at_unix_seconds));
-                if !due(newest, failed_at, now()) || agents_working() {
+                if !due(self.newest(), failed_at, now()) || agents_working() {
                     continue;
                 }
                 // A backup on a full disk could fill it: tidying up comes first.
                 if crate::cleanup::disk_low(&self.data_dir) {
                     eprintln!("[backups] skipped tonight's backup: the disk is low");
+                    self.set_trouble(Some("the disk is low".into()));
                     continue;
                 }
                 failed_at = match make(&self) {
@@ -230,6 +284,13 @@ impl ServerBackups {
                         eprintln!(
                             "[backups] no backup tonight, and none is tried until tomorrow: {error}"
                         );
+                        // Said where the user will hear of it too: with one
+                        // backup kept, a night missed is a backup growing
+                        // old. Not when the backup was made and only the
+                        // restart after it failed.
+                        if due(self.newest(), None, now()) {
+                            self.set_trouble(Some(error));
+                        }
                         Some(now())
                     }
                 };
@@ -244,6 +305,17 @@ fn due(newest: Option<u64>, failed_at: Option<u64>, now: u64) -> bool {
     let older_than = |at: u64, age: Duration| now.saturating_sub(at) >= age.as_secs();
     newest.is_none_or(|newest| older_than(newest, EVERY))
         && failed_at.is_none_or(|failed_at| older_than(failed_at, RETRY_AFTER))
+}
+
+/// What the server's facts say while the nightly backup is not being made.
+fn trouble_line(newest: Option<u64>, error: &str, now: u64) -> String {
+    let kept = match newest.map(|newest| now.saturating_sub(newest) / EVERY.as_secs()) {
+        None => "there is no backup".to_string(),
+        Some(0) => "the backup kept is from today".to_string(),
+        Some(1) => "the backup kept is a day old".to_string(),
+        Some(days) => format!("the backup kept is {days} days old"),
+    };
+    format!("Backups: the nightly backup is not being made, and {kept}. Why: {error}")
 }
 
 /// Whether any work order is running: a backup stops the stack, which would
@@ -320,6 +392,47 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].name, format!("{PREFIX}2"));
         assert!(data.path().join(DIR).join("not-a-backup").is_dir());
+    }
+
+    #[test]
+    fn a_backup_that_panicked_holds_nothing_back() {
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        let poisoning = backups.clone();
+        let _ = thread::spawn(move || {
+            let _held = poisoning.turn();
+            let _underway = poisoning.begin("backup");
+            panic!("a backup that panics");
+        })
+        .join();
+        assert!(backups.running.is_poisoned());
+        // The stack may be started, a backup may run, and none is under way.
+        assert!(backups.quiet().is_some());
+        drop(backups.turn());
+        assert_eq!(backups.underway(), None);
+        // While one runs, the stack is left alone.
+        let held = backups.turn();
+        assert!(backups.quiet().is_none());
+        drop(held);
+    }
+
+    #[test]
+    fn a_nightly_backup_that_is_not_made_says_so_with_the_age_of_the_one_kept() {
+        const DAY: u64 = 24 * 60 * 60;
+        let why = "there is not enough room for a backup";
+        assert_eq!(
+            trouble_line(Some(10 * DAY), why, 13 * DAY + 60),
+            format!("Backups: the nightly backup is not being made, and the backup kept is 3 days old. Why: {why}")
+        );
+        assert!(trouble_line(Some(10 * DAY), why, 11 * DAY).contains("a day old"));
+        assert!(trouble_line(None, why, DAY).contains("there is no backup"));
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        assert_eq!(backups.trouble(), None);
+        backups.set_trouble(Some(why.into()));
+        assert!(backups.trouble().unwrap().contains("there is no backup"));
+        backups.set_trouble(None);
+        assert_eq!(backups.trouble(), None);
     }
 
     #[test]

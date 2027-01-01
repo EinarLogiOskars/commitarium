@@ -94,7 +94,9 @@ the newest, in `backups/` in its data directory: projects, chats, agents'
 history, deployed apps' data, and authentik's when it is set up. The backup
 before it is removed only once the new one is whole, so the disk holds two
 for a moment and a backup that fails costs nothing. A backup that would not
-fit is not started, and one that failed is tried again the next night. Settings > Backup lists them, makes one now,
+fit is not started, and one that failed is tried again the next night; while
+that lasts, Mayka is told how old the backup kept is and why. A deployed app
+is paused for the moment its data is copied and then runs on. Settings > Backup lists them, makes one now,
 and restores one. They stay on the server, so they do not survive losing it;
 a linked repository keeps a copy of the code elsewhere. Agent sign-ins and
 device keys are not in a backup.
@@ -112,7 +114,7 @@ The server looks after its own disk. A work order's checkouts go a day after
 it merges, and every few hours the server removes earlier releases' images,
 preview images unused for two days, and build cache no build has used for
 two days. The build cache that is left is held under a tenth of the disk
-(20 GB at most), least recently used first. A
+(no less than 5 GB, no more than 20 GB), least recently used first. A
 preview check removes its images when it finishes, and a deleted project's
 images go at the next tidy-up. Backups leave out what is installed or built
 again: `node_modules` and the like in agents' working copies, and the

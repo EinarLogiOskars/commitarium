@@ -56,10 +56,13 @@ const PREVIEW_IMAGES: &str = "commitarium-preview-*";
 const PREVIEW_IMAGE_KEEP: &str = "48h";
 /// How long build cache no build has used is kept.
 const BUILD_CACHE_KEEP: &str = "48h";
-/// The most build cache kept, however recent: this share of the disk, and
-/// on a large disk no more than `BUILD_CACHE_MOST`. Cache is rebuilt, so it
-/// does not grow with the disk the way the user's own work may.
+/// The most build cache kept, however recent: this share of the disk, but
+/// no less than `BUILD_CACHE_LEAST`, so a small server does not build every
+/// deploy from nothing, and no more than `BUILD_CACHE_MOST`: cache is
+/// rebuilt, so it does not grow with the disk the way the user's own work
+/// may.
 const BUILD_CACHE_PERCENT: u64 = 10;
+const BUILD_CACHE_LEAST: u64 = 5 * 1024 * 1024 * 1024;
 const BUILD_CACHE_MOST: u64 = 20 * 1024 * 1024 * 1024;
 /// How often the host tidies up on its own.
 const TIDY_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -329,7 +332,7 @@ fn build_cache_ceiling(total: u64) -> u64 {
     let share = u128::from(total) * u128::from(BUILD_CACHE_PERCENT) / 100;
     u64::try_from(share)
         .unwrap_or(u64::MAX)
-        .min(BUILD_CACHE_MOST)
+        .clamp(BUILD_CACHE_LEAST, BUILD_CACHE_MOST)
 }
 
 /// The `docker builder prune` runs that keep the cache small, in order:
@@ -348,7 +351,9 @@ fn build_cache_prunes(low_disk: bool, ceiling: Option<u64>) -> Vec<Vec<String>> 
         return vec![prune(&[])];
     }
     let mut prunes = vec![prune(&["--filter", &format!("until={BUILD_CACHE_KEEP}")])];
-    if let Some(ceiling) = ceiling {
+    // Never a ceiling of nothing: BuildKit reads 0 as no ceiling at all, and
+    // would then prune everything.
+    if let Some(ceiling) = ceiling.filter(|ceiling| *ceiling > 0) {
         prunes.push(prune(&["--max-used-space", &ceiling.to_string()]));
     }
     prunes
@@ -716,12 +721,15 @@ mod tests {
     #[test]
     fn build_cache_is_kept_under_a_share_of_the_disk() {
         const GB: u64 = 1024 * 1024 * 1024;
-        // A tenth of a small server's disk.
-        assert_eq!(build_cache_ceiling(40 * GB), 4 * GB);
+        // A tenth of the disk.
+        assert_eq!(build_cache_ceiling(80 * GB), 8 * GB);
+        // A small server keeps enough to build from: never under 5 GB, and
+        // never nothing, whatever the disk's size reads as.
+        assert_eq!(build_cache_ceiling(40 * GB), 5 * GB);
+        assert_eq!(build_cache_ceiling(0), 5 * GB);
         // A large disk keeps no more for it: cache is rebuilt.
         assert_eq!(build_cache_ceiling(200 * GB), 20 * GB);
         assert_eq!(build_cache_ceiling(2000 * GB), 20 * GB);
-        assert_eq!(build_cache_ceiling(0), 0);
     }
 
     #[test]
@@ -749,6 +757,14 @@ mod tests {
                 .map(words)
                 .collect::<Vec<_>>(),
             ["builder prune --force --all"]
+        );
+        // A ceiling of 0 would read as none and prune everything.
+        assert_eq!(
+            build_cache_prunes(false, Some(0))
+                .iter()
+                .map(words)
+                .collect::<Vec<_>>(),
+            ["builder prune --force --all --filter until=48h"]
         );
         // An older Docker names the ceiling differently.
         assert_eq!(

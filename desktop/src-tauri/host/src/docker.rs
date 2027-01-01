@@ -657,7 +657,25 @@ pub async fn stack_start(
     manager: &profiles::ProfileManager,
     updater: &CliUpdater,
 ) -> Result<Option<String>, String> {
-    let started = stack_up(events.clone(), manager, updater).await;
+    stack_start_while(events, manager, updater, None).await
+}
+
+/// What a start says when `wanted` no longer held at its turn.
+pub(crate) const NOT_WANTED: &str = "the stack was stopped on purpose";
+
+/// `stack_start` for a server's own restarts: `wanted` is read once the
+/// start has its turn, after any stop that was ahead of it, and a stack that
+/// was stopped on purpose meanwhile is left down, with `NOT_WANTED`.
+pub(crate) async fn stack_start_while(
+    events: Events,
+    manager: &profiles::ProfileManager,
+    updater: &CliUpdater,
+    wanted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<Option<String>, String> {
+    let started = stack_up_while(events.clone(), manager, updater, wanted).await;
+    if started.as_ref().is_err_and(|error| error == NOT_WANTED) {
+        return started;
+    }
     report_step(&events, "Checking local service health…");
     let patience = if started.is_ok() {
         STACK_READY_TIMEOUT
@@ -748,8 +766,17 @@ pub async fn stack_up(
     manager: &profiles::ProfileManager,
     updater: &CliUpdater,
 ) -> Result<Option<String>, String> {
+    stack_up_while(events, manager, updater, None).await
+}
+
+async fn stack_up_while(
+    events: Events,
+    manager: &profiles::ProfileManager,
+    updater: &CliUpdater,
+    wanted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<Option<String>, String> {
     let manager = manager.clone();
-    let warning = crate::runtime::spawn_blocking(move || start_stack(&events, &manager))
+    let warning = crate::runtime::spawn_blocking(move || start_stack(&events, &manager, wanted))
         .await
         .map_err(|_| "could not start the Commitarium stack".to_string())??;
     // The workers are up: check their CLIs now rather than at the next retry.
@@ -764,10 +791,15 @@ static STACK_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn start_stack(
     events: &Events,
     manager: &profiles::ProfileManager,
+    wanted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<Option<String>, String> {
     let _one_at_a_time = STACK_START
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Read with the turn held: a stop that came first has finished by now.
+    if wanted.is_some_and(|wanted| !wanted.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(NOT_WANTED.to_string());
+    }
     let file = compose_file()?;
     let transport_changed = bootstrap::prepare_transport_secrets(&file)?;
     if release_mode() {
@@ -1282,6 +1314,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_stack_stopped_on_purpose_is_not_started_by_a_start_already_decided() {
+        let manager = profiles::ProfileManager::new();
+        let events = Events::new(crate::events::Bus::default());
+        let wanted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Refused before Docker is touched.
+        assert_eq!(
+            start_stack(&events, &manager, Some(wanted)),
+            Err(NOT_WANTED.to_string())
+        );
+    }
+
     /// Exercises the same internal entry points as the app against a
     /// real development stack. It is opt-in because it starts/reconciles
     /// containers and requires Docker plus the provider images.
@@ -1291,7 +1335,7 @@ mod tests {
         let manager = profiles::ProfileManager::new();
 
         let events = Events::new(crate::events::Bus::default());
-        start_stack(&events, &manager).unwrap();
+        start_stack(&events, &manager, None).unwrap();
         let expected = profiles::worker_connections(&manager, &agents::fetch(false).unwrap());
         let statuses = stack_status().unwrap();
 

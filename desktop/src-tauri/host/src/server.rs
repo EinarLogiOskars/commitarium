@@ -87,7 +87,7 @@ pub struct Shared {
     stack: std::sync::Mutex<StackState>,
     /// Whether the stack is meant to be up: not after its user stopped it,
     /// until they start it again. A server keeps it up while this holds.
-    stack_wanted: std::sync::atomic::AtomicBool,
+    stack_wanted: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// How a server's own start of its stack went (THIN_CLIENT_PLAN.md, T2): an
@@ -122,7 +122,7 @@ impl Shared {
             gateway: std::sync::OnceLock::new(),
             facts: server_facts::Nudge::default(),
             stack: std::sync::Mutex::new(StackState::Starting),
-            stack_wanted: std::sync::atomic::AtomicBool::new(true),
+            stack_wanted: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
         // An agent that signs in gets its worker with the rest of the stack,
         // and the work waiting on its login continues, with or without an
@@ -156,7 +156,10 @@ impl Shared {
         if self.on_a_server().is_err() {
             return Ok(server_facts::Report::computer());
         }
-        server_facts::Report::server(&self.publishing.overview(&self.deployments)?)
+        Ok(
+            server_facts::Report::server(&self.publishing.overview(&self.deployments)?)?
+                .with_line(self.backups.trouble()),
+        )
     }
 
     pub(crate) fn facts_nudge(&self) -> &server_facts::Nudge {
@@ -230,15 +233,30 @@ impl Shared {
     #[cfg(unix)]
     pub fn keep_nightly_backups(self: &Arc<Self>) {
         let shared = self.clone();
-        self.backups
-            .clone()
-            .keep_nightly(move |backups| backups.create(&shared.stack()).map(|_| ()));
+        self.backups.clone().keep_nightly(move |backups| {
+            shared
+                .backed_up(backups.create(&shared.stack()))
+                .map(|_| ())
+        });
+    }
+
+    /// A backup pauses each deployed app while its data is copied, and the
+    /// app runs on. Should one not have come through it, it is started
+    /// again as it was, without a build; the rest are left alone. Whatever
+    /// became of the backup: the apps were paused either way.
+    fn backed_up<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        #[cfg(unix)]
+        {
+            self.wait_for_sweep();
+            block_on(self.deployments.start_stopped(self.events.clone()));
+            self.facts.settle();
+        }
+        result
     }
 
     /// A restore replaces deployed apps' data and the record of what is
-    /// deployed, so they start again from it, as when the host starts. A
-    /// backup needs none of this: it only pauses each app while its data is
-    /// copied, and the app runs on as it was.
+    /// deployed, so they start again from it, built anew, as when the host
+    /// starts.
     fn restored<T>(&self, result: Result<T, String>) -> Result<T, String> {
         #[cfg(unix)]
         self.restore_deployments();
@@ -346,10 +364,13 @@ impl Shared {
                     if first_up.is_none() {
                         eprintln!("[host] the stack is down: starting it again");
                     }
-                    match block_on(docker::stack_start(
+                    // `wanted` is read again once the start has its turn: a
+                    // stop asked for since this look wins.
+                    match block_on(docker::stack_start_while(
                         self.events.clone(),
                         &self.profiles,
                         &self.updater,
+                        Some(self.stack_wanted.clone()),
                     )) {
                         Ok(_) => {
                             self.set_stack(StackState::Ready);
@@ -358,6 +379,7 @@ impl Shared {
                                 first_up();
                             }
                         }
+                        Err(error) if error == docker::NOT_WANTED => down_looks = 0,
                         Err(error) => {
                             eprintln!("[host] the stack did not start: {error}");
                             self.set_stack(StackState::Failed { error });
@@ -903,7 +925,7 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
         "/v1/backups/create" => respond_with(
             shared
                 .on_a_server()
-                .and_then(|()| shared.backups.create(&shared.stack())),
+                .and_then(|()| shared.backed_up(shared.backups.create(&shared.stack()))),
         ),
         "/v1/backups/restore" => with_body(body, |asked: RestoreBackup| {
             shared.on_a_server()?;

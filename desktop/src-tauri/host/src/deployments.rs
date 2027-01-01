@@ -325,6 +325,38 @@ impl Deployments {
         }
     }
 
+    /// Starts what is deployed and not running, as it was and without a
+    /// build, after a backup: each app was paused while its data was copied,
+    /// and one that did not come through it must not stay down until the
+    /// host next starts. An app that is running is left alone.
+    pub async fn start_stopped(&self, events: Events) {
+        let Ok(records) = self.read() else {
+            return;
+        };
+        for (project_id, record) in records {
+            let Some(current) = record.current else {
+                continue;
+            };
+            let status = preview::deployment_status(&self.manager, &project_id)
+                .ok()
+                .flatten();
+            if !needs_start(status.as_ref().map(|status| status.state())) {
+                continue;
+            }
+            eprintln!("[deployments] {project_id} is not running: starting it again");
+            let started = preview::start_deployment_again(
+                events.clone(),
+                &self.manager,
+                project_id.clone(),
+                current.commit_id,
+            )
+            .await;
+            if let Err(error) = started {
+                eprintln!("[deployments] {project_id} did not start again: {error}");
+            }
+        }
+    }
+
     /// Stops every running copy, for a host that is leaving. What is
     /// deployed stays recorded, so the next host starts it again. Not on a
     /// thread inside the async runtime.
@@ -361,6 +393,12 @@ impl Deployments {
     }
 }
 
+/// Whether a deployed app should be started: it has no copy here, or its
+/// copy failed or stopped. One that runs, or is starting, is left alone.
+fn needs_start(state: Option<&PreviewState>) -> bool {
+    !matches!(state, Some(PreviewState::Running | PreviewState::Starting))
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -371,6 +409,15 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn after_a_backup_only_an_app_that_is_not_running_is_started() {
+        assert!(needs_start(None));
+        assert!(needs_start(Some(&PreviewState::Failed)));
+        assert!(needs_start(Some(&PreviewState::Stopped)));
+        assert!(!needs_start(Some(&PreviewState::Running)));
+        assert!(!needs_start(Some(&PreviewState::Starting)));
+    }
 
     fn deploy(commit: &str, at: u64) -> Deploy {
         Deploy {

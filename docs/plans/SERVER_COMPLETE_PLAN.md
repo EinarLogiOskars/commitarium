@@ -118,7 +118,7 @@ each with their installed dependencies. None of it was ever cleared.
 - **On a schedule.** The cleanup also runs every six hours, not only after
   builds and updates.
 - **Build cache.** BuildKit cache no build has used for two days goes, and
-  the rest is held under a tenth of the disk (20 GB at most), on a server
+  the rest is held under a tenth of the disk (5 GB at least, 20 GB at most), on a server
   and on this computer. Docker cannot tell Commitarium's cache from the
   user's other builds, so theirs is trimmed by the same rule; it is only
   cache. (At first a server kept a week of it whatever its size, 24 GB on
