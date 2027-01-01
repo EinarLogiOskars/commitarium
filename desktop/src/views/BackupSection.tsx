@@ -14,6 +14,7 @@ import {
   restoreServerBackup,
   serverBackups,
   backupSpace,
+  notThere,
   setBackupSpace,
   type BackupInspection,
   type BackupSpace,
@@ -208,16 +209,18 @@ function ServerBackupSection({ running }: { running: boolean }) {
   // Null on a server from before it could be set: the choice is then left out.
   const [space, setSpace] = useState<BackupSpace | null>(null);
 
-  const load = () =>
+  const load = () => {
     void serverBackups()
       .then(setKept)
       .catch((e) => setError(String(e)));
-  useEffect(load, []);
-  useEffect(() => {
+    // Asked again with the list, so one failure does not hide it for good.
     void backupSpace()
       .then(setSpace)
-      .catch(() => setSpace(null));
-  }, []);
+      .catch((e) => {
+        if (!notThere(e)) setError(String(e));
+      });
+  };
+  useEffect(load, []);
 
   const chooseSpace = (bytes: number) => {
     setError(null);

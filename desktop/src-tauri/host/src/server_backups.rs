@@ -92,6 +92,17 @@ impl Drop for Underway<'_> {
     }
 }
 
+/// The disk the backups are on: what the retention asks of it. Apart from
+/// the backups themselves, so the decisions can be tried without a disk.
+struct Disk<'a> {
+    /// Clears all that can be rebuilt, which goes before any backup does.
+    tidy: Box<dyn Fn() + 'a>,
+    /// Bytes free.
+    available: Box<dyn Fn() -> u64 + 'a>,
+    /// Whether the disk is low, as the cleanup counts it.
+    low: Box<dyn Fn() -> bool + 'a>,
+}
+
 /// What a backup needs of the host to stop and start the stack.
 pub struct Stack<'a> {
     pub events: Events,
@@ -171,16 +182,26 @@ impl ServerBackups {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = error;
     }
 
-    /// The space the backups may take together.
+    /// The space the backups may take together, as the settings show it.
     pub fn space(&self) -> Space {
-        let bytes = fs::read_to_string(self.data_dir.join(SPACE_FILE))
-            .ok()
-            .and_then(|bytes| bytes.trim().parse().ok())
-            .filter(|bytes| *bytes >= LEAST_SPACE)
-            .unwrap_or(SPACE);
         Space {
-            bytes,
+            bytes: self.budget().unwrap_or(SPACE),
             least_bytes: LEAST_SPACE,
+        }
+    }
+
+    /// The space set, or the first one when none was. `None` when one was
+    /// set and cannot be read: the setting is then unknown, and no backup
+    /// is removed for being over a space that may not be the user's.
+    fn budget(&self) -> Option<u64> {
+        match fs::read_to_string(self.data_dir.join(SPACE_FILE)) {
+            Ok(bytes) => bytes
+                .trim()
+                .parse()
+                .ok()
+                .filter(|bytes| *bytes >= LEAST_SPACE),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(SPACE),
+            Err(_) => None,
         }
     }
 
@@ -193,8 +214,16 @@ impl ServerBackups {
                 LEAST_SPACE / 1_000_000
             ));
         }
-        fs::write(self.data_dir.join(SPACE_FILE), bytes.to_string())
-            .map_err(|e| format!("save the space for backups: {e}"))?;
+        // Whole or not at all: a write cut short on a full disk must not
+        // leave a file that reads as another setting.
+        let file = self.data_dir.join(SPACE_FILE);
+        let temporary = self.data_dir.join(format!("{SPACE_FILE}.tmp"));
+        fs::write(&temporary, bytes.to_string())
+            .and_then(|()| fs::rename(&temporary, &file))
+            .map_err(|e| {
+                let _ = fs::remove_file(&temporary);
+                format!("save the space for backups: {e}")
+            })?;
         Ok(self.space())
     }
 
@@ -244,7 +273,7 @@ impl ServerBackups {
         // Whether it was made, not how the call ended: a backup is whole
         // and kept even when the stack did not start again after it.
         if destination.join("manifest.json").is_file() {
-            self.keep_within_space(&name);
+            self.keep_within_space(&name, &self.disk());
             self.set_trouble(None);
         }
         result
@@ -279,7 +308,7 @@ impl ServerBackups {
             ))
             .map(|_| ())
         };
-        let make_room = |short: u64| self.make_room(short);
+        let make_room = |short: u64| self.make_room(short, &self.disk());
         work(&backup::Context {
             state_dir: self.data_dir.clone(),
             state_files: STATE_FILES,
@@ -289,25 +318,51 @@ impl ServerBackups {
         })
     }
 
-    /// After `name` was made: removes the oldest backups until those kept
-    /// fit in their space. `name` stays whatever its size, and comes first
-    /// whatever its name says, so a clock set back cannot cost it.
-    fn keep_within_space(&self, name: &str) {
-        let Ok(mut kept) = self.list() else {
-            return;
-        };
-        kept.sort_by_key(|kept| kept.name != name);
-        let sizes: Vec<u64> = kept.iter().map(|kept| kept.size).collect();
-        self.remove(&kept[kept_within(&sizes, self.space().bytes)..]);
+    /// The disk the backups are on, as the host sees it.
+    fn disk(&self) -> Disk<'_> {
+        Disk {
+            tidy: Box::new(crate::cleanup::clear_rebuildable),
+            available: Box::new(|| fs2::available_space(&self.data_dir).unwrap_or(u64::MAX)),
+            low: Box::new(|| crate::cleanup::disk_low(&self.data_dir)),
+        }
     }
 
-    /// Before a backup that would not fit on the disk: removes the oldest
-    /// backups to free `short` bytes, never the newest, and none at all
-    /// when even that would not be enough.
-    fn make_room(&self, short: u64) {
-        let Ok(kept) = self.list() else {
-            return;
-        };
+    /// The backups kept, `first` before the rest whatever its name says (a
+    /// clock set back), then newest first.
+    fn ordered(&self, first: Option<&str>) -> Vec<Kept> {
+        let mut kept = self.list().unwrap_or_default();
+        kept.sort_by_key(|kept| Some(kept.name.as_str()) != first);
+        kept
+    }
+
+    /// After `name` was made: removes the oldest backups until those kept
+    /// fit in their space, and then, while the disk is low even with all
+    /// that can be rebuilt cleared, more of the oldest. `name` stays
+    /// whatever its size. Backups are never what holds the disk low.
+    fn keep_within_space(&self, name: &str, disk: &Disk) {
+        self.sweep_broken();
+        // A space that cannot be read is not gone by.
+        if let Some(space) = self.budget() {
+            let kept = self.ordered(Some(name));
+            let sizes: Vec<u64> = kept.iter().map(|kept| kept.size).collect();
+            self.remove(&kept[kept_within(&sizes, space)..]);
+        }
+        if (disk.low)() {
+            (disk.tidy)();
+            self.relieve(Some(name), disk);
+        }
+    }
+
+    /// Before a backup that would not fit on the disk, `short` bytes too
+    /// large for it. What can be rebuilt goes first. Then the oldest backups
+    /// go to free what is still missing, never the newest, and none when
+    /// even that would not be enough; and while the disk is low, more of
+    /// the oldest.
+    fn make_room(&self, short: u64, disk: &Disk) {
+        let before = (disk.available)();
+        (disk.tidy)();
+        let short = short.saturating_sub((disk.available)().saturating_sub(before));
+        let kept = self.ordered(None);
         let sizes: Vec<u64> = kept.iter().map(|kept| kept.size).collect();
         let going = freed_for_room(&sizes, short);
         if going > 0 {
@@ -316,6 +371,46 @@ impl ServerBackups {
             );
         }
         self.remove(&kept[kept.len() - going..]);
+        self.relieve(None, disk);
+    }
+
+    /// While the disk is low, removes the oldest backup, down to one: the
+    /// newest, or `keep`, the one just made.
+    fn relieve(&self, keep: Option<&str>, disk: &Disk) {
+        let mut kept = self.ordered(keep);
+        while kept.len() > 1 && (disk.low)() {
+            let oldest = kept.split_off(kept.len() - 1);
+            eprintln!(
+                "[backups] the disk is low: removing the oldest backup, {}",
+                oldest[0].name
+            );
+            self.remove(&oldest);
+        }
+    }
+
+    /// Removes a backup's folder that holds no backup: one with no
+    /// manifest, which `list` does not show and nothing else would remove.
+    /// A backup is written under another name and renamed when whole, so
+    /// none of these is one being written.
+    fn sweep_broken(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let broken = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(PREFIX))
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !entry.path().join("manifest.json").is_file();
+            if broken {
+                eprintln!(
+                    "[backups] removing a folder that holds no backup: {}",
+                    entry.path().display()
+                );
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
     }
 
     fn remove(&self, backups: &[Kept]) {
@@ -338,6 +433,7 @@ impl ServerBackups {
             {
                 let _held = self.turn();
                 backup::sweep_leftovers(&self.dir);
+                self.sweep_broken();
             }
             let mut failed_at = None;
             loop {
@@ -396,6 +492,9 @@ fn kept_within(sizes: &[u64], space: u64) -> usize {
 /// a new one: as few as it takes, never the newest, and none when all the
 /// others together would not free enough. `sizes` are newest first.
 fn freed_for_room(sizes: &[u64], short: u64) -> usize {
+    if short == 0 {
+        return 0;
+    }
     let mut freed = 0_u64;
     for (going, size) in sizes.iter().skip(1).rev().enumerate() {
         freed = freed.saturating_add(*size);
@@ -479,13 +578,26 @@ mod tests {
         .unwrap();
     }
 
-    /// A backup of `size` bytes named for the time `at`.
-    fn sized_backup(dir: &Path, at: u64, size: usize) {
+    /// A backup of `size` bytes named for the time `at`. Its archive is a
+    /// hole of that length: nothing is written.
+    fn sized_backup(dir: &Path, at: u64, size: u64) {
         let name = format!("{PREFIX}{at}");
         fake_backup(dir, &name, at);
         let path = dir.join(DIR).join(&name);
-        let manifest = fs::metadata(path.join("manifest.json")).unwrap().len() as usize;
-        fs::write(path.join("data.tar.gz"), vec![0; size - manifest]).unwrap();
+        let manifest = fs::metadata(path.join("manifest.json")).unwrap().len();
+        fs::File::create(path.join("data.tar.gz"))
+            .unwrap()
+            .set_len(size - manifest)
+            .unwrap();
+    }
+
+    /// A disk with room, where nothing needs tidying.
+    fn roomy<'a>() -> Disk<'a> {
+        Disk {
+            tidy: Box::new(|| {}),
+            available: Box::new(|| u64::MAX),
+            low: Box::new(|| false),
+        }
     }
 
     fn names(backups: &ServerBackups) -> Vec<String> {
@@ -523,6 +635,8 @@ mod tests {
         // the newest is never counted.
         assert_eq!(freed_for_room(&[500, 300, 200, 100], 601), 0);
         assert_eq!(freed_for_room(&[500], 1), 0);
+        // Nothing missing: nothing goes.
+        assert_eq!(freed_for_room(&[500, 300], 0), 0);
         assert_eq!(freed_for_room(&[], 1), 0);
     }
 
@@ -537,18 +651,18 @@ mod tests {
         fs::create_dir_all(data.path().join(DIR).join("not-a-backup")).unwrap();
         assert_eq!(backups.list().unwrap()[0].created_at_unix_seconds, 5);
         // All five fit in the space they have.
-        backups.keep_within_space(&format!("{PREFIX}5"));
+        backups.keep_within_space(&format!("{PREFIX}5"), &roomy());
         assert_eq!(names(&backups).len(), 5);
         // Room for three.
         backups.set_space(120_000_000).unwrap();
         assert_eq!(names(&backups).len(), 5, "nothing goes until a backup");
-        backups.keep_within_space(&format!("{PREFIX}5"));
+        backups.keep_within_space(&format!("{PREFIX}5"), &roomy());
         assert_eq!(names(&backups), ["backup-5", "backup-4", "backup-3"]);
         // The one just made stays even when its name says it is the oldest
         // (a clock set back), and even when it alone is over the space.
         backups.set_space(LEAST_SPACE).unwrap();
         sized_backup(data.path(), 0, 150_000_000);
-        backups.keep_within_space(&format!("{PREFIX}0"));
+        backups.keep_within_space(&format!("{PREFIX}0"), &roomy());
         assert_eq!(names(&backups), ["backup-0"]);
         assert!(data.path().join(DIR).join("not-a-backup").is_dir());
     }
@@ -560,11 +674,107 @@ mod tests {
         for at in 1..=3 {
             sized_backup(data.path(), at, 1_000);
         }
-        backups.make_room(1_500);
+        backups.make_room(1_500, &roomy());
         assert_eq!(names(&backups), ["backup-3"]);
         // The last one is never removed for room.
-        backups.make_room(1);
+        backups.make_room(1, &roomy());
         assert_eq!(names(&backups), ["backup-3"]);
+    }
+
+    #[test]
+    fn what_can_be_rebuilt_goes_before_any_backup_does() {
+        use std::cell::Cell;
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        for at in 1..=3 {
+            sized_backup(data.path(), at, 1_000);
+        }
+        // Tidying frees 2,000 bytes: more than was missing, so no backup goes.
+        let free = Cell::new(100_u64);
+        let tidied = Cell::new(0);
+        let disk = Disk {
+            tidy: Box::new(|| {
+                tidied.set(tidied.get() + 1);
+                free.set(free.get() + 2_000);
+            }),
+            available: Box::new(|| free.get()),
+            low: Box::new(|| false),
+        };
+        backups.make_room(1_500, &disk);
+        assert_eq!(tidied.get(), 1);
+        assert_eq!(names(&backups).len(), 3);
+        // Tidying frees only part: a backup makes up the rest, and one does.
+        backups.make_room(2_500, &disk);
+        assert_eq!(names(&backups), ["backup-3", "backup-2"]);
+    }
+
+    #[test]
+    fn backups_never_hold_a_disk_low() {
+        use std::cell::Cell;
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        for at in 1..=4 {
+            sized_backup(data.path(), at, 1_000);
+        }
+        // Low until two backups are left; all four fit in their space.
+        let tidied = Cell::new(false);
+        let disk = Disk {
+            tidy: Box::new(|| tidied.set(true)),
+            available: Box::new(|| u64::MAX),
+            low: Box::new(|| names(&backups).len() > 2),
+        };
+        backups.keep_within_space(&format!("{PREFIX}4"), &disk);
+        assert!(tidied.get(), "what can be rebuilt is cleared first");
+        assert_eq!(names(&backups), ["backup-4", "backup-3"]);
+        // A disk that stays low whatever goes: the one just made stays,
+        // even when its name says it is the oldest.
+        let low = Disk {
+            low: Box::new(|| true),
+            ..roomy()
+        };
+        backups.keep_within_space(&format!("{PREFIX}3"), &low);
+        assert_eq!(names(&backups), ["backup-3"]);
+        // Before a backup too, and never the last one.
+        sized_backup(data.path(), 5, 1_000);
+        backups.make_room(1, &low);
+        assert_eq!(names(&backups), ["backup-5"]);
+    }
+
+    #[test]
+    fn a_space_that_cannot_be_read_removes_nothing() {
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        for at in 1..=3 {
+            sized_backup(data.path(), at, 600_000_000);
+        }
+        // Set, and then cut short or scrambled: not the 1 GB of a server
+        // where none was ever set.
+        for unreadable in ["", "lots", "12"] {
+            fs::write(data.path().join(SPACE_FILE), unreadable).unwrap();
+            assert_eq!(backups.budget(), None, "{unreadable:?}");
+            backups.keep_within_space(&format!("{PREFIX}3"), &roomy());
+            assert_eq!(names(&backups).len(), 3, "{unreadable:?}");
+        }
+        fs::remove_file(data.path().join(SPACE_FILE)).unwrap();
+        assert_eq!(backups.budget(), Some(SPACE));
+        backups.keep_within_space(&format!("{PREFIX}3"), &roomy());
+        assert_eq!(names(&backups), ["backup-3"]);
+    }
+
+    #[test]
+    fn a_backups_folder_with_no_manifest_is_removed() {
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        sized_backup(data.path(), 1, 1_000);
+        let broken = data.path().join(DIR).join(format!("{PREFIX}2"));
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("forgejo.tar.gz"), b"half").unwrap();
+        let other = data.path().join(DIR).join("not-a-backup");
+        fs::create_dir_all(&other).unwrap();
+        backups.sweep_broken();
+        assert!(!broken.exists());
+        assert!(other.is_dir());
+        assert_eq!(names(&backups), ["backup-1"]);
     }
 
     #[test]
@@ -588,9 +798,11 @@ mod tests {
         );
         assert!(backups.set_space(LEAST_SPACE - 1).is_err());
         assert_eq!(backups.space().bytes, 10_000_000_000);
-        // A file that does not hold a size is read as the default.
+        assert!(!data.path().join(format!("{SPACE_FILE}.tmp")).exists());
+        // One that cannot be read shows as the first, and is not gone by.
         fs::write(data.path().join(SPACE_FILE), "lots").unwrap();
         assert_eq!(backups.space().bytes, SPACE);
+        assert_eq!(backups.budget(), None);
     }
 
     #[test]

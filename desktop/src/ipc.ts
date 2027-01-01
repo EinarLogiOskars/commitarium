@@ -94,7 +94,13 @@ export const hostAnswer = async <T>(response: Response): Promise<T> => {
       "The server didn't answer properly. It may be restarting; try again in a moment.",
     );
   }
-  if (!response.ok) throw new HostError(body?.error ?? `host error ${response.status}`, body?.code);
+  if (!response.ok) {
+    throw new HostError(
+      body?.error ?? `host error ${response.status}`,
+      body?.code,
+      response.status,
+    );
+  }
   return body as T;
 };
 
@@ -102,9 +108,12 @@ export const hostAnswer = async <T>(response: Response): Promise<T> => {
  * `needs_password`: match it, not the words. */
 export class HostError extends Error {
   readonly code: string | undefined;
-  constructor(message: string, code?: string) {
+  /** The HTTP status: 404 is a host from before the route existed. */
+  readonly status: number | undefined;
+  constructor(message: string, code?: string, status?: number) {
     super(message);
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -1285,6 +1294,10 @@ export interface BackupSpace {
 export const backupSpace = (): Promise<BackupSpace> => hostGet("/v1/backups/space");
 export const setBackupSpace = (bytes: number): Promise<BackupSpace> =>
   hostPost("/v1/backups/space", { bytes });
+
+/** Whether `error` is a host saying it has no such route: one from before it. */
+export const notThere = (error: unknown): boolean =>
+  error instanceof HostError && error.status === 404;
 
 /** What a server's backups are doing: its stack is stopped meanwhile. */
 export type BackupUnderway = "backup" | "restore" | null;

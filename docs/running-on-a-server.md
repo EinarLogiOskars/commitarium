@@ -96,8 +96,8 @@ backup, whatever its size, and older ones while all of them fit in the space
 you give them: 1 GB unless you choose more under **Space for backups** in
 Settings > Backup. Once a new backup is whole, the oldest are removed until
 the rest fit, so a backup that fails costs nothing. When the disk has no room
-for a new backup, the oldest are removed first to make room, never the
-newest; if that is not enough, none is removed, the backup is not started,
+for a new backup, everything that can be rebuilt is cleared first, then the
+oldest backups are removed to make room, never the newest; if that is not enough, none is removed, the backup is not started,
 and it is tried again the next night. While that lasts, Mayka is told how old
 the newest backup is and why. A deployed app
 is paused for the moment its data is copied and then runs on. Settings > Backup lists them, makes one now,
@@ -124,8 +124,9 @@ images go at the next tidy-up. Backups leave out what is installed or built
 again: `node_modules` and the like in agents' working copies, and the
 runtimes agents' toolchains installed. Every container's log is capped at
 30 MB. When less than 5 GB or a tenth of the disk is free, it clears
-everything it can rebuild at once; the backups stay, and the night's backup
-is made if there is room for it.
+everything it can rebuild at once. If the disk is still low when a backup is
+made, the oldest backups go too, down to the newest one, which always stays:
+backups are never what keeps the disk low.
 
 The app on your own computer tidies up the same way, and clears what it can
 rebuild when less than 5 GB is free. Docker keeps one build cache for all
