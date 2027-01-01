@@ -4,6 +4,8 @@ import {
   answerText,
   buildPlanAsk,
   buildPlanTitle,
+  cardResultLine,
+  cardStatusLabel,
   heldCards,
   passedOverQuestions,
   pickedByKey,
@@ -199,5 +201,40 @@ describe("pinnedCard", () => {
     ]);
     expect(pinned?.action.id).toBe("a");
     expect(pinned?.count).toBe(2);
+  });
+});
+
+describe("what became of a card", () => {
+  it("says Mayka withdrew it, and why", () => {
+    const withdrawn = card({
+      type: "create_work_order",
+      status: "dismissed",
+      withdrawn: true,
+      result: "The button is already blue.",
+    });
+    expect(cardStatusLabel(withdrawn)).toBe("Withdrawn");
+    expect(cardResultLine(withdrawn)).toBe("Mayka withdrew this: The button is already blue.");
+    expect(cardResultLine(card({ status: "dismissed", withdrawn: true }))).toBe(
+      "Mayka withdrew this.",
+    );
+  });
+
+  it("reads as before for every other card", () => {
+    expect(cardStatusLabel(card({ status: "dismissed" }))).toBe("Dismissed");
+    expect(cardStatusLabel(card({ status: "applied" }))).toBe("Done");
+    expect(cardStatusLabel(card({ status: "applied", settled: true }))).toBe("No longer needed");
+    expect(cardResultLine(card({ status: "applied", result: "Already started." }))).toBe(
+      "Already started.",
+    );
+    expect(cardResultLine(card({ status: "dismissed" }))).toBe("");
+  });
+
+  it("no longer waits above the message box", () => {
+    const messages = [
+      { id: "msg_1", role: "assistant" },
+      { id: "msg_2", role: "user" },
+    ] as AssistantMessage[];
+    expect(pinnedCard(messages, [card({ status: "proposed" })])?.count).toBe(1);
+    expect(pinnedCard(messages, [card({ status: "dismissed", withdrawn: true })])).toBeNull();
   });
 });

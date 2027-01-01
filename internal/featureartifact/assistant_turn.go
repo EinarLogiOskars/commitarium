@@ -264,6 +264,12 @@ const (
 	// user handed Mayka, when the user said to skip it, with Reason why, so
 	// the goal can finish without it (ADR-041). Applied at once.
 	AssistantDropGoalItem AssistantActionType = "drop_goal_item"
+	// AssistantWithdrawCard takes back CardID, a card of Mayka's that still
+	// waits for the user where her chat reaches, with Reason why: the user
+	// said no (UserSaidNo), the work was done another way, the need has
+	// gone. Applied at once, on the card itself: it is never a card of its
+	// own.
+	AssistantWithdrawCard AssistantActionType = "withdraw_card"
 	// AssistantCreateWorkspace creates a workspace named Title and moves
 	// ProjectIDs into it; from a project's chat that project joins too, and
 	// from the top level the chat moves into the workspace
@@ -473,6 +479,13 @@ type AssistantAction struct {
 	// ProjectIDs, for create_workspace and move_project, are the projects
 	// to move; a project's own chat names only itself, or none.
 	ProjectIDs []string `json:"project_ids,omitempty"`
+	// CardID, for withdraw_card, is the waiting card to take back, by the
+	// ID her turn shows it under.
+	CardID string `json:"card_id,omitempty"`
+	// UserSaidNo, for withdraw_card, says the user turned the card's work
+	// down, so it is not to be proposed again; false when the work went
+	// another way or the need has gone.
+	UserSaidNo bool `json:"user_said_no,omitempty"`
 }
 
 // AppAddress is an address under one of the server's domains: Name is empty
@@ -637,7 +650,7 @@ func (turn AssistantTurn) Normalize() (AssistantTurn, error) {
 			&action.ReviewerPlanModel, &action.ReviewerPlanEffort, &action.ReviewerEffort,
 			&action.WorkOrderID, &action.When, &action.How, &action.Guidance, &action.After, &action.AfterProject, &action.AfterWhen, &action.Helper,
 			&action.AppBrief, &action.TopicStart, &action.Frameworks, &action.PlanID, &action.PlanDocument, &action.App,
-			&action.Level, &action.Words, &action.ProjectID,
+			&action.Level, &action.Words, &action.ProjectID, &action.CardID,
 		} {
 			*field = strings.TrimSpace(*field)
 		}
@@ -1008,6 +1021,10 @@ func (action AssistantAction) validate() error {
 	case AssistantDropGoalItem:
 		if action.VisionItemID == "" {
 			return fmt.Errorf("drop_goal_item needs the vision item")
+		}
+	case AssistantWithdrawCard:
+		if action.CardID == "" || len(action.CardID) > MaxStepTextBytes {
+			return fmt.Errorf("withdraw_card needs the card's ID in card_id")
 		}
 	case AssistantSetSay:
 		switch action.Level {

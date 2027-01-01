@@ -176,6 +176,10 @@ func (stub *conversationStub) Resolve(_ context.Context, _ string, _ string, sta
 	return conversations.Conversation{}, nil
 }
 
+func (stub *conversationStub) BeginApproval(context.Context, string, string) (func(), error) {
+	return func() {}, nil
+}
+
 func (stub *conversationStub) Settle(_ context.Context, _, _, result string) (conversations.Conversation, error) {
 	stub.resolvedStatus, stub.resolvedResult, stub.settled = conversations.ActionApplied, result, true
 	return conversations.Conversation{}, nil

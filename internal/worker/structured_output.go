@@ -850,7 +850,7 @@ func trimmedItems(items []string) []string {
 }
 
 // assistantActionTypes are her actions.
-var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "continue_work_order", "recover_work_order", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "update_plan", "build_plan", "start_autopilot", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
+var assistantActionTypes = []string{"create_work_order", "start_work_order", "change_models", "add_vision_item", "drop_goal_item", "withdraw_card", "continue_work_order", "recover_work_order", "close_work_order", "merge_work_order", "link_work_orders", "create_app", "plan_project", "set_up_preview", "set_apps_page", "list_on_apps_page", "write_vision", "set_up_stack", "answer_helper", "write_brief", "design_stack", "research", "delegate", "revise", "update_plan", "build_plan", "start_autopilot", "deploy_app", "add_domain", "install_authentik", "set_app_access", "set_homelab", "set_say", "create_workspace", "move_project", "delete_workspace"}
 
 // AssistantActionSchema is one of Mayka's actions, as her turn's actions
 // list holds it and as her act tool takes it.
@@ -859,7 +859,7 @@ func AssistantActionSchema() map[string]any {
 	return objectSchema(
 		map[string]any{
 			"type":                 map[string]any{"type": "string", "enum": assistantActionTypes},
-			"reason":               map[string]any{"type": "string", "description": "Why, in a line. For drop_goal_item: why the user wants the item skipped."},
+			"reason":               map[string]any{"type": "string", "description": "Why, in a line. For drop_goal_item: why the user wants the item skipped. For withdraw_card: why the card is no longer needed, as the user reads it on the card."},
 			"title":                text,
 			"description":          text,
 			"vision_item_id":       map[string]any{"type": "string", "description": "For create_work_order: the vision item it delivers. For drop_goal_item: the goal's item to drop. Otherwise empty."},
@@ -904,6 +904,8 @@ func AssistantActionSchema() map[string]any {
 			"project_id":    map[string]any{"type": "string", "description": "In a workspace's chat: the ID of the workspace's project the action acts on, for every action on a project (prj_…). Empty in a project's own chat, at the top level, and for research, answer_helper, revise, create_app, plan_project, the server's setup cards, a delegate that does not test an app, and the workspace cards."},
 			"workspace_id":  map[string]any{"type": "string", "description": "For move_project: the workspace (grp_…) the projects move into; empty moves them out of their workspace. For delete_workspace: the workspace to delete; empty in that workspace's own chat. Otherwise empty."},
 			"project_ids":   map[string]any{"type": "array", "items": text, "description": "For create_workspace: existing projects (prj_…) to move into the new workspace; in a project's chat that project joins anyway. For move_project: the projects to move; in a project's chat only that project, or empty for it. Otherwise empty."},
+			"card_id":       map[string]any{"type": "string", "description": "For withdraw_card: the ID of the waiting card to take back, as your turn shows it (card …), in this chat or another your turn lists. Otherwise empty."},
+			"user_said_no":  map[string]any{"type": "boolean", "description": "For withdraw_card: true when you withdraw the card because the user said no to what it proposes, so it is not proposed again; false when the work was done another way or the need has gone. Otherwise false."},
 			"plan_id":       map[string]any{"type": "string", "description": "For build_plan: the plan to build, by its ID from the state; empty for the plan this same reply writes. For update_plan: the plan to revise; empty writes a new plan. Otherwise empty."},
 			"plan_document": map[string]any{"type": "string", "description": "For update_plan: the written plan in markdown, in full. Starts with a # title; then the goal, decisions with their reasons, design notes, and the slices as a numbered checklist (\"- [ ] 1. <title> — <what changes>; done when <...>\"), the same slices as plan_items. Otherwise empty."},
 			"plan_items": map[string]any{"type": "array", "description": "For update_plan: the plan's slices, in order, same titles as in plan_document. Otherwise empty.", "items": objectSchema(
@@ -928,7 +930,7 @@ func AssistantActionSchema() map[string]any {
 			"lead_plan_model", "lead_plan_effort", "lead_effort", "reviewer_plan_model", "reviewer_plan_effort", "reviewer_effort",
 			"work_order_id", "when", "how", "priority", "guidance", "after", "builds_on", "links", "after_project", "after_when", "helper", "brief", "app_brief", "assumptions",
 			"attachments", "domain", "name", "aliases", "app", "groups", "asked", "test_app", "take", "finish", "words", "project_id",
-			"workspace_id", "project_ids",
+			"workspace_id", "project_ids", "card_id", "user_said_no",
 			"plan_id", "plan_document", "plan_items", "decisions", "open_questions", "plan_uses", "stack_presets", "frameworks",
 		},
 	)
