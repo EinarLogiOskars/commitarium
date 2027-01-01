@@ -131,9 +131,8 @@ func trimWholes(ctx context.Context, directory string, cutoff time.Time, reads b
 
 // trimFiles removes each file under directory that had no use since cutoff,
 // and the directories that leaves empty: for caches that fetch a missing
-// file again, and for records kept one file each. A directory named in skip
-// is left alone with everything in it.
-func trimFiles(ctx context.Context, directory string, cutoff time.Time, reads bool, skip ...string) Removed {
+// file again, and for records kept one file each.
+func trimFiles(ctx context.Context, directory string, cutoff time.Time, reads bool) Removed {
 	var removed Removed
 	if !ordinaryDirectory(directory) {
 		return removed
@@ -157,11 +156,6 @@ func trimFiles(ctx context.Context, directory string, cutoff time.Time, reads bo
 		if entry.IsDir() {
 			if path == directory {
 				return nil
-			}
-			for _, name := range skip {
-				if entry.Name() == name {
-					return fs.SkipDir
-				}
 			}
 			// Read before its files go, which would make it look new.
 			if info.ModTime().Before(cutoff) {
