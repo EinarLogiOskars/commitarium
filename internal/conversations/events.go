@@ -953,6 +953,11 @@ func (service *Service) Report(ctx context.Context, scope, text string) error {
 // failed to start, so the facts say it fails until a fix merges.
 const PreviewFailure = "The app's preview failed to start"
 
+// DeploymentFailure starts what the assistant hears when the deployed app,
+// the one its visitors use, failed to start. It says nothing about the
+// preview, which the facts keep as it was.
+const DeploymentFailure = "The live app failed to start and is down"
+
 // Wake tells a project's assistant about something the user did, such as a
 // work order they created by hand while she holds handed work (ADR-044),
 // and wakes it for one turn. Unlike Report, it starts the

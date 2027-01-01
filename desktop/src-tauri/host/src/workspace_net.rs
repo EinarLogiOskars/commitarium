@@ -265,10 +265,28 @@ fn connect_one(join: &Join, container: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Held from before a starting app joins its workspace's network until its
+/// containers have started. A container that is created but not yet running
+/// does not hold a network for Docker, so the tidy-up could remove the
+/// network in between, and the app then cannot start at all.
+static JOINING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Keeps the tidy-up from removing workspace networks while an app joins
+/// one and starts. Several apps start at once; only the tidy-up waits.
+pub(crate) fn joining() -> std::sync::RwLockReadGuard<'static, ()> {
+    JOINING
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Removes the workspace networks nothing is on: Docker refuses to remove
 /// one in use, and the next start makes it again. Docker has only some
-/// thirty networks to give, shared with every stack's own.
+/// thirty networks to give, shared with every stack's own. It waits for
+/// apps that are between joining a network and starting.
 pub(crate) fn prune() {
+    let _starting = JOINING
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Ok(listed) = docker::docker_command()
         .args(["network", "ls", "-q", "--filter"])
         .arg(format!("label={WORKSPACE_LABEL}"))

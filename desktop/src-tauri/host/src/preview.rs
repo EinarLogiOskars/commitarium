@@ -1680,6 +1680,7 @@ fn compose_stream_up(
     // A project in a workspace joins the workspace's network between
     // creating and starting its containers, so an app that looks another
     // project up as it starts finds it.
+    let mut joining = None;
     if let Some(join) = &runtime.shared {
         let create: &[&str] = if production {
             &["--progress", "plain", "up", "--no-start"]
@@ -1694,6 +1695,9 @@ fn compose_stream_up(
             create,
             "start preview stack failed; see preview logs for details",
         )?;
+        // Until the containers run, nothing holds the network for Docker:
+        // the tidy-up waits, or it removes it and the app cannot start.
+        joining = Some(crate::workspace_net::joining());
         // The app still runs without the others; its log says why it
         // cannot reach them.
         if let Err(error) = crate::workspace_net::connect(&runtime.project_name, join) {
@@ -1711,14 +1715,16 @@ fn compose_stream_up(
     } else {
         &["--progress", "plain", "up", "-d", "--build"]
     };
-    compose_stream(
+    let started = compose_stream(
         runtime,
         manager,
         project_id,
         generation,
         args,
         "start preview stack failed; see preview logs for details",
-    )
+    );
+    drop(joining);
+    started
 }
 
 /// Runs a Compose command with its output in the preview's log; `failure`
