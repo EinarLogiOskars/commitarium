@@ -20,15 +20,19 @@
 //! the builds and updates that leave things behind, and every few hours on
 //! its own (SERVER_COMPLETE_PLAN.md, S6).
 //!
-//! On a server, where Docker is Commitarium's, the BuildKit cache unused for
-//! a week goes too. On this computer it is left alone: Docker cannot tell
-//! Commitarium's build cache from the user's other builds. When a server's
-//! disk runs low, everything that can be rebuilt goes at once. Every failure
-//! is logged and otherwise ignored.
+//! The BuildKit cache is kept small too, on a server and on this computer:
+//! what no build has used for two days goes, and the rest is held under a
+//! share of the disk, least recently used first. Docker keeps one cache for
+//! every build of a builder and cannot tell Commitarium's from the user's
+//! other builds, so theirs is trimmed by the same rule. It is only cache:
+//! a build whose cache went runs longer once, and no image, container or
+//! volume is touched by it. When the disk runs low, everything that can be
+//! rebuilt goes at once. Every failure is logged and otherwise ignored.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::{agents, docker, environment};
@@ -50,13 +54,23 @@ const PREVIEW_IMAGES: &str = "commitarium-preview-*";
 /// How long an unused preview image is kept, so a preview opened again soon
 /// starts without a rebuild.
 const PREVIEW_IMAGE_KEEP: &str = "48h";
-/// How long a server keeps build cache nothing has used.
-const BUILD_CACHE_KEEP: &str = "168h";
+/// How long build cache no build has used is kept.
+const BUILD_CACHE_KEEP: &str = "48h";
+/// The most build cache kept, however recent: this share of the disk, but
+/// no less than `BUILD_CACHE_LEAST`, so a small server does not build every
+/// deploy from nothing, and no more than `BUILD_CACHE_MOST`: cache is
+/// rebuilt, so it does not grow with the disk the way the user's own work
+/// may.
+const BUILD_CACHE_PERCENT: u64 = 10;
+const BUILD_CACHE_LEAST: u64 = 5 * 1024 * 1024 * 1024;
+const BUILD_CACHE_MOST: u64 = 20 * 1024 * 1024 * 1024;
 /// How often the host tidies up on its own.
 const TIDY_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-/// How often a server checks its disk.
+/// How often the host checks its disk.
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(30 * 60);
-/// Below this much free, or this share, a server's disk is low.
+/// Below this much free the disk is low, and on a server below this share
+/// too. This computer's disk is the user's, and large: a tenth of it free
+/// is not low, and clearing caches would not be what fills it.
 const LOW_DISK_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 const LOW_DISK_PERCENT: u64 = 10;
 const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
@@ -99,10 +113,10 @@ struct Removal {
 /// How thorough a cleanup is.
 #[derive(Clone, Copy, Default)]
 struct Sweep {
-    /// Docker is Commitarium's alone, as on a server: prune the BuildKit
-    /// cache, and remove the images of projects the coordinator does not
-    /// have. On this computer another Commitarium may share Docker.
-    build_cache: bool,
+    /// Docker is Commitarium's alone, as on a server: remove the images of
+    /// projects the coordinator does not have. On this computer another
+    /// Commitarium may share Docker.
+    own_docker: bool,
     /// The disk is low: unused preview images and build cache go however
     /// recent.
     low_disk: bool,
@@ -122,17 +136,22 @@ pub(crate) fn spawn() {
     });
 }
 
-/// Tidy up every few hours for as long as the host runs. A server, whose
-/// disk is Commitarium's to look after, also prunes build cache, and checks
-/// its disk where `data_dir` lives more often, clearing all it can rebuild
-/// when it runs low.
+/// The disk the host's data is on, whose size sets how much build cache is
+/// kept. Unset until `keep_tidy`: then only the cache's age limits it.
+static DISK: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tidy up every few hours for as long as the host runs, and check the disk
+/// where `data_dir` lives more often, clearing all that can be rebuilt when
+/// it runs low. A server, whose Docker is Commitarium's alone, also removes
+/// the images of deleted projects.
 pub fn keep_tidy(data_dir: &Path, server: bool) {
     let data_dir = data_dir.to_path_buf();
+    let _ = DISK.set(data_dir.clone());
     std::thread::spawn(move || {
         let mut last: Option<Instant> = None;
         loop {
-            std::thread::sleep(if server { CHECK_DISK_EVERY } else { TIDY_EVERY });
-            let low_disk = server && disk_low(&data_dir);
+            std::thread::sleep(CHECK_DISK_EVERY);
+            let low_disk = running_low(&data_dir, server);
             let due = last.is_none_or(|last| last.elapsed() >= TIDY_EVERY);
             if !(low_disk || due) || RUNNING.swap(true, Ordering::AcqRel) {
                 continue;
@@ -141,16 +160,23 @@ pub fn keep_tidy(data_dir: &Path, server: bool) {
                 eprintln!("[cleanup] the disk is low: clearing all that can be rebuilt");
             }
             run(Sweep {
-                build_cache: server,
+                own_docker: server,
                 low_disk,
             });
             RUNNING.store(false, Ordering::Release);
             last = Some(Instant::now());
-            if low_disk && disk_low(&data_dir) {
+            if low_disk && running_low(&data_dir, server) {
                 eprintln!("[cleanup] the disk is still low after cleaning up");
             }
         }
     });
+}
+
+fn running_low(dir: &Path, server: bool) -> bool {
+    if server {
+        return disk_low(dir);
+    }
+    fs2::available_space(dir).is_ok_and(|available| available < LOW_DISK_BYTES)
 }
 
 /// Whether the disk holding `dir` has under 5 GB or a tenth free.
@@ -179,7 +205,7 @@ fn run(sweep: Sweep) {
         }
         Err(error) => eprintln!("[cleanup] images: {error}"),
     }
-    match plan_preview_images(sweep.low_disk, sweep.build_cache) {
+    match plan_preview_images(sweep.low_disk, sweep.own_docker) {
         Ok(removals) => {
             for removal in removals {
                 remove("image", &removal);
@@ -195,9 +221,13 @@ fn run(sweep: Sweep) {
         }
         Err(error) => eprintln!("[cleanup] volumes: {error}"),
     }
-    if sweep.build_cache {
-        prune_build_cache(sweep.low_disk);
-    }
+    // After a build too: that is when the cache grew, and what the build
+    // just used is the last to go.
+    let ceiling = DISK
+        .get()
+        .and_then(|disk| fs2::total_space(disk).ok())
+        .map(build_cache_ceiling);
+    prune_build_cache(sweep.low_disk, ceiling);
 }
 
 /// Unused preview, check and deployment images built over two days ago, any
@@ -297,22 +327,67 @@ fn select_preview_images(
         .collect()
 }
 
-/// Prune BuildKit's cache nothing has used for a week, or all of it.
-fn prune_build_cache(all: bool) {
-    let until = format!("until={BUILD_CACHE_KEEP}");
-    let mut args = vec!["builder", "prune", "--force"];
-    if all {
-        args.push("--all");
-    } else {
-        args.extend(["--filter", &until]);
+/// How much build cache a disk of `total` bytes keeps.
+fn build_cache_ceiling(total: u64) -> u64 {
+    let share = u128::from(total) * u128::from(BUILD_CACHE_PERCENT) / 100;
+    u64::try_from(share)
+        .unwrap_or(u64::MAX)
+        .clamp(BUILD_CACHE_LEAST, BUILD_CACHE_MOST)
+}
+
+/// The `docker builder prune` runs that keep the cache small, in order:
+/// all of it when the disk is low; otherwise what no build has used for two
+/// days, then the least recently used of the rest down to the ceiling.
+/// `--all` takes in every kind of cache record; it removes no image.
+fn build_cache_prunes(low_disk: bool, ceiling: Option<u64>) -> Vec<Vec<String>> {
+    let prune = |more: &[&str]| -> Vec<String> {
+        ["builder", "prune", "--force", "--all"]
+            .iter()
+            .chain(more)
+            .map(|arg| arg.to_string())
+            .collect()
+    };
+    if low_disk {
+        return vec![prune(&[])];
     }
-    match docker_output(&args) {
-        Ok(output) => {
-            if let Some(total) = output.lines().find(|line| line.starts_with("Total")) {
-                eprintln!("[cleanup] build cache: {total}");
+    let mut prunes = vec![prune(&["--filter", &format!("until={BUILD_CACHE_KEEP}")])];
+    // Never a ceiling of nothing: BuildKit reads 0 as no ceiling at all, and
+    // would then prune everything.
+    if let Some(ceiling) = ceiling.filter(|ceiling| *ceiling > 0) {
+        prunes.push(prune(&["--max-used-space", &ceiling.to_string()]));
+    }
+    prunes
+}
+
+/// Docker before 28 has no `--max-used-space`; its `--keep-storage` prunes
+/// down to a size the same way.
+fn with_older_ceiling_flag(args: &[String]) -> Option<Vec<String>> {
+    args.iter().any(|arg| arg == "--max-used-space").then(|| {
+        args.iter()
+            .map(|arg| match arg.as_str() {
+                "--max-used-space" => "--keep-storage".to_string(),
+                _ => arg.clone(),
+            })
+            .collect()
+    })
+}
+
+fn prune_build_cache(low_disk: bool, ceiling: Option<u64>) {
+    for args in build_cache_prunes(low_disk, ceiling) {
+        let run =
+            |args: &[String]| docker_output(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        let result = run(&args).or_else(|error| match with_older_ceiling_flag(&args) {
+            Some(older) if error.contains("unknown flag") => run(&older),
+            _ => Err(error),
+        });
+        match result {
+            Ok(output) => {
+                if let Some(total) = output.lines().find(|line| line.starts_with("Total")) {
+                    eprintln!("[cleanup] build cache: {total}");
+                }
             }
+            Err(error) => eprintln!("[cleanup] build cache: {error}"),
         }
-        Err(error) => eprintln!("[cleanup] build cache: {error}"),
     }
 }
 
@@ -641,6 +716,62 @@ mod tests {
         assert!(low(4 * GB, 38 * GB));
         assert!(low(9 * GB, 100 * GB));
         assert!(!low(11 * GB, 100 * GB));
+    }
+
+    #[test]
+    fn build_cache_is_kept_under_a_share_of_the_disk() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        // A tenth of the disk.
+        assert_eq!(build_cache_ceiling(80 * GB), 8 * GB);
+        // A small server keeps enough to build from: never under 5 GB, and
+        // never nothing, whatever the disk's size reads as.
+        assert_eq!(build_cache_ceiling(40 * GB), 5 * GB);
+        assert_eq!(build_cache_ceiling(0), 5 * GB);
+        // A large disk keeps no more for it: cache is rebuilt.
+        assert_eq!(build_cache_ceiling(200 * GB), 20 * GB);
+        assert_eq!(build_cache_ceiling(2000 * GB), 20 * GB);
+    }
+
+    #[test]
+    fn build_cache_goes_by_age_then_by_size_and_all_of_it_on_a_low_disk() {
+        let words = |prune: &Vec<String>| prune.join(" ");
+        let prunes = build_cache_prunes(false, Some(4_000_000_000));
+        assert_eq!(
+            prunes.iter().map(words).collect::<Vec<_>>(),
+            [
+                "builder prune --force --all --filter until=48h",
+                "builder prune --force --all --max-used-space 4000000000",
+            ]
+        );
+        // Without a disk to size it by, only the age limits it.
+        assert_eq!(
+            build_cache_prunes(false, None)
+                .iter()
+                .map(words)
+                .collect::<Vec<_>>(),
+            ["builder prune --force --all --filter until=48h"]
+        );
+        assert_eq!(
+            build_cache_prunes(true, Some(4_000_000_000))
+                .iter()
+                .map(words)
+                .collect::<Vec<_>>(),
+            ["builder prune --force --all"]
+        );
+        // A ceiling of 0 would read as none and prune everything.
+        assert_eq!(
+            build_cache_prunes(false, Some(0))
+                .iter()
+                .map(words)
+                .collect::<Vec<_>>(),
+            ["builder prune --force --all --filter until=48h"]
+        );
+        // An older Docker names the ceiling differently.
+        assert_eq!(
+            with_older_ceiling_flag(&prunes[1]).map(|older| words(&older)),
+            Some("builder prune --force --all --keep-storage 4000000000".to_string())
+        );
+        assert_eq!(with_older_ceiling_flag(&prunes[0]), None);
     }
 
     fn tagged(id: &str, reference: &str) -> ImageRow {

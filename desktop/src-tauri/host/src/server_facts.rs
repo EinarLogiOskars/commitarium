@@ -60,6 +60,15 @@ impl Report {
         }
     }
 
+    /// Adds a line the overview does not hold, such as a nightly backup
+    /// that is not being made.
+    pub fn with_line(mut self, line: Option<String>) -> Self {
+        if let Some(line) = line {
+            self.text = format!("{}\n{line}", self.text);
+        }
+        self
+    }
+
     pub fn server(overview: &Overview) -> Result<Self, String> {
         let value = serde_json::to_value(overview).map_err(|e| e.to_string())?;
         let shown: Shown = serde_json::from_value(value).map_err(|e| e.to_string())?;

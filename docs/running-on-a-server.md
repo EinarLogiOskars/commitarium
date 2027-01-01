@@ -89,9 +89,14 @@ groups stay for setting it up again.
 
 ## Backups
 
-A server backs itself up each night while no agent is working, and keeps the
-last seven, in `backups/` in its data directory: projects, chats, agents'
-history, deployed apps' data, and authentik's when it is set up. Settings > Backup lists them, makes one now,
+A server backs itself up each night while no agent is working, and keeps one,
+the newest, in `backups/` in its data directory: projects, chats, agents'
+history, deployed apps' data, and authentik's when it is set up. The backup
+before it is removed only once the new one is whole, so the disk holds two
+for a moment and a backup that fails costs nothing. A backup that would not
+fit is not started, and one that failed is tried again the next night; while
+that lasts, Mayka is told how old the backup kept is and why. A deployed app
+is paused for the moment its data is copied and then runs on. Settings > Backup lists them, makes one now,
 and restores one. They stay on the server, so they do not survive losing it;
 a linked repository keeps a copy of the code elsewhere. Agent sign-ins and
 device keys are not in a backup.
@@ -107,12 +112,24 @@ two stay in step (see below); the original stays as it is.
 
 The server looks after its own disk. A work order's checkouts go a day after
 it merges, and every few hours the server removes earlier releases' images,
-preview images unused for two days, and build cache unused for a week. A
+preview images unused for two days, and build cache no build has used for
+two days. The build cache that is left is held under a tenth of the disk
+(no less than 5 GB, no more than 20 GB), least recently used first. A
 preview check removes its images when it finishes, and a deleted project's
-images go at the next tidy-up. Backups leave out `node_modules`, which agents
-install again. Every container's log is capped at 30 MB. When less than 5 GB or a tenth of the
-disk is free, it clears everything it can rebuild at once and skips that
-night's backup; the backups it keeps (the last seven) stay.
+images go at the next tidy-up. Backups leave out what is installed or built
+again: `node_modules` and the like in agents' working copies, and the
+runtimes agents' toolchains installed. Every container's log is capped at
+30 MB. When less than 5 GB or a tenth of the disk is free, it clears
+everything it can rebuild at once and skips that night's backup; the backup
+it keeps stays.
+
+The app on your own computer tidies up the same way, and clears what it can
+rebuild when less than 5 GB is free. Docker keeps one build cache for all
+your builds, so the build cache of your other projects is trimmed by the same
+rule; their images, containers and volumes are never touched.
+
+A full disk does not leave the server down: it starts its services again
+whenever they should be running and are not, unless you stopped them.
 
 What only grew with time is kept small as well, on a server and on a computer
 alike. Twice a day each agent drops the package downloads it has not used for
