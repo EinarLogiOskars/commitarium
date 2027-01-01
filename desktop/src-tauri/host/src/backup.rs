@@ -34,6 +34,13 @@ const BACKUP_FORMAT_VERSION: u32 = 1;
 /// until the archive has been read in full.
 const RESTORE_STAGING: &str = ".commitarium-restore";
 
+/// A backup is written under this name beside where it will be kept, and
+/// renamed once it is whole.
+const STAGING_PREFIX: &str = ".commitarium-backup-";
+
+/// What must stay free beside a backup for it to be made.
+const ROOM_TO_SPARE: u64 = 1024 * 1024 * 1024;
+
 const CORE_COMPONENTS: &[BackupComponent] = &[
     BackupComponent {
         name: Cow::Borrowed("coordinator"),
@@ -59,8 +66,24 @@ const CORE_COMPONENTS: &[BackupComponent] = &[
         source: "/workspaces",
         owner: "65532:65532",
         required: true,
-        // Dependencies are installed again; they were most of a backup.
-        leave_out: &["node_modules"],
+        // What tools make and make again: dependencies, environments and
+        // their caches. Dependencies alone were most of a backup. Only names
+        // no one gives a folder of their own work: `target`, `build`, `dist`
+        // and `vendor` stay in, since a project may keep its own files there.
+        leave_out: &[
+            "node_modules",
+            ".venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".next",
+            ".nuxt",
+            ".svelte-kit",
+            ".turbo",
+            ".parcel-cache",
+            ".gradle",
+        ],
     },
     BackupComponent {
         name: Cow::Borrowed("toolchains"),
@@ -68,7 +91,12 @@ const CORE_COMPONENTS: &[BackupComponent] = &[
         source: "/var/lib/commitarium-toolchains",
         owner: "65532:65532",
         required: true,
-        leave_out: &[],
+        // mise's own three folders: the runtimes it installed, which it
+        // installs again at the next turn
+        // (internal/workerservice/environment.go). Only at the volume's
+        // root: the chats, documents, outputs and projects beside them are
+        // the user's, whatever a folder inside them is called.
+        leave_out: &["./data", "./cache", "./state"],
     },
     BackupComponent {
         name: Cow::Borrowed("simulated-worker-journal"),
@@ -97,7 +125,9 @@ struct BackupComponent {
     source: &'static str,
     owner: &'static str,
     required: bool,
-    /// What is left out wherever it appears: what can be made again.
+    /// What is left out, because it can be made again. A bare name is left
+    /// out wherever it appears; one that starts `./` only at the root of the
+    /// volume, which is how tar names what it archives from there.
     leave_out: &'static [&'static str],
 }
 
@@ -178,8 +208,22 @@ pub fn create(ctx: &Context, destination: &Path) -> Result<BackupResult, String>
         .parent()
         .ok_or_else(|| "backup destination has no parent directory".to_string())?;
     fs::create_dir_all(parent).map_err(|e| format!("create backup parent: {e}"))?;
+    sweep_leftovers(parent);
+    // Before anything stops: a backup that cannot fit would fill the disk
+    // and leave a stack that cannot start again. A size or free space that
+    // cannot be read is no reason to go ahead. Free space is read last:
+    // measuring takes a while.
+    report_backup_step(ctx, "Checking there is room…");
+    let needed = estimate_size()?;
+    let available = fs2::available_space(parent).map_err(|e| {
+        format!(
+            "could not read the free space at {}, so no backup was started: {e}",
+            parent.display()
+        )
+    })?;
+    room_for(needed, available)?;
     let staging = tempfile::Builder::new()
-        .prefix(".commitarium-backup-")
+        .prefix(STAGING_PREFIX)
         .tempdir_in(parent)
         .map_err(|e| format!("create backup staging directory: {e}"))?;
 
@@ -193,30 +237,160 @@ pub fn create(ctx: &Context, destination: &Path) -> Result<BackupResult, String>
     } else {
         Ok(())
     };
-    let manifest = match (result, restart) {
-        (Ok(manifest), Ok(())) => manifest,
+    let manifest = match (result, &restart) {
+        (Ok(manifest), _) => manifest,
         (Err(backup), Ok(())) => return Err(backup),
-        (Ok(_), Err(restart)) => {
-            return Err(format!(
-                "backup was created but the stack did not restart: {restart}"
-            ))
-        }
         (Err(backup), Err(restart)) => {
             return Err(format!(
                 "backup failed ({backup}) and the stack did not restart ({restart})"
             ))
         }
     };
+    // A good backup is kept whatever became of the restart.
     let components = manifest.components.clone();
     let persisted = staging.keep();
     fs::rename(&persisted, destination)
         .map_err(|e| format!("publish backup at {}: {e}", destination.display()))?;
+    if let Err(restart) = restart {
+        return Err(format!(
+            "the backup was made, but the stack did not restart: {restart}"
+        ));
+    }
     Ok(BackupResult {
         path: destination.to_string_lossy().into_owned(),
         format_version: BACKUP_FORMAT_VERSION,
         components,
         credentials_included: false,
     })
+}
+
+/// Removes what a backup that was killed, or lost power, left beside the
+/// backups: its half-written folder, as large as a backup and otherwise
+/// never removed. Only with no backup under way in `parent`.
+pub(crate) fn sweep_leftovers(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let leftover = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(STAGING_PREFIX))
+            && entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if !leftover {
+            continue;
+        }
+        match fs::remove_dir_all(entry.path()) {
+            Ok(()) => eprintln!(
+                "[backups] removed an unfinished backup: {}",
+                entry.path().display()
+            ),
+            Err(error) => eprintln!(
+                "[backups] could not remove an unfinished backup at {}: {error}",
+                entry.path().display()
+            ),
+        }
+    }
+}
+
+/// Whether a backup of `needed` bytes fits in `available`, with room to
+/// spare. `needed` is the size before compression, so this errs towards
+/// skipping a backup rather than filling the disk.
+fn room_for(needed: u64, available: u64) -> Result<(), String> {
+    if available >= needed.saturating_add(ROOM_TO_SPARE) {
+        return Ok(());
+    }
+    Err(format!(
+        "there is not enough room for a backup: it may take {}, and {} is free. Nothing was stopped.",
+        gigabytes(needed.saturating_add(ROOM_TO_SPARE)),
+        gigabytes(available)
+    ))
+}
+
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+/// How large a backup made now could be: everything it would archive,
+/// before compression, read while the stack still runs.
+fn estimate_size() -> Result<u64, String> {
+    let coordinator_id = container_id("coordinator")?
+        .ok_or_else(|| "the Commitarium stack has not been created yet".to_string())?;
+    let helper_image = container_image(&coordinator_id)?;
+    let agents = agents::current().unwrap_or_default();
+    let mut total = 0_u64;
+    for component in backup_components(&agents) {
+        let Some(container_id) = container_id(&component.service)? else {
+            continue;
+        };
+        total = total.saturating_add(measure(
+            &helper_image,
+            &["--volumes-from", &container_id],
+            component.source,
+            component.leave_out,
+        )?);
+    }
+    for volume in deployment_volumes()? {
+        let mount = format!("{volume}:/data:ro");
+        total = total.saturating_add(measure(&helper_image, &["-v", &mount], "/data", &[])?);
+    }
+    Ok(total)
+}
+
+/// The size of the archive `source` would make, uncompressed: the same tar
+/// with the same things left out, counted instead of kept. The stack runs
+/// meanwhile, and a file that goes as tar reads it fails the count, so it is
+/// taken once more before it is given up: a size that may be short is not
+/// one to go by.
+fn measure(image: &str, mount: &[&str], source: &str, leave_out: &[&str]) -> Result<u64, String> {
+    let once = || -> Result<u64, String> {
+        let output = docker::docker_command()
+            .args(["run", "--rm", "--user", "0"])
+            .args(mount)
+            .args(["--entrypoint", "/bin/sh", image, "-c"])
+            .arg(measure_script(source, leave_out))
+            .output()
+            .map_err(|e| format!("measure {source}: {e}"))?;
+        measured(
+            output.status.success(),
+            &String::from_utf8_lossy(&output.stdout),
+        )
+        .ok_or_else(|| {
+            format!(
+                "could not measure {source}, so no backup was started: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+        })
+    };
+    once().or_else(|_| once())
+}
+
+/// The count, only when tar itself succeeded: `wc` counts whatever a tar
+/// that died had written.
+fn measured(succeeded: bool, output: &str) -> Option<u64> {
+    succeeded.then(|| output.trim().parse().ok()).flatten()
+}
+
+/// `pipefail`, so the script fails when tar does and not only when `wc`
+/// does.
+fn measure_script(source: &str, leave_out: &[&str]) -> String {
+    let tar: Vec<String> = tar_words(source, leave_out, "-cf")
+        .iter()
+        .map(|word| format!("'{word}'"))
+        .collect();
+    format!("set -o pipefail; /bin/tar {} | wc -c", tar.join(" "))
+}
+
+/// What tar is told to archive `source`: the same for the archive that is
+/// kept and for the one that is only measured, so both leave out the same.
+/// `create` is `-czf` or `-cf`; the archive goes to stdout.
+fn tar_words(source: &str, leave_out: &[&str], create: &str) -> Vec<String> {
+    let mut words = vec!["-C".to_string(), source.to_string()];
+    for name in leave_out {
+        words.extend(["--exclude".to_string(), name.to_string()]);
+    }
+    words.extend([create.to_string(), "-".to_string(), ".".to_string()]);
+    words
 }
 
 fn report_backup_step(ctx: &Context, step: &str) {
@@ -516,9 +690,8 @@ fn export_component(
         File::create(destination).map_err(|e| format!("create {}: {e}", destination.display()))?;
     let status = docker::docker_command()
         .args(["run", "--rm", "--user", "0", "--volumes-from", container_id])
-        .args(["--entrypoint", "/bin/tar", image, "-C", source])
-        .args(leave_out.iter().flat_map(|name| ["--exclude", name]))
-        .args(["-czf", "-", "."])
+        .args(["--entrypoint", "/bin/tar", image])
+        .args(tar_words(source, leave_out, "-czf"))
         .stdout(Stdio::from(output))
         .stderr(Stdio::piped())
         .output()
@@ -898,6 +1071,118 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    fn component(name: &str) -> &'static BackupComponent {
+        CORE_COMPONENTS
+            .iter()
+            .find(|component| component.name == name)
+            .expect("component")
+    }
+
+    /// What tar leaves out of `name`'s archive, read back from the words it
+    /// is handed.
+    fn left_out(name: &str) -> Vec<String> {
+        let component = component(name);
+        let words = tar_words(component.source, component.leave_out, "-czf");
+        words
+            .windows(2)
+            .filter(|pair| pair[0] == "--exclude")
+            .map(|pair| pair[1].clone())
+            .collect()
+    }
+
+    #[test]
+    fn tar_is_told_to_leave_mises_folders_out_at_the_root_only() {
+        let words = tar_words(
+            "/var/lib/commitarium-toolchains",
+            component("toolchains").leave_out,
+            "-czf",
+        );
+        assert_eq!(
+            words,
+            [
+                "-C",
+                "/var/lib/commitarium-toolchains",
+                "--exclude",
+                "./data",
+                "--exclude",
+                "./cache",
+                "--exclude",
+                "./state",
+                "-czf",
+                "-",
+                "."
+            ]
+        );
+        // tar names what it archives from `.` as `./data/…`, and matches a
+        // bare name at any depth: every pattern here must start at the
+        // root, or `projects/<id>/data` and a chat's `cache` would go too.
+        let left_out = left_out("toolchains");
+        assert!(!left_out.is_empty());
+        for pattern in left_out {
+            let name = pattern.strip_prefix("./").expect("anchored at the root");
+            assert!(!name.is_empty() && !name.contains('/'), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn no_archive_leaves_out_a_pattern_or_a_name_a_project_may_use() {
+        for core in CORE_COMPONENTS {
+            for pattern in left_out(&core.name) {
+                let name = pattern.strip_prefix("./").unwrap_or(&pattern);
+                assert!(
+                    !name.is_empty() && !name.contains(['/', '*', '?', '[', '\'', ' ']),
+                    "{pattern}"
+                );
+            }
+        }
+        // Left out at any depth, so only what no one names their own work.
+        let anywhere = left_out("workspaces");
+        assert!(anywhere.contains(&"node_modules".to_string()));
+        for kept in ["target", "build", "dist", "vendor", "bin", "data", "src"] {
+            assert!(!anywhere.iter().any(|name| name == kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_backup_is_measured_with_the_same_things_left_out_and_fails_with_tar() {
+        assert_eq!(
+            measure_script("/var/lib/commitarium-toolchains", &["./data", "./cache"]),
+            "set -o pipefail; /bin/tar '-C' '/var/lib/commitarium-toolchains' '--exclude' './data' '--exclude' './cache' '-cf' '-' '.' | wc -c"
+        );
+        assert_eq!(measured(true, "20480\n"), Some(20480));
+        // tar died: what wc counted of it is not a size.
+        assert_eq!(measured(false, "512\n"), None);
+        assert_eq!(measured(true, ""), None);
+    }
+
+    #[test]
+    fn a_backup_needs_its_size_and_room_to_spare() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        assert!(room_for(4 * GB, 5 * GB).is_ok());
+        assert!(room_for(0, ROOM_TO_SPARE).is_ok());
+        let error = room_for(4 * GB, 5 * GB - 1).expect_err("too little room");
+        assert!(error.contains("5.0 GB"), "{error}");
+        assert!(error.contains("Nothing was stopped"), "{error}");
+        assert!(room_for(u64::MAX, u64::MAX - 1).is_err());
+    }
+
+    #[test]
+    fn an_unfinished_backup_is_swept_and_the_backups_stay() {
+        let parent = tempfile::tempdir().expect("parent");
+        let unfinished = parent.path().join(format!("{STAGING_PREFIX}Ab12Cd"));
+        fs::create_dir_all(unfinished.join("app-state")).expect("unfinished");
+        fs::write(unfinished.join("forgejo.tar.gz"), b"half").expect("archive");
+        let backup = parent.path().join("backup-1");
+        fs::create_dir_all(&backup).expect("backup");
+        // A file of that name is not a backup's folder.
+        let file = parent.path().join(format!("{STAGING_PREFIX}notes"));
+        fs::write(&file, b"kept").expect("file");
+        sweep_leftovers(parent.path());
+        assert!(!unfinished.exists());
+        assert!(backup.is_dir());
+        assert!(file.is_file());
     }
 
     #[test]

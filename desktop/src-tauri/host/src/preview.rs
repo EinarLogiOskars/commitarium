@@ -622,6 +622,30 @@ pub async fn start_preview(
     project_id: String,
     target: PreviewTarget,
 ) -> Result<PreviewStatus, String> {
+    start_preview_with(events, manager, project_id, target, false).await
+}
+
+/// Starts a deployment that stopped on its own from the images it last
+/// built, without building: only an image that is gone is built again.
+pub(crate) async fn start_deployment_again(
+    events: Events,
+    manager: &PreviewManager,
+    project_id: String,
+    commit_id: String,
+) -> Result<PreviewStatus, String> {
+    let target = PreviewTarget::Deployment {
+        commit_id: Some(commit_id),
+    };
+    start_preview_with(events, manager, project_id, target, true).await
+}
+
+async fn start_preview_with(
+    events: Events,
+    manager: &PreviewManager,
+    project_id: String,
+    target: PreviewTarget,
+    reuse_images: bool,
+) -> Result<PreviewStatus, String> {
     let (feature_id, pinned) = match &target {
         PreviewTarget::Canonical => (None, None),
         PreviewTarget::Session { feature_id } => (Some(feature_id.clone()), None),
@@ -800,6 +824,7 @@ pub async fn start_preview(
                 runs_as,
                 build,
                 place,
+                reuse_images,
             )
         })
         .await;
@@ -1234,6 +1259,7 @@ fn launch_preview(
     runs_as: preview_compose::RunsAs,
     build: preview_compose::Build,
     place: Option<crate::workspace_net::Place>,
+    reuse_images: bool,
 ) -> Option<RunOpen> {
     // `project_id` here is the preview's registry key; `root` holds the
     // generated Compose files and is removed on stop. A session's working
@@ -1355,16 +1381,23 @@ fn launch_preview(
             "[deploy] Building the new version; the running one keeps serving until it is built."
                 .into(),
         );
-        if let Err(error) = compose_stream(
-            &runtime,
-            &manager,
-            &project_id,
-            generation,
-            &["--progress", "plain", "build"],
-            "the new version did not build",
-        ) {
-            fail_preview(&events, &manager, &project_id, generation, &error, None);
-            remove_source(&runtime.source_root);
+        // Started again as it was: the start below uses the images it
+        // built last, and builds only one that is gone.
+        let built = reuse_images
+            || compose_stream(
+                &runtime,
+                &manager,
+                &project_id,
+                generation,
+                &["--progress", "plain", "build"],
+                "the new version did not build",
+            )
+            .map_err(|error| {
+                fail_preview(&events, &manager, &project_id, generation, &error, None);
+                remove_source(&runtime.source_root);
+            })
+            .is_ok();
+        if !built {
             return None;
         }
         if !manager.active(&project_id, generation, PreviewState::Starting) {
@@ -1886,11 +1919,18 @@ fn report_down(key: &str) {
 fn stack_failure(runtime: &ComposeRuntime, open_service: &str) -> Result<Option<String>, String> {
     let services = compose_states(runtime)?;
     Ok(stack_problem(&services, open_service).or_else(|| {
-        (!services
-            .iter()
-            .any(|service| service.service == open_service && service.state == "running"))
-        .then(|| format!("the preview open service {open_service:?} stopped"))
+        (!open_service_alive(&services, open_service))
+            .then(|| format!("the preview open service {open_service:?} stopped"))
     }))
+}
+
+/// Whether the service a preview or deployment opens is still there. A
+/// backup pauses a deployed app while its data is copied: paused is alive,
+/// or every backup would take the app down as failed.
+fn open_service_alive(services: &[ComposeServiceState], open_service: &str) -> bool {
+    services.iter().any(|service| {
+        service.service == open_service && matches!(service.state.as_str(), "running" | "paused")
+    })
 }
 
 /// The containers of a running or starting compose project.
@@ -2394,6 +2434,18 @@ pub(crate) fn bounded(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_app_paused_for_a_backup_is_not_taken_for_stopped() {
+        let paused = [ps("web", "paused", 0), ps("db", "paused", 0)];
+        assert!(open_service_alive(&paused, "web"));
+        assert_eq!(stack_problem(&paused, "web"), None);
+        assert!(open_service_alive(&[ps("web", "running", 0)], "web"));
+        // Gone, or stopped: that is a failure still.
+        assert!(!open_service_alive(&[ps("db", "running", 0)], "web"));
+        assert!(!open_service_alive(&[ps("web", "exited", 0)], "web"));
+        assert!(!open_service_alive(&[ps("web", "created", 0)], "web"));
+    }
 
     #[test]
     fn a_stopped_container_says_why_first() {
