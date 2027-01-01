@@ -258,3 +258,43 @@ func newTestWorkspaceStore(t *testing.T) *WorkspaceStore {
 	}
 	return NewWorkspaceStore(db)
 }
+
+func TestClosedBeforeListsOnlyWorkClosedWithoutMerging(t *testing.T) {
+	store := newTestWorkspaceStore(t)
+	now := time.Date(2026, time.September, 9, 20, 0, 0, 0, time.UTC)
+	if _, _, err := store.Reserve(t.Context(), workspace.Workspace{
+		ID: "wsp_fea_test", ProjectID: "prj_test", FeatureID: "fea_test",
+		RepositoryOwner: "owner", RepositoryName: "repository",
+		BaseBranch: "main", Branch: "commitarium/fea_test",
+		BaseCommitID: workspaceTestCommitID, Status: workspace.StatusPreparing,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("reserve workspace: %v", err)
+	}
+	setState := func(state feature.State, at time.Time) {
+		t.Helper()
+		if _, err := store.db.ExecContext(t.Context(),
+			`UPDATE features SET state = ?, updated_at = ? WHERE id = 'fea_test'`,
+			state, at.Format(time.RFC3339Nano)); err != nil {
+			t.Fatalf("set feature state: %v", err)
+		}
+	}
+	// Work that can still continue is never listed, however long it waited.
+	for _, state := range []feature.State{
+		feature.StateDraft, feature.StateReady, feature.StatePlanning, feature.StateImplementing,
+		feature.StateReviewing, feature.StateReadyToMerge, feature.StateCompleted,
+	} {
+		setState(state, now)
+		if closed, err := store.ClosedBefore(t.Context(), now.Add(1000*time.Hour)); err != nil || len(closed) != 0 {
+			t.Fatalf("%s work listed as closed: %v, %v", state, closed, err)
+		}
+	}
+	setState(feature.StateCancelled, now)
+	if closed, err := store.ClosedBefore(t.Context(), now); err != nil || len(closed) != 0 {
+		t.Fatalf("work closed at the cutoff: %v, %v", closed, err)
+	}
+	closed, err := store.ClosedBefore(t.Context(), now.Add(time.Second))
+	if err != nil || len(closed) != 1 || closed[0] != "wsp_fea_test" {
+		t.Fatalf("work closed before the cutoff: %v, %v", closed, err)
+	}
+}

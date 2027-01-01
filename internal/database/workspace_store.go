@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EinarLogiOskars/commitarium/internal/feature"
 	"github.com/EinarLogiOskars/commitarium/internal/workspace"
 )
 
@@ -581,4 +582,31 @@ func (store *WorkspaceStore) MergedBefore(ctx context.Context, cutoff time.Time)
 		}
 	}
 	return merged, rows.Err()
+}
+
+// ClosedBefore returns the workspaces whose work order was closed without
+// merging before cutoff. Cancelled is a final state, so the time the order
+// last changed is the time it was closed.
+func (store *WorkspaceStore) ClosedBefore(ctx context.Context, cutoff time.Time) ([]string, error) {
+	rows, err := store.db.QueryContext(ctx,
+		`SELECT workspaces.id, features.updated_at
+		 FROM feature_workspaces AS workspaces
+		 JOIN features ON features.id = workspaces.feature_id
+		 WHERE features.state = ?`, feature.StateCancelled)
+	if err != nil {
+		return nil, fmt.Errorf("select closed workspaces: %w", err)
+	}
+	defer rows.Close()
+	var closed []string
+	for rows.Next() {
+		var id, closedAt string
+		if err := rows.Scan(&id, &closedAt); err != nil {
+			return nil, fmt.Errorf("scan closed workspace: %w", err)
+		}
+		at, err := time.Parse(time.RFC3339Nano, closedAt)
+		if err == nil && at.Before(cutoff) {
+			closed = append(closed, id)
+		}
+	}
+	return closed, rows.Err()
 }
