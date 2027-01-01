@@ -431,7 +431,10 @@ type record struct {
 	// changed meanwhile; elsewhere the other chats' actions, when loaded.
 	// groupHelpers are the helpers its workspace's chats started for the
 	// project, when loaded (readProject); never written back.
-	base      sharedState
+	base sharedState
+	// approving reports whether the user's approval of one of the chat's
+	// cards runs this moment (approving.go); nil where nothing can.
+	approving func(actionID string) bool
 	elsewhere []Action
 	// eventsAbout are the projects the events a turn is about to hear are
 	// about, in Mayka's own chat (hearEvents).
@@ -578,6 +581,8 @@ type Service struct {
 	// chatLocks are held by each chat's work (chats.go).
 	locksMu   sync.Mutex
 	chatLocks map[string]*sync.Mutex
+	// approvals counts the approvals running now, by card (approving.go).
+	approvals map[string]int
 	// serverFacts is what the host last reported about where Commitarium
 	// runs, kept on disk too (server_facts.go).
 	serverFacts atomic.Pointer[ServerFacts]

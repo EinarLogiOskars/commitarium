@@ -371,6 +371,7 @@ func (service *Service) readChat(scope, chat string) (record, error) {
 	}
 	stored := join(shared, state)
 	stored.base = base
+	stored.approving = func(actionID string) bool { return service.isApproving(scope, actionID) }
 	return stored, nil
 }
 

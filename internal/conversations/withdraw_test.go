@@ -442,11 +442,13 @@ func TestACardForAPlanItemThatHasAWorkOrderSettles(t *testing.T) {
 		Level: 0, Items: []featureartifact.VisionItem{
 			{ID: "blue", Title: "Blue button", FeatureID: "fea_blue"},
 			{ID: "closed", Title: "Closed", FeatureID: "fea_closed"},
+			{ID: "merged", Title: "Merged", FeatureID: "fea_merged"},
 			{ID: "open", Title: "Open"},
 		},
 	}}}}
 	service.config.Features = &featuresStub{features: []feature.Feature{
-		{ID: "fea_blue", Title: "Make the button blue", State: feature.StateCompleted},
+		{ID: "fea_blue", Title: "Make the button blue", State: feature.StateImplementing},
+		{ID: "fea_merged", Title: "Sign in", State: feature.StateCompleted},
 		{ID: "fea_closed", Title: "Given up", State: feature.StateCancelled},
 		{ID: "fea_card", Title: "Made by a card", State: feature.StateImplementing},
 		{ID: "fea_replaced", Title: "Stuck", State: feature.StateImplementing},
@@ -461,23 +463,49 @@ func TestACardForAPlanItemThatHasAWorkOrderSettles(t *testing.T) {
 	replaced.Status, replaced.WorkOrderID = ActionApplied, "fea_replaced"
 	inFlight := create("act_flight", "Being applied", "blue")
 	inFlight.AutoTried = true
+	// One autopilot tried and left for the user is theirs to decide.
+	left := create("act_left", "Left for the user", "blue")
+	left.AutoTried, left.LeftForUser, left.LeftReason = true, true, "a premium model needs your approval."
 	seedIn(t, service, "prj_test", "",
 		create("act_blue", "Make the Download button blue", "blue"),
 		create("act_closed", "Try it again", "closed"),
+		// A merged work order leaves its item free for a follow-up.
+		create("act_follow_up", "Sign in still is not right", "merged"),
 		create("act_open", "Nothing there yet", "open"),
 		create("act_same_title", "Make the button blue", ""),
 		applied, create("act_second", "The same item again", "carded"),
 		replaced, create("act_redo", "Its replacement", "redo"),
 		Action{ID: "act_close", Status: ActionProposed, AssistantAction: featureartifact.AssistantAction{
 			Type: featureartifact.AssistantCloseWorkOrder, Reason: "Stuck", WorkOrderID: "fea_replaced"}},
-		inFlight,
+		inFlight, left,
+		create("act_approving", "The user is approving it", "blue"),
 	)
+	// A card the user is approving this moment is left to their approval.
+	done, err := service.BeginApproval(t.Context(), "prj_test", "act_approving")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.autopilotActions(t.Context(), "prj_test"); err != nil {
+		t.Fatal(err)
+	}
+	stored, unlock, err := service.open("prj_test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := stored.withdraw("act_approving", "Not needed.", false, time.Now())
+	unlock()
+	if !strings.Contains(refused, "approving that card") {
+		t.Fatalf("withdrawing a card under approval = %q", refused)
+	}
+	done()
 	if _, err := service.autopilotActions(t.Context(), "prj_test"); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
 		"act_blue":   "No longer needed: its plan item already has “Make the button blue”.",
 		"act_second": "No longer needed: its plan item already has “Made by a card”.",
+		// Once the approval ended without applying it, it settles as any.
+		"act_approving": "No longer needed: its plan item already has “Make the button blue”.",
 	}
 	conversation, err := service.Get(t.Context(), "prj_test")
 	if err != nil {
@@ -490,6 +518,26 @@ func TestACardForAPlanItemThatHasAWorkOrderSettles(t *testing.T) {
 			t.Errorf("%s did not settle: %+v", action.ID, action)
 		case !settles && action.Settled:
 			t.Errorf("%s settled: %q", action.ID, action.Result)
+		}
+	}
+}
+
+// Only the user's own message carries their no: a withdrawal in a turn an
+// event woke frees the card's work, whatever it claims.
+func TestAnEventTurnCannotSpeakTheUsersNo(t *testing.T) {
+	service, _ := newTestService(t)
+	now := time.Now()
+	for _, test := range []struct {
+		role string
+		want bool
+	}{{"user", true}, {"event", false}} {
+		stored := record{Conversation: Conversation{Actions: []Action{waitingCard("act_1", "Start it", now)}},
+			LastTurn: &turnInput{Role: test.role}}
+		refused := service.admit(t.Context(), &stored, featureartifact.AssistantAction{
+			Type: featureartifact.AssistantWithdrawCard, CardID: "act_1", Reason: "They said no.", UserSaidNo: true,
+		}, "act_new", "msg_reply", now)
+		if refused != "" || !stored.Actions[0].Withdrawn || stored.Actions[0].OnUsersNo != test.want {
+			t.Errorf("in a %s turn: %q, %+v", test.role, refused, stored.Actions[0])
 		}
 	}
 }

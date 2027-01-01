@@ -57,6 +57,9 @@ func (stored *record) withdraw(cardID, reason string, onNo bool, at time.Time) s
 		if why := notWaiting(*action); why != "" || action.Withdrawn {
 			return why
 		}
+		if stored.beingApproved(cardID) {
+			return "the user is approving that card right now; it is no longer yours to withdraw"
+		}
 		action.Status, action.Withdrawn, action.OnUsersNo = ActionDismissed, true, onNo
 		action.Result, action.UpdatedAt = reason, at
 		action.LeftForUser, action.LeftReason = false, ""

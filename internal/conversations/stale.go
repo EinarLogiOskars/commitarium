@@ -84,11 +84,12 @@ func (stored *record) settleStale(
 	delivered := stored.itemOrders(mine, states, items)
 	for index := range stored.Actions {
 		action := &stored.Actions[index]
-		if !mine(*action) {
+		if !mine(*action) || stored.beingApproved(action.ID) {
+			// One the user is approving this moment is theirs to finish.
 			continue
 		}
 		if order := delivered[action.VisionItemID]; order != "" && action.Type == featureartifact.AssistantCreateWorkOrder &&
-			action.Status == ActionProposed && action.VisionItemID != "" && notWaiting(*action) == "" {
+			action.Status == ActionProposed && action.VisionItemID != "" && !action.LeftForUser && notWaiting(*action) == "" {
 			// Its plan item got a work order by another route: the card
 			// would only make a second one.
 			name := "a work order"
@@ -224,10 +225,11 @@ func (goal *Goal) covers(action Action) bool {
 }
 
 // itemOrders names, for each plan item that has a work order, that work
-// order: the one the plan itself links (items), or one a create card of
-// the scope made for it. A closed work order frees its item, and so does
-// one a waiting card is about to close, which a replacement comes with.
-// Nothing else counts: no titles are compared.
+// order still in the making: the one the plan itself links (items), or one
+// a create card of the scope made for it. A finished work order, merged or
+// closed, frees its item for a follow-up, and so does one a waiting card is
+// about to close, which a replacement comes with. Nothing else counts: no
+// titles are compared.
 func (stored record) itemOrders(mine func(Action) bool, states map[string]feature.State, items map[string]string) map[string]string {
 	closing := map[string]bool{}
 	for _, action := range stored.everyAction() {
@@ -237,7 +239,7 @@ func (stored record) itemOrders(mine func(Action) bool, states map[string]featur
 	}
 	live := func(workOrderID string) bool {
 		state, known := states[workOrderID]
-		return workOrderID != "" && known && state != feature.StateCancelled && !closing[workOrderID]
+		return workOrderID != "" && known && !state.IsTerminal() && !closing[workOrderID]
 	}
 	delivered := map[string]string{}
 	for item, workOrderID := range items {
