@@ -114,6 +114,17 @@ install again. Every container's log is capped at 30 MB. When less than 5 GB or 
 disk is free, it clears everything it can rebuild at once and skips that
 night's backup; the backups it keeps (the last seven) stay.
 
+What only grew with time is kept small as well, on a server and on a computer
+alike. Twice a day each agent drops the package downloads it has not used for
+two weeks, its own records of conversations it has not written to for thirty
+days, and its journal of turns that ended over thirty days ago. The
+coordinator removes a runtime version a week after the last project stopped
+asking for it, the checkouts of a work order a day after it was closed, and
+the working directory of a chat session a day after the chat left it. None of
+this touches a project, a chat, or work that is paused or waiting: what goes
+is downloaded or installed again when asked for, or belongs to work that
+cannot continue.
+
 ## A linked repository
 
 On a server, a project's code lives in that server's Forgejo. Link it to a
