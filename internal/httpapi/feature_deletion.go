@@ -109,6 +109,7 @@ func (api *API) returnToReadyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	api.settleResetPackages(r.Context(), projectID, featureID)
 	writeJSON(w, http.StatusOK, newFeatureResponse(reset), "feature")
 }
 
@@ -136,6 +137,7 @@ func (api *API) closeWorkOrder(ctx context.Context, projectID, featureID, key st
 		if _, err := resetter.ReturnToReady(ctx, projectID, featureID, key+":ready"); err != nil {
 			return feature.Feature{}, err
 		}
+		api.settleResetPackages(ctx, projectID, featureID)
 	}
 	if api.workflow == nil {
 		return feature.Feature{}, fmt.Errorf("%w: closing is unavailable", workorder.ErrUnavailable)

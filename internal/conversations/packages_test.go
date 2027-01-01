@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EinarLogiOskars/commitarium/internal/execution"
 	"github.com/EinarLogiOskars/commitarium/internal/feature"
@@ -162,5 +163,32 @@ func TestAnsweringPackagesIsHersWhereTheWorkIs(t *testing.T) {
 		if result := StaleResult(action.AssistantAction, feature.StateImplementing, true, true); result != "" {
 			t.Fatalf("%s on a waiting run settles: %q", action.Type, result)
 		}
+	}
+}
+
+// Her tries at a failed install are counted with the project, across its
+// chats and whatever else they write: one more, then none.
+func TestAFailedInstallIsRetriedOnce(t *testing.T) {
+	service, _ := newTestService(t)
+	seedIn(t, service, "prj_test", "", waitingCard("act_1", "Start it", time.Now()))
+	if !service.RetryPackages(t.Context(), "prj_test", "env_1") {
+		t.Fatal("her one more try was refused")
+	}
+	// A chat's own write keeps the count.
+	stored, done, err := service.open("prj_test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.UpdatedAt = time.Now()
+	err = service.write(stored)
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.RetryPackages(t.Context(), "prj_test", "env_1") {
+		t.Fatal("a second try was allowed")
+	}
+	if !service.RetryPackages(t.Context(), "prj_test", "env_2") {
+		t.Fatal("another request's try was refused")
 	}
 }

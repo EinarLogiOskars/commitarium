@@ -44,6 +44,17 @@ func (service *answeredEnvironments) Reject(_ context.Context, id, reason string
 func packagesAPI(kind featureartifact.AssistantActionType, work feature.Feature, status projectenvironment.Status) (
 	http.Handler, *conversationStub, *answeredEnvironments, *resumingController, *planningStarterStub,
 ) {
+	packages := []string{"libcairo2", "libpango-1.0-0"}
+	return packagesAPIWith(kind, work, status, execution.Run{
+		ID: "run_1", StartedAt: time.Now(), Status: execution.RunStatusWaitingForUser, WaitKind: execution.RunWaitKindBlocker,
+		Reason: execution.EnvironmentWaitReason(packages),
+	})
+}
+
+// packagesAPIWith is packagesAPI with the work order's run as given.
+func packagesAPIWith(kind featureartifact.AssistantActionType, work feature.Feature, status projectenvironment.Status, run execution.Run) (
+	http.Handler, *conversationStub, *answeredEnvironments, *resumingController, *planningStarterStub,
+) {
 	stub := &conversationStub{action: conversations.Action{
 		ID: "act_1", Status: conversations.ActionProposed,
 		AssistantAction: featureartifact.AssistantAction{
@@ -62,15 +73,12 @@ func packagesAPI(kind featureartifact.AssistantActionType, work feature.Feature,
 				Status: projectenvironment.StatusReady},
 		},
 	}}
-	executions := &recordingExecutionService{runs: []execution.Run{{
-		ID: "run_1", StartedAt: time.Now(), Status: execution.RunStatusWaitingForUser, WaitKind: execution.RunWaitKindBlocker,
-		Reason: execution.EnvironmentWaitReason(packages),
-	}}}
+	executions := &recordingExecutionService{runs: []execution.Run{run}}
 	controller := &resumingController{}
 	workflow := &planningStarterStub{run: execution.Run{ID: "run_1"}}
-	projects := &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}
+	projects := &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}, listResult: []project.Project{{ID: "prj_test"}}}
 	handler := NewWithWorkspaceRealWorkflowDeletionAndModels(
-		projects, &recordingFeatureService{getResult: work}, nil, executions, controller, nil, nil, workflow, nil, nil, nil, nil,
+		projects, &recordingFeatureService{getResult: work}, nil, executions, controller, nil, nil, workflow, &resettingDeletionStub{}, nil, nil, nil,
 		stub, environments,
 	)
 	return handler, stub, environments, controller, workflow
@@ -180,5 +188,97 @@ func TestContinuingPastAPackageRequestSettlesIt(t *testing.T) {
 	// The continue itself got the lead going: it is not resumed twice.
 	if controller.request.ID != "" {
 		t.Fatalf("the lead was resumed again for %q", controller.request.ID)
+	}
+}
+
+// A failed install is hers to try once more; after that the next try
+// waits for the user, whose own approval still runs.
+func TestMaykaRetriesAFailedInstallOnlyOnce(t *testing.T) {
+	handed := feature.Feature{CreatedBy: feature.CreatedByAssistant, MergePolicy: project.MergePolicyAutoAfterGates}
+	handler, stub, environments, _, _ := packagesAPI(featureartifact.AssistantApprovePackages, handed, projectenvironment.StatusFailed)
+	if err := AssistantActionApplier(handler)(t.Context(), "prj_test", "act_1"); err != nil || len(environments.approved) != 1 {
+		t.Fatalf("her one more try: %v (approved %v)", err, environments.approved)
+	}
+	// It failed again (the stub's request stays failed).
+	stub.resolvedStatus = ""
+	err := AssistantActionApplier(handler)(t.Context(), "prj_test", "act_1")
+	if err == nil || !strings.Contains(err.Error(), "failed again after one more try, so the next try is yours to approve") ||
+		len(environments.approved) != 1 || stub.resolvedStatus != "" {
+		t.Fatalf("her second try: %v (approved %v, resolved %q)", err, environments.approved, stub.resolvedStatus)
+	}
+	if stub.packageRetries["prj_test/env_new"] != 1 {
+		t.Fatalf("counted %v", stub.packageRetries)
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
+		"/api/v1/assistant/conversations/prj_test/actions/act_1/approve", strings.NewReader(`{}`)))
+	if recorder.Code != http.StatusOK || len(environments.approved) != 2 {
+		t.Fatalf("the user's approval: %d %s", recorder.Code, recorder.Body.String())
+	}
+	// A first approval is not a retry and is not counted.
+	handler, stub, _, _, _ = packagesAPI(featureartifact.AssistantApprovePackages, handed, projectenvironment.StatusRequested)
+	for range 2 {
+		if err := AssistantActionApplier(handler)(t.Context(), "prj_test", "act_1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(stub.packageRetries) != 0 {
+		t.Fatalf("first approvals counted: %v", stub.packageRetries)
+	}
+}
+
+// Only the request the work order's run waits on is hers to answer: not
+// one left behind by a run that waits on something else. (For a run that
+// works again the card settles as no longer needed before it gets here.)
+func TestOnlyTheRequestTheRunWaitsOnIsAnswered(t *testing.T) {
+	handed := feature.Feature{CreatedBy: feature.CreatedByAssistant, MergePolicy: project.MergePolicyAutoAfterGates}
+	for name, run := range map[string]execution.Run{
+		"the run waits on another blocker": {ID: "run_1", StartedAt: time.Now(), Status: execution.RunStatusWaitingForUser,
+			WaitKind: execution.RunWaitKindBlocker, Reason: "The tests fail."},
+		"a newer run waits on packages it has not asked for here": {ID: "run_2", StartedAt: time.Now(),
+			Status: execution.RunStatusWaitingForUser, WaitKind: execution.RunWaitKindBlocker,
+			Reason: execution.EnvironmentWaitReason([]string{"jq"})},
+	} {
+		for _, kind := range []featureartifact.AssistantActionType{
+			featureartifact.AssistantApprovePackages, featureartifact.AssistantDeclinePackages,
+		} {
+			for _, status := range []projectenvironment.Status{projectenvironment.StatusRequested, projectenvironment.StatusFailed} {
+				handler, _, environments, _, _ := packagesAPIWith(kind, handed, status, run)
+				err := AssistantActionApplier(handler)(t.Context(), "prj_test", "act_1")
+				if err == nil || !strings.Contains(err.Error(), "no package request waiting") ||
+					len(environments.approved) != 0 || len(environments.rejected) != 0 {
+					t.Errorf("%s, %s a %s request: %v (approved %v, rejected %v)", name, kind, status, err,
+						environments.approved, environments.rejected)
+				}
+			}
+		}
+	}
+}
+
+// The user's own Continue, back to Ready and Close past a request nobody
+// answered close it too.
+func TestTheUsersOwnRecoveriesSettleAPassedRequest(t *testing.T) {
+	started := feature.Feature{CreatedBy: feature.CreatedByUser, State: feature.StateImplementing}
+	for name, test := range map[string]struct{ path, body string }{
+		"continue":      {"/api/v1/runs/run_1/recover", `{"action":"continue"}`},
+		"back to Ready": {"/api/v1/projects/prj_test/features/fea_pdf/return-to-ready", ``},
+		"close":         {"/api/v1/projects/prj_test/features/fea_pdf/close", ``},
+	} {
+		handler, _, environments, _, _ := packagesAPI(featureartifact.AssistantContinueWorkOrder, started, projectenvironment.StatusRequested)
+		request := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
+		request.Header.Set("Idempotency-Key", "key-1")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if reason := environments.rejected["env_new"]; !strings.Contains(reason, "went on without") || len(environments.rejected) != 1 {
+			t.Errorf("%s (%d %s): rejected %v", name, recorder.Code, recorder.Body.String(), environments.rejected)
+		}
+	}
+	// A recheck leaves the run waiting, and the request with it.
+	handler, _, environments, _, _ := packagesAPI(featureartifact.AssistantContinueWorkOrder, started, projectenvironment.StatusRequested)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/runs/run_1/recover", strings.NewReader(`{"action":"recheck"}`))
+	request.Header.Set("Idempotency-Key", "key-1")
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if len(environments.rejected) != 0 {
+		t.Fatalf("a recheck rejected %v", environments.rejected)
 	}
 }

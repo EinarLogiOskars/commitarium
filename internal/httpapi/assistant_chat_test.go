@@ -20,6 +20,8 @@ import (
 )
 
 type conversationStub struct {
+	// packageRetries counts RetryPackages, by project and request.
+	packageRetries map[string]int
 	// acted records the tool's calls by attempt; actResult and actErr
 	// answer them.
 	acted          map[string][]featureartifact.AssistantAction
@@ -178,6 +180,18 @@ func (stub *conversationStub) Resolve(_ context.Context, _ string, _ string, sta
 
 func (stub *conversationStub) BeginApproval(context.Context, string, string) (func(), error) {
 	return func() {}, nil
+}
+
+// RetryPackages counts as the service does: one more try a request.
+func (stub *conversationStub) RetryPackages(_ context.Context, projectID, requestID string) bool {
+	if stub.packageRetries[projectID+"/"+requestID] >= 1 {
+		return false
+	}
+	if stub.packageRetries == nil {
+		stub.packageRetries = map[string]int{}
+	}
+	stub.packageRetries[projectID+"/"+requestID]++
+	return true
 }
 
 func (stub *conversationStub) Settle(_ context.Context, _, _, result string) (conversations.Conversation, error) {

@@ -81,7 +81,7 @@ func (describer StateDescriber) packageNote(ctx context.Context, projectID strin
 		note += "\n    Installing them failed: " + clip(request.Error, 600) +
 			"\n    Where the work is yours to finish: decline_packages has the lead go on without them (say in reason " +
 			"what failed), or approve_packages tries once more when the failure looks passing, such as an interrupted " +
-			"install. A package that does not exist will fail again. Otherwise tell the user plainly."
+			"install; a second try is the user's. A package that does not exist will fail again. Otherwise tell the user plainly."
 	case projectenvironment.StatusReady:
 		note += "\n    They are installed, and the lead has yet to go on: continue it."
 	case projectenvironment.StatusRejected:
@@ -98,3 +98,30 @@ const packageBrief = "\n    This is a request to answer, not a failure to recove
 	"work reasonably needs them, and Commitarium installs them and the lead goes on; decline_packages (and why in " +
 	"reason) when they look unrelated to the work or unsafe, and the lead goes on without. Say in your message what " +
 	"you decided. Where the work is not yours to finish, ask the user."
+
+// maxPackageRetries is how often Mayka approves again a request whose
+// install failed: once more, for a failure that was passing. After that
+// the next try is the user's, so a package that cannot be installed is not
+// built, failed and announced for ever.
+const maxPackageRetries = 1
+
+// RetryPackages counts one more try of hers at a project's package request
+// whose install failed, and reports whether she still had one.
+func (service *Service) RetryPackages(_ context.Context, projectID, requestID string) bool {
+	allowed := false
+	if err := service.updateShared(projectID, func(shared *sharedState) bool {
+		if shared.PackageRetries[requestID] >= maxPackageRetries {
+			return false
+		}
+		if shared.PackageRetries == nil {
+			shared.PackageRetries = map[string]int{}
+		}
+		shared.PackageRetries[requestID]++
+		allowed = true
+		return true
+	}); err != nil {
+		// Uncounted, it waits for the user: the bound is what holds.
+		return false
+	}
+	return allowed
+}

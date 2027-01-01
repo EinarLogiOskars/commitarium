@@ -880,7 +880,8 @@ request tied to the project, feature, run, session, and attempt. Ordinary
 - The assistant answers a request for work that is hers to finish with her
   `approve_packages` and `decline_packages` actions (see the assistant's
   actions), which run these same approve and reject paths. A run recovered
-  past a request nobody answered has it rejected with "The work went on
+  past a request nobody answered (by the assistant, or by the user's own
+  Continue, back to Ready or Close) has it rejected with "The work went on
   without these packages.", so it does not stay open out of sight.
 
 Statuses are `requested`, `approved`, `provisioning`, `ready`, `rejected`, and
@@ -2991,12 +2992,15 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   goal's `dropped` and no longer counts, so the goal finishes once the rest
   is done (`400` without an active goal or when the item is not one of its).
   `approve_packages` and `decline_packages` (`work_order_id`) answer the
-  system packages the work order's lead asked for (its newest environment
-  request), through the same approval and rejection as the user's buttons:
+  system packages the work order's lead asked for (the environment request
+  its newest run waits on now, and no other), through the same approval and rejection as the user's buttons:
   approved, the host installs them and resumes the lead; declined, the lead
   is resumed without them and told who declined and the action's `reason`.
   `approve_packages` is the assistant's to take only for work that is hers
   to finish or with `asked`; otherwise it stays a card with `left_for_user`.
+  A request whose install failed she approves again once; her next try at
+  the same request answers `409 left_for_user` and waits for the user,
+  unless the user asked for it.
   A request already being installed answers as applied; one with nothing
   waiting answers `409 no_package_request`. The assistant's state shows a
   run that waits on a request as that, with its packages, the lead's reason
