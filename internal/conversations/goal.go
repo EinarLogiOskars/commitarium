@@ -420,7 +420,8 @@ func priorityItems(plan featureartifact.VisionPlan, level int) []GoalItem {
 // in too, as its own chats' (ONE_MAYKA_PLAN.md, W2); each returned action
 // knows the scope of the chat that holds it.
 func (service *Service) autopilotActions(ctx context.Context, scope string) ([]Action, error) {
-	look := autopilotLook{scope: scope, handed: service.handedWork(ctx, scope), plans: service.plansBuilt(ctx, scope)}
+	look := autopilotLook{scope: scope, handed: service.handedWork(ctx, scope), plans: service.plansBuilt(ctx, scope),
+		items: service.planItemOrders(ctx, scope)}
 	if shared, err := service.sharedOf(scope); err == nil {
 		// The project's own goal, whichever chat the action came from.
 		look.goal = shared.Goal
@@ -519,7 +520,10 @@ type autopilotLook struct {
 	handed map[string]bool
 	goal   *Goal
 	// plans says of each plan the project keeps whether it is built.
-	plans            map[string]bool
+	plans map[string]bool
+	// items names the work order each of the project's plan items is
+	// linked to.
+	items            map[string]string
 	ours             map[string]bool
 	titles           map[string]string
 	states           map[string]feature.State
@@ -548,7 +552,7 @@ func (service *Service) autopilotChat(ctx context.Context, scope, chat string, l
 	// every mode.
 	settled := stored.settleStale(mine, titles, states, func(workOrderID string) bool {
 		return service.config.Blocked != nil && service.config.Blocked(ctx, workOrderID)
-	}, service.config.Blocked != nil, look.plans, now)
+	}, service.config.Blocked != nil, look.plans, look.items, now)
 	takes := slices.ContainsFunc(stored.Actions, func(action Action) bool {
 		return mine(action) && taken(action) && action.Status == ActionProposed && !action.AutoTried
 	})
@@ -1262,6 +1266,9 @@ func actionName(action featureartifact.AssistantAction) string {
 	}
 	if action.Type == featureartifact.AssistantRevise {
 		return "your change for helper " + action.Helper
+	}
+	if action.Type == featureartifact.AssistantWithdrawCard {
+		return "your withdrawal of card " + action.CardID
 	}
 	if action.Title != "" {
 		return fmt.Sprintf("%q", action.Title)

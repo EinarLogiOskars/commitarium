@@ -250,7 +250,7 @@ func TestTheAssistantHearsWhatBecameOfItsActions(t *testing.T) {
 			Status: ActionProposed},
 	}, nil)
 	if !strings.Contains(text, "applied by autopilot — Continued “Show the log” with guidance.") ||
-		!strings.Contains(text, `"Sync" at 00:00 UTC: waiting for the user's approval`) {
+		!strings.Contains(text, `"Sync" at 1 Jan 0001 00:00 UTC: waiting for the user's approval`) {
 		t.Fatalf("recent actions = %q", text)
 	}
 }

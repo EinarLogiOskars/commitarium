@@ -76,13 +76,28 @@ func PlanSettled(action featureartifact.AssistantAction, plans map[string]bool) 
 // settled: a workspace's chat holds actions on several projects.
 func (stored *record) settleStale(
 	mine func(Action) bool, titles map[string]string, states map[string]feature.State, blocked func(string) bool, canTell bool, plans map[string]bool,
-	at time.Time,
+	items map[string]string, at time.Time,
 ) bool {
 	// A Build it card that names no plan, with none coming, goes.
 	settled := stored.dropUnboundOffers(at)
+	delivered := stored.itemOrders(mine, states, items)
 	for index := range stored.Actions {
 		action := &stored.Actions[index]
 		if !mine(*action) {
+			continue
+		}
+		if order := delivered[action.VisionItemID]; order != "" && action.Type == featureartifact.AssistantCreateWorkOrder &&
+			action.Status == ActionProposed && action.VisionItemID != "" && notWaiting(*action) == "" {
+			// Its plan item got a work order by another route: the card
+			// would only make a second one.
+			name := "a work order"
+			if title := titles[order]; title != "" {
+				name = "“" + title + "”"
+			}
+			action.LeftForUser, action.LeftReason = false, ""
+			action.Status, action.Settled, action.Result, action.UpdatedAt = ActionApplied, true,
+				"No longer needed: its plan item already has "+name+".", at
+			settled = true
 			continue
 		}
 		if result := PlanSettled(action.AssistantAction, plans); action.Status == ActionProposed && result != "" {
@@ -206,4 +221,61 @@ func (goal *Goal) covers(action Action) bool {
 	}
 	finished := goal.Status == GoalDone && goal.EndedAt != nil && goal.EndedAt.After(action.UpdatedAt)
 	return goal.active() || finished || goal.StartedAt.After(action.UpdatedAt)
+}
+
+// itemOrders names, for each plan item that has a work order, that work
+// order: the one the plan itself links (items), or one a create card of
+// the scope made for it. A closed work order frees its item, and so does
+// one a waiting card is about to close, which a replacement comes with.
+// Nothing else counts: no titles are compared.
+func (stored record) itemOrders(mine func(Action) bool, states map[string]feature.State, items map[string]string) map[string]string {
+	closing := map[string]bool{}
+	for _, action := range stored.everyAction() {
+		if action.Type == featureartifact.AssistantCloseWorkOrder && action.Status == ActionProposed {
+			closing[action.WorkOrderID] = true
+		}
+	}
+	live := func(workOrderID string) bool {
+		state, known := states[workOrderID]
+		return workOrderID != "" && known && state != feature.StateCancelled && !closing[workOrderID]
+	}
+	delivered := map[string]string{}
+	for item, workOrderID := range items {
+		if live(workOrderID) {
+			delivered[item] = workOrderID
+		}
+	}
+	for _, action := range stored.everyAction() {
+		if action.Type == featureartifact.AssistantCreateWorkOrder && action.Status == ActionApplied &&
+			action.VisionItemID != "" && mine(action) && live(action.WorkOrderID) {
+			delivered[action.VisionItemID] = action.WorkOrderID
+		}
+	}
+	return delivered
+}
+
+// planItemOrders reads, from the project's plan, the work order each of
+// its items is linked to; nil where there is no plan to read.
+func (service *Service) planItemOrders(ctx context.Context, scope string) map[string]string {
+	if service.config.Visions == nil || !inProject(scope) {
+		return nil
+	}
+	current, err := service.config.Visions.Get(ctx, scope)
+	if err != nil {
+		return nil
+	}
+	orders := map[string]string{}
+	var walk func(items []featureartifact.VisionItem)
+	walk = func(items []featureartifact.VisionItem) {
+		for _, item := range items {
+			if item.FeatureID != "" {
+				orders[item.ID] = item.FeatureID
+			}
+			walk(item.Items)
+		}
+	}
+	for _, priority := range current.Plan.Priorities {
+		walk(priority.Items)
+	}
+	return orders
 }

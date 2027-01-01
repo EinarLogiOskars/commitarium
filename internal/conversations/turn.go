@@ -248,7 +248,7 @@ func (service *Service) launchTurn(
 	}
 	systemPrompt := fitSystemPrompt(extra)
 	shown, whole := stateFor(stored, state, fresh)
-	instructions, cut := turnInstructions(scope, stored, settings, shown, service.otherChats(stored), promptRole, prompt,
+	instructions, cut := turnInstructions(scope, stored, settings, shown, service.otherChats(stored)+service.waitingElsewhere(ctx, stored), promptRole, prompt,
 		fresh, service.handedOver(ctx, scope), workerhttp.MaxInstructionsBytes-len(turnExtra))
 	instructions += turnExtra
 	switch {
@@ -869,11 +869,11 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 	var builder strings.Builder
 	builder.WriteString("\n\nYour latest proposed actions and what became of them (oldest first")
 	if older > 0 {
-		builder.WriteString("; the dated ones are older cards of yours that still wait")
+		builder.WriteString(", with the older cards of yours that still wait")
 	}
 	builder.WriteString("):\n")
 	waiting := false
-	for index, action := range actions {
+	for _, action := range actions {
 		outcome, waits := string(action.Status), false
 		switch action.Status {
 		case ActionProposed:
@@ -922,8 +922,9 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 			}
 			outcome += ")"
 		}
+		// One that still waits may be weeks old: it says which day.
 		at := "15:04 UTC"
-		if index < older {
+		if action.Status == ActionProposed {
 			at = "2 Jan 2006 15:04 UTC"
 		}
 		line := fmt.Sprintf("- %s at %s: %s", actionName(action.AssistantAction),
@@ -944,7 +945,8 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 // which has no room to spare (TestTheSystemPromptKeepsRoomInEveryChat).
 const withdrawBrief = "A card that waits is yours to take back once you no longer stand behind it (the user said no, " +
 	"the work was done another way, the need has gone): withdraw_card with its card_id, and why in reason, settles " +
-	"it at once and shows on the card that you withdrew it. Never ask the user to dismiss a card for you."
+	"it at once and shows on the card that you withdrew it; set user_said_no when the user turned its work down, so " +
+	"it is not proposed again. Never ask the user to dismiss a card for you."
 
 // withWorkOrderModels fills a start's empty agents and models with the work
 // order's own, so its card (and the premium check) show what will run.
@@ -1106,7 +1108,7 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	id, messageID string, now time.Time) string {
 	userTurn := stored.LastTurn != nil && stored.LastTurn.Role == "user"
 	if proposed.Type == featureartifact.AssistantWithdrawCard {
-		return stored.withdraw(proposed.CardID, proposed.Reason, now)
+		return service.withdrawCard(ctx, stored, proposed, now)
 	}
 	if proposed.Type == featureartifact.AssistantUpdatePlan && !writesPlans(*stored) {
 		return "plans are written in Developer mode, in a project's chat, a workspace's, or your own"

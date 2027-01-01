@@ -110,6 +110,11 @@ func (service *Service) Act(ctx context.Context, attemptID string, proposed feat
 	if err != nil || actionID == "" {
 		return "", err
 	}
+	if proposed.Type == featureartifact.AssistantWithdrawCard {
+		// Done on the card itself, in this chat or another she reaches:
+		// there is nothing to apply.
+		return withdrawnOutcome, nil
+	}
 	stored, err := service.readChat(scope, chat)
 	if err != nil {
 		return "", err
@@ -205,7 +210,7 @@ func actOutcome(action Action) string {
 	case action.Status == ActionFailed:
 		return "Failed: " + name + ". " + action.Result
 	case action.Status == ActionDismissed && action.Withdrawn:
-		return "Withdrawn: the card " + name + " no longer waits for the user, and shows that you withdrew it and why."
+		return withdrawnOutcome
 	case action.Status == ActionDismissed:
 		return "Dismissed: " + name + "."
 	case action.Status == ActionApplying:

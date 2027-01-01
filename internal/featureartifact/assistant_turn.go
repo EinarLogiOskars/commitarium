@@ -265,9 +265,10 @@ const (
 	// the goal can finish without it (ADR-041). Applied at once.
 	AssistantDropGoalItem AssistantActionType = "drop_goal_item"
 	// AssistantWithdrawCard takes back CardID, a card of Mayka's that still
-	// waits for the user in the chat she is in, with Reason why: the user
-	// said no, the work was done another way, the need has gone. Applied at
-	// once, on the card itself: it is never a card of its own.
+	// waits for the user where her chat reaches, with Reason why: the user
+	// said no (UserSaidNo), the work was done another way, the need has
+	// gone. Applied at once, on the card itself: it is never a card of its
+	// own.
 	AssistantWithdrawCard AssistantActionType = "withdraw_card"
 	// AssistantCreateWorkspace creates a workspace named Title and moves
 	// ProjectIDs into it; from a project's chat that project joins too, and
@@ -481,6 +482,10 @@ type AssistantAction struct {
 	// CardID, for withdraw_card, is the waiting card to take back, by the
 	// ID her turn shows it under.
 	CardID string `json:"card_id,omitempty"`
+	// UserSaidNo, for withdraw_card, says the user turned the card's work
+	// down, so it is not to be proposed again; false when the work went
+	// another way or the need has gone.
+	UserSaidNo bool `json:"user_said_no,omitempty"`
 }
 
 // AppAddress is an address under one of the server's domains: Name is empty

@@ -435,7 +435,7 @@ func (stored record) handles(workOrderID string) bool {
 		switch {
 		case action.Status == ActionProposed:
 			return true
-		case action.Status == ActionDismissed && !action.Withdrawn && (stored.BuildEverythingSince == nil || action.UpdatedAt.After(*stored.BuildEverythingSince)):
+		case action.Status == ActionDismissed && (!action.Withdrawn || action.OnUsersNo) && (stored.BuildEverythingSince == nil || action.UpdatedAt.After(*stored.BuildEverythingSince)):
 			return true
 		}
 	}

@@ -216,7 +216,7 @@ func TestBuildItCardsFollowTheirPlans(t *testing.T) {
 		t.Fatalf("cards = %+v", stored.Actions)
 	}
 	everything := func(Action) bool { return true }
-	if !stored.settleStale(everything, nil, nil, nil, false, map[string]bool{"plan-a": true}, now) {
+	if !stored.settleStale(everything, nil, nil, nil, false, map[string]bool{"plan-a": true}, nil, now) {
 		t.Fatal("nothing settled")
 	}
 	if b, a, c := stored.Actions[1], stored.Actions[2], stored.Actions[3]; b.Result != PlanGone || !b.Settled ||
@@ -225,7 +225,7 @@ func TestBuildItCardsFollowTheirPlans(t *testing.T) {
 	}
 	// Where plans cannot be read, the cards wait.
 	stored.Actions[3].Status, stored.Actions[3].Settled = ActionProposed, false
-	if stored.settleStale(everything, nil, nil, nil, false, nil, now) {
+	if stored.settleStale(everything, nil, nil, nil, false, nil, nil, now) {
 		t.Fatal("a card settled without knowing its plan")
 	}
 }

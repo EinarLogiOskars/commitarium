@@ -295,9 +295,11 @@ type Action struct {
 	// already got where it leads (stale.go). It counts as applied.
 	Settled bool `json:"settled,omitempty"`
 	// Withdrawn marks a card Mayka took back herself while it waited
-	// (withdraw.go), with her reason in Result. It counts as dismissed, but
-	// not as the user turning it down.
+	// (withdraw.go), with her reason in Result. It counts as dismissed, and
+	// as the user turning its work down only where she withdrew it on the
+	// user's no (OnUsersNo).
 	Withdrawn bool `json:"withdrawn,omitempty"`
+	OnUsersNo bool `json:"on_users_no,omitempty"`
 	// KeepAddress, on a deploy applied without the user's approval by
 	// hand, has the host hand it back rather than move or drop an address
 	// (server_actions.go).
