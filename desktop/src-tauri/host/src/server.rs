@@ -36,8 +36,12 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// together (`compat.rs`). A client that does not match still reaches
 /// `/v1/version` and `/v1/host/update`, whose shapes stay stable for good.
 pub use crate::compat::{API_VERSION, MIN_CLIENT_API};
-/// How long a service waits before starting the stack again.
+/// How often a service looks at its stack, and how long it waits before
+/// starting it again.
 const STACK_RETRY: Duration = Duration::from_secs(30);
+/// How many looks in a row must find the stack down before a service starts
+/// it again: a stack being started or updated is down for a moment too.
+const STACK_DOWN_LOOKS: u32 = 2;
 /// More than any request needs: the longest is a project's open sessions.
 pub const MAX_BODY: usize = 1024 * 1024;
 
@@ -81,6 +85,9 @@ pub struct Shared {
     facts: server_facts::Nudge,
     /// How the stack's start went, on a server whose host starts it.
     stack: std::sync::Mutex<StackState>,
+    /// Whether the stack is meant to be up: not after its user stopped it,
+    /// until they start it again. A server keeps it up while this holds.
+    stack_wanted: std::sync::atomic::AtomicBool,
 }
 
 /// How a server's own start of its stack went (THIN_CLIENT_PLAN.md, T2): an
@@ -115,6 +122,7 @@ impl Shared {
             gateway: std::sync::OnceLock::new(),
             facts: server_facts::Nudge::default(),
             stack: std::sync::Mutex::new(StackState::Starting),
+            stack_wanted: std::sync::atomic::AtomicBool::new(true),
         };
         // An agent that signs in gets its worker with the rest of the stack,
         // and the work waiting on its login continues, with or without an
@@ -222,16 +230,16 @@ impl Shared {
     #[cfg(unix)]
     pub fn keep_nightly_backups(self: &Arc<Self>) {
         let shared = self.clone();
-        self.backups.clone().keep_nightly(move |backups| {
-            if let Err(error) = shared.backed_up(backups.create(&shared.stack())) {
-                eprintln!("[backups] the nightly backup failed: {error}");
-            }
-        });
+        self.backups
+            .clone()
+            .keep_nightly(move |backups| backups.create(&shared.stack()).map(|_| ()));
     }
 
-    /// A backup or restore stops the stack, and deployed apps with it: they
-    /// start again from what was deployed, as when the host starts.
-    fn backed_up<T>(&self, result: Result<T, String>) -> Result<T, String> {
+    /// A restore replaces deployed apps' data and the record of what is
+    /// deployed, so they start again from it, as when the host starts. A
+    /// backup needs none of this: it only pauses each app while its data is
+    /// copied, and the app runs on as it was.
+    fn restored<T>(&self, result: Result<T, String>) -> Result<T, String> {
         #[cfg(unix)]
         self.restore_deployments();
         result
@@ -304,26 +312,68 @@ impl Shared {
         });
     }
 
-    /// Brings the stack up, for a host no app starts. Docker can come up after
-    /// the service does, so a failure is tried again until it works.
-    pub fn keep_trying_to_start_stack(&self) {
+    /// Brings the stack up and keeps it up, for a host no app starts: at
+    /// once, and again whenever it should be running and is not. Docker can
+    /// come up after the service does, and a restart after a backup can fail
+    /// (a full disk, say), so a failure is tried again until it works.
+    /// `first_up` runs once, after the first start that worked. Never
+    /// returns.
+    pub fn keep_stack_running(&self, first_up: impl FnOnce()) {
+        use std::sync::atomic::Ordering;
+        let mut first_up = Some(first_up);
+        let mut down_looks = 0;
         loop {
-            match block_on(docker::stack_start(
-                self.events.clone(),
-                &self.profiles,
-                &self.updater,
-            )) {
-                Ok(_) => {
-                    self.set_stack(StackState::Ready);
-                    return;
+            // Held through a start, so a backup never stops a stack that is
+            // being started, and the other way around.
+            let quiet = self.backups.quiet();
+            let up = first_up.is_none() && block_on(docker::coordinator_healthy());
+            let look = look(
+                self.stack_wanted.load(Ordering::Relaxed),
+                quiet.is_none(),
+                up,
+                first_up.is_some(),
+                down_looks,
+            );
+            match look {
+                Look::Leave => {
+                    down_looks = 0;
+                    if up {
+                        self.set_stack(StackState::Ready);
+                    }
                 }
-                Err(error) => {
-                    eprintln!("[host] the stack did not start: {error}");
-                    self.set_stack(StackState::Failed { error });
+                Look::Wait => down_looks += 1,
+                Look::Start => {
+                    if first_up.is_none() {
+                        eprintln!("[host] the stack is down: starting it again");
+                    }
+                    match block_on(docker::stack_start(
+                        self.events.clone(),
+                        &self.profiles,
+                        &self.updater,
+                    )) {
+                        Ok(_) => {
+                            self.set_stack(StackState::Ready);
+                            down_looks = 0;
+                            if let Some(first_up) = first_up.take() {
+                                first_up();
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("[host] the stack did not start: {error}");
+                            self.set_stack(StackState::Failed { error });
+                        }
+                    }
                 }
             }
+            drop(quiet);
             thread::sleep(STACK_RETRY);
         }
+    }
+
+    /// The user stopped the stack, or started it again.
+    fn want_stack(&self, wanted: bool) {
+        self.stack_wanted
+            .store(wanted, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn set_stack(&self, state: StackState) {
@@ -351,6 +401,33 @@ impl Shared {
         self.deployments.stop_all();
         preview::stop_all(&self.previews);
         self.profiles.shutdown();
+    }
+}
+
+/// What a server does about its stack at one look.
+#[derive(Debug, PartialEq)]
+enum Look {
+    /// It is up, or is down on purpose: stopped by its user, or for a
+    /// backup or restore.
+    Leave,
+    /// It looks down, but may be mid-start or mid-update.
+    Wait,
+    Start,
+}
+
+/// `never_started`: the host has not brought the stack up yet, which it
+/// does at once whatever is running, so the stack moves to this version.
+fn look(wanted: bool, backing_up: bool, up: bool, never_started: bool, down_looks: u32) -> Look {
+    if !wanted || backing_up {
+        Look::Leave
+    } else if never_started {
+        Look::Start
+    } else if up {
+        Look::Leave
+    } else if down_looks + 1 < STACK_DOWN_LOOKS {
+        Look::Wait
+    } else {
+        Look::Start
     }
 }
 
@@ -753,22 +830,35 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
                 .gateway()
                 .and_then(|(gateway, _)| gateway.revoke(&revoke.device))
         }),
-        "/v1/stack/start" => respond_with(block_on(docker::stack_start(
-            events(),
-            logins,
-            &shared.updater,
-        ))),
-        "/v1/stack/up" => respond_with(block_on(docker::stack_up(
-            events(),
-            logins,
-            &shared.updater,
-        ))),
-        "/v1/stack/down" => respond_with(block_on(docker::stack_down())),
-        "/v1/stack/update" => respond_with(block_on(docker::stack_update(
-            events(),
-            logins,
-            &shared.updater,
-        ))),
+        "/v1/stack/start" => {
+            shared.want_stack(true);
+            respond_with(block_on(docker::stack_start(
+                events(),
+                logins,
+                &shared.updater,
+            )))
+        }
+        "/v1/stack/up" => {
+            shared.want_stack(true);
+            respond_with(block_on(docker::stack_up(
+                events(),
+                logins,
+                &shared.updater,
+            )))
+        }
+        // Stopped on purpose: a server leaves it down until it is started.
+        "/v1/stack/down" => {
+            shared.want_stack(false);
+            respond_with(block_on(docker::stack_down()))
+        }
+        "/v1/stack/update" => {
+            shared.want_stack(true);
+            respond_with(block_on(docker::stack_update(
+                events(),
+                logins,
+                &shared.updater,
+            )))
+        }
 
         "/v1/profiles/login/begin" => with_body(body, |login: BeginLogin| {
             profiles::begin_login(events(), logins, login.profile_id, login.method)
@@ -813,11 +903,11 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
         "/v1/backups/create" => respond_with(
             shared
                 .on_a_server()
-                .and_then(|()| shared.backed_up(shared.backups.create(&shared.stack()))),
+                .and_then(|()| shared.backups.create(&shared.stack())),
         ),
         "/v1/backups/restore" => with_body(body, |asked: RestoreBackup| {
             shared.on_a_server()?;
-            shared.backed_up(shared.backups.restore(&shared.stack(), &asked.name))
+            shared.restored(shared.backups.restore(&shared.stack(), &asked.name))
         }),
         "/v1/publishing/domain" => with_body(body, |set: SetDomain| {
             shared.on_a_server()?;
@@ -1088,6 +1178,35 @@ mod tests {
         assert_eq!(shared.stack_state().unwrap(), StackState::Starting);
         shared.set_stack(StackState::Ready);
         assert_eq!(shared.stack_state().unwrap(), StackState::Ready);
+    }
+
+    #[test]
+    fn a_server_starts_its_stack_again_unless_it_is_down_on_purpose() {
+        // At first: started at once, whatever is running.
+        assert_eq!(look(true, false, false, true, 0), Look::Start);
+        // Up: left alone.
+        assert_eq!(look(true, false, true, false, 0), Look::Leave);
+        // Down, as after a backup whose restart failed: one more look, in
+        // case it is mid-start, then started again, and again if that fails.
+        assert_eq!(look(true, false, false, false, 0), Look::Wait);
+        assert_eq!(look(true, false, false, false, 1), Look::Start);
+        assert_eq!(look(true, false, false, false, 2), Look::Start);
+        // Down on purpose: stopped by its user, or for a backup or restore.
+        assert_eq!(look(false, false, false, false, 5), Look::Leave);
+        assert_eq!(look(true, true, false, false, 5), Look::Leave);
+        assert_eq!(look(true, true, false, true, 0), Look::Leave);
+    }
+
+    #[test]
+    fn stopping_the_stack_says_it_is_not_wanted_until_it_is_started() {
+        use std::sync::atomic::Ordering;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Shared::new(dir.path().to_path_buf(), Bus::default());
+        assert!(shared.stack_wanted.load(Ordering::Relaxed));
+        shared.want_stack(false);
+        assert!(!shared.stack_wanted.load(Ordering::Relaxed));
+        shared.want_stack(true);
+        assert!(shared.stack_wanted.load(Ordering::Relaxed));
     }
 
     #[test]

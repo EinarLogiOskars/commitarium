@@ -108,16 +108,27 @@ each with their installed dependencies. None of it was ever cleared.
   second Commitarium may share Docker.
 - **Backups.** Workspace backups leave out `node_modules`; agents install
   dependencies again. A day of a server's tests took a backup from 340 MB
-  to 824 MB, most of it dependencies.
+  to 824 MB, most of it dependencies. The same goes for other folders
+  tools make again (`.venv`, `__pycache__`, `.next` and the like) and for
+  the runtimes mise installed in the toolchains volume. One backup is kept,
+  not seven: a nightly backup of a 38 GB server filled its disk. A backup is
+  measured first and not started when it would not fit, a failed one waits
+  a day, and the host starts the stack again whenever it is down and should
+  not be.
 - **On a schedule.** The cleanup also runs every six hours, not only after
   builds and updates.
-- **Build cache.** On a server, BuildKit cache unused for a week goes. On
-  this computer it stays: Docker cannot tell it from the user's own.
+- **Build cache.** BuildKit cache no build has used for two days goes, and
+  the rest is held under a tenth of the disk (20 GB at most), on a server
+  and on this computer. Docker cannot tell Commitarium's cache from the
+  user's other builds, so theirs is trimmed by the same rule; it is only
+  cache. (At first a server kept a week of it whatever its size, 24 GB on
+  one, and this computer was never pruned.)
 - **Container logs.** Every container Commitarium starts (the stack, agents,
   previews, deployments, Caddy) keeps at most three 10 MB log files.
 - **Low disk.** A server checks its disk every half hour. Under 5 GB or a
   tenth free, it clears all unused preview images and all build cache at
-  once, and skips the nightly backup.
+  once, and skips the nightly backup. This computer does the same under
+  5 GB free.
 - Not here: telling the user in the app when the disk stays low, and the
   journal (systemd caps it already).
 

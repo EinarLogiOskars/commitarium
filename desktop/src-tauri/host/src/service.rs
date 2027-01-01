@@ -121,9 +121,12 @@ pub fn serve(data_dir: PathBuf) -> Result<(), String> {
 
     let starting = shared.clone();
     thread::spawn(move || {
-        starting.keep_trying_to_start_stack();
-        // A deployment needs the coordinator for its source.
-        starting.restore_deployments();
+        let deployed = starting.clone();
+        starting.keep_stack_running(move || {
+            // A deployment needs the coordinator for its source. On a thread
+            // of its own: it builds, and the stack is watched meanwhile.
+            thread::spawn(move || deployed.restore_deployments());
+        });
     });
     shared.keep_publishing();
     shared.keep_nightly_backups();

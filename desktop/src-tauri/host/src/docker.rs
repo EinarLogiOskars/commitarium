@@ -679,6 +679,23 @@ pub async fn stack_start(
     }
 }
 
+/// Whether the coordinator answers: the cheap look a server takes at its
+/// stack between starts.
+pub(crate) async fn coordinator_healthy() -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(crate::preview::coordinator_url("/health"))
+        .bearer_auth(crate::bootstrap::coordinator_token())
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success())
+}
+
 async fn wait_until_ready(patience: Duration) -> bool {
     let client = reqwest::Client::new();
     let deadline = Instant::now() + patience;
@@ -740,8 +757,8 @@ pub async fn stack_up(
     Ok(warning)
 }
 
-/// One stack start at a time: a sign-in, a window and a server's own retries
-/// may each ask for one.
+/// One stack start, update or stop at a time: a sign-in, a window and a
+/// server's own retries may each ask for one.
 static STACK_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn start_stack(
@@ -800,6 +817,9 @@ pub fn stack_down_blocking() -> Result<(), String> {
     // The voice service is behind a profile of its own (voice.rs), and down
     // leaves what its profiles do not name: it would stay and hold the
     // network.
+    let _one_at_a_time = STACK_START
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut profiles = PROVIDER_PROFILES.to_vec();
     profiles.push("voice");
     profiles.push("voice-card");
@@ -825,6 +845,9 @@ fn stack_update_with_manager(
     events: &Events,
     manager: &profiles::ProfileManager,
 ) -> Result<Option<String>, String> {
+    let _one_at_a_time = STACK_START
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let file = compose_file()?;
     let transport_changed = bootstrap::prepare_transport_secrets(&file)?;
     report_step(events, "Pulling images…");

@@ -193,7 +193,7 @@ export function BackupSection(props: React.ComponentProps<typeof BackupSectionOn
 }
 
 // A server's backups (SERVER_COMPLETE_PLAN.md, S1): kept on the server, made
-// each night and on request, the last seven kept.
+// each night and on request, only the newest kept.
 function ServerBackupSection({ running }: { running: boolean }) {
   const [kept, setKept] = useState<ServerBackup[] | null>(null);
   const [busy, setBusy] = useState<"creating" | "restoring" | null>(null);
@@ -244,7 +244,7 @@ function ServerBackupSection({ running }: { running: boolean }) {
     <section className="set__section">
       <h3 className="set__heading">Backups on this server</h3>
       <p className="muted set__note">
-        The server backs itself up each night while no agent is working, and keeps the last seven:
+        The server backs itself up each night while no agent is working, and keeps the newest one:
         projects, chats, agents&apos; history and deployed apps&apos; data. They are kept on the
         server, so they do not survive losing it. Agent sign-ins are not included.
       </p>

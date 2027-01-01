@@ -1,5 +1,5 @@
 //! A server's own backups (SERVER_COMPLETE_PLAN.md, S1): kept in its data
-//! directory, made each night and on request, the last few kept. They use
+//! directory, made each night and on request, only the newest kept. They use
 //! the same code and format as the app's, so either restores the other's.
 //! Kept on the server, they do not survive losing it; the user is told so.
 
@@ -18,12 +18,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DIR: &str = "backups";
 const PREFIX: &str = "backup-";
-/// A week of nights.
-const KEEP: usize = 7;
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often the nightly backup checks whether one is due, and whether the
 /// agents are quiet enough: a backup stops the stack for a while.
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
+/// How long a nightly backup that failed waits before the next try: each
+/// try stops the stack, and what failed it is seldom gone in minutes.
+const RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 pub const PROGRESS_EVENT: &str = "backup_progress";
 /// The host's own files a backup carries: what is published and deployed.
 /// Device keys stay out: a backup is no way into a server. authentik's
@@ -83,6 +84,12 @@ impl ServerBackups {
         self.underway.lock().ok().and_then(|underway| *underway)
     }
 
+    /// Held while no backup or restore runs, and keeps one from starting:
+    /// for whoever starts the stack. `None` while one runs.
+    pub(crate) fn quiet(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        self.running.try_lock().ok()
+    }
+
     fn mark(&self, what: Option<&'static str>) {
         if let Ok(mut underway) = self.underway.lock() {
             *underway = what;
@@ -116,17 +123,23 @@ impl ServerBackups {
         Ok(kept)
     }
 
-    /// Makes a backup now, and keeps only the newest few.
+    /// Makes a backup now, and then removes the one before it. One backup
+    /// is kept, and the old one goes only once the new one is whole, so a
+    /// backup that fails costs nothing.
     pub fn create(&self, stack: &Stack) -> Result<BackupResult, String> {
         let _held = self.running.lock().map_err(|_| "a backup is unavailable")?;
         fs::create_dir_all(&self.dir).map_err(|e| format!("create {}: {e}", self.dir.display()))?;
-        let destination = self.dir.join(format!("{PREFIX}{}", now()));
+        let name = format!("{PREFIX}{}", now());
+        let destination = self.dir.join(&name);
         self.mark(Some("backup"));
         let result = self.with_context(stack, |ctx| backup::create(ctx, &destination));
         self.mark(None);
-        let result = result?;
-        self.prune();
-        Ok(result)
+        // Whether it was made, not how the call ended: a backup is whole
+        // and kept even when the stack did not start again after it.
+        if destination.join("manifest.json").is_file() {
+            self.keep_only(&name);
+        }
+        result
     }
 
     /// Restores one of the backups kept.
@@ -168,36 +181,69 @@ impl ServerBackups {
         })
     }
 
-    fn prune(&self) {
-        let Ok(kept) = self.list() else {
+    /// Removes every backup but `name`, the one just made.
+    fn keep_only(&self, name: &str) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
             return;
         };
-        for old in kept.iter().skip(KEEP) {
-            let _ = fs::remove_dir_all(self.dir.join(&old.name));
+        for entry in entries.flatten() {
+            let other = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|other| other.starts_with(PREFIX) && other != name);
+            if other {
+                let _ = fs::remove_dir_all(entry.path());
+            }
         }
     }
 
     /// Makes a backup each night while the agents are quiet, for as long as
-    /// the host runs.
-    pub fn keep_nightly(self, make: impl Fn(&ServerBackups) + Send + 'static) {
-        thread::spawn(move || loop {
-            thread::sleep(CHECK_EVERY);
-            let due = self
-                .list()
-                .ok()
-                .and_then(|kept| kept.first().map(|newest| newest.created_at_unix_seconds))
-                .is_none_or(|newest| now().saturating_sub(newest) >= EVERY.as_secs());
-            if !due || agents_working() {
-                continue;
+    /// the host runs. `make` says how it went: one that failed is not tried
+    /// again for a day.
+    pub fn keep_nightly(
+        self,
+        make: impl Fn(&ServerBackups) -> Result<(), String> + Send + 'static,
+    ) {
+        thread::spawn(move || {
+            // What a host that was killed mid-backup left behind.
+            if let Ok(_held) = self.running.lock() {
+                backup::sweep_leftovers(&self.dir);
             }
-            // A backup on a full disk could fill it: tidying up comes first.
-            if crate::cleanup::disk_low(&self.data_dir) {
-                eprintln!("[backups] skipped tonight's backup: the disk is low");
-                continue;
+            let mut failed_at = None;
+            loop {
+                thread::sleep(CHECK_EVERY);
+                let newest = self
+                    .list()
+                    .ok()
+                    .and_then(|kept| kept.first().map(|newest| newest.created_at_unix_seconds));
+                if !due(newest, failed_at, now()) || agents_working() {
+                    continue;
+                }
+                // A backup on a full disk could fill it: tidying up comes first.
+                if crate::cleanup::disk_low(&self.data_dir) {
+                    eprintln!("[backups] skipped tonight's backup: the disk is low");
+                    continue;
+                }
+                failed_at = match make(&self) {
+                    Ok(()) => None,
+                    Err(error) => {
+                        eprintln!(
+                            "[backups] no backup tonight, and none is tried until tomorrow: {error}"
+                        );
+                        Some(now())
+                    }
+                };
             }
-            make(&self);
         });
     }
+}
+
+/// Whether the nightly backup should be made: the newest is a day old or
+/// there is none, and the last try, if it failed, was a day ago.
+fn due(newest: Option<u64>, failed_at: Option<u64>, now: u64) -> bool {
+    let older_than = |at: u64, age: Duration| now.saturating_sub(at) >= age.as_secs();
+    newest.is_none_or(|newest| older_than(newest, EVERY))
+        && failed_at.is_none_or(|failed_at| older_than(failed_at, RETRY_AFTER))
 }
 
 /// Whether any work order is running: a backup stops the stack, which would
@@ -258,19 +304,38 @@ mod tests {
     }
 
     #[test]
-    fn backups_list_newest_first_and_only_the_newest_are_kept() {
+    fn backups_list_newest_first_and_only_the_one_just_made_is_kept() {
         let data = tempfile::tempdir().unwrap();
-        for at in 1..=(KEEP as u64 + 2) {
+        for at in 1..=3 {
             fake_backup(data.path(), &format!("{PREFIX}{at}"), at);
         }
         fs::create_dir_all(data.path().join(DIR).join("not-a-backup")).unwrap();
         let backups = ServerBackups::new(data.path());
         let kept = backups.list().unwrap();
-        assert_eq!(kept.len(), KEEP + 2);
-        assert_eq!(kept[0].created_at_unix_seconds, KEEP as u64 + 2);
-        backups.prune();
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept[0].created_at_unix_seconds, 3);
+        // Kept by name, so a clock set back cannot cost the new backup.
+        backups.keep_only(&format!("{PREFIX}2"));
         let kept = backups.list().unwrap();
-        assert_eq!(kept.len(), KEEP);
-        assert_eq!(kept.last().unwrap().created_at_unix_seconds, 3);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, format!("{PREFIX}2"));
+        assert!(data.path().join(DIR).join("not-a-backup").is_dir());
+    }
+
+    #[test]
+    fn a_nightly_backup_is_due_a_day_after_the_last_and_a_day_after_a_failure() {
+        const DAY: u64 = 24 * 60 * 60;
+        let now = 10 * DAY;
+        // None yet, or the newest is a day old.
+        assert!(due(None, None, now));
+        assert!(due(Some(now - DAY), None, now));
+        assert!(!due(Some(now - DAY + 1), None, now));
+        // A try that failed waits a day, however old the newest backup is:
+        // every try stops the stack.
+        assert!(!due(None, Some(now - 15 * 60), now));
+        assert!(!due(Some(now - 5 * DAY), Some(now - DAY + 1), now));
+        assert!(due(Some(now - 5 * DAY), Some(now - DAY), now));
+        // A clock set back never makes one due early.
+        assert!(!due(Some(now + DAY), None, now));
     }
 }
