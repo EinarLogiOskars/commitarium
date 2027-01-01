@@ -2989,20 +2989,23 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   is applied at once: the named card becomes `dismissed` with
   `withdrawn: true` and the reason as its `result`, and `on_users_no` when
   the action said `user_said_no`, which keeps the card's work from being
-  offered again. It reaches the cards of the chat the turn runs in and of
+  offered again (`user_said_no` counts only in a turn the user's own
+  message started). It reaches the cards of the chat the turn runs in and of
   the other chats that chat acts in: a project's chat the project's other
   chats, a workspace's chat its own and its projects' chats, the
   assistant's own chat every chat; a loose top-level chat only itself. The
   card is changed under its own chat's lock, so approving or dismissing it
   afterwards answers `409`. Only a card that waits for the user goes: one
-  already settled, queued, or being applied is refused, and the assistant
-  hears why. Each turn tells the assistant every card that still waits in
+  already settled, queued, being applied, or being approved by the user
+  this moment is refused, and the assistant hears why. Each turn tells the assistant every card that still waits in
   its chat, however old, and those of the other chats it reaches, with
   their IDs. The coordinator settles one kind of card by itself: a waiting
-  `create_work_order` whose `vision_item_id` already has a work order by
-  another route (the plan links one, or another card of the project made
-  one) becomes `applied` with `settled: true`; nothing is matched by title
-  or expired by age. `write_vision` has the vision written, or
+  `create_work_order` whose `vision_item_id` already has an unfinished work
+  order by another route (the plan links one, or another card of the
+  project made one) becomes `applied` with `settled: true`. A merged or
+  closed work order leaves its item free for a follow-up, a card left for
+  the user is theirs to decide, and nothing is matched by title or expired
+  by age. `write_vision` has the vision written, or
   the one there is rewritten, on the assistant's agent from `description`;
   `set_up_stack` detects the stack of the code, or sets the project up on the
   stack its vision recommends (`409 stack_unknown` without either).

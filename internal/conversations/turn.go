@@ -1108,6 +1108,11 @@ func (service *Service) admit(ctx context.Context, stored *record, proposed feat
 	id, messageID string, now time.Time) string {
 	userTurn := stored.LastTurn != nil && stored.LastTurn.Role == "user"
 	if proposed.Type == featureartifact.AssistantWithdrawCard {
+		if !userTurn {
+			// Only the user's own message can carry their no: a turn an
+			// event woke reads what others wrote.
+			proposed.UserSaidNo = false
+		}
 		return service.withdrawCard(ctx, stored, proposed, now)
 	}
 	if proposed.Type == featureartifact.AssistantUpdatePlan && !writesPlans(*stored) {

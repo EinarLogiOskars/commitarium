@@ -38,6 +38,8 @@ type ConversationService interface {
 	Action(ctx context.Context, scope, actionID string) (conversations.Action, error)
 	Resolve(ctx context.Context, scope, actionID string, status conversations.ActionStatus, result string, created conversations.Created) (conversations.Conversation, error)
 	Settle(ctx context.Context, scope, actionID, result string) (conversations.Conversation, error)
+	// BeginApproval marks a card as being approved until done is called.
+	BeginApproval(ctx context.Context, scope, actionID string) (done func(), err error)
 	StartGoal(ctx context.Context, scope string, level int) (conversations.Conversation, error)
 	StopGoal(ctx context.Context, scope string) (conversations.Conversation, error)
 	ActiveGoals(ctx context.Context) (map[string]conversations.Goal, error)
@@ -410,6 +412,15 @@ func (api *API) approveConversationActionHandler(w http.ResponseWriter, r *http.
 	if !decodeSingleJSON(w, r, &body) {
 		return
 	}
+	// From here to its end the card is this approval's: Mayka's withdrawal
+	// and the watcher's settling leave it be, so what it makes is never
+	// answered with "no longer waiting".
+	done, err := api.conversations.BeginApproval(r.Context(), scope, actionID)
+	if err != nil {
+		writeConversationError(w, err)
+		return
+	}
+	defer done()
 	action, err := api.conversations.Action(r.Context(), scope, actionID)
 	if err != nil {
 		writeConversationError(w, err)
