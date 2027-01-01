@@ -16,7 +16,7 @@ const (
 )
 
 type runtimePruner interface {
-	PruneRuntimes(ctx context.Context) ([]toolchain.PrunedRuntime, error)
+	PruneRuntimes(ctx context.Context, recordPath string) ([]toolchain.PrunedRuntime, error)
 }
 
 type leftWorkspaceRemover interface {
@@ -25,10 +25,12 @@ type leftWorkspaceRemover interface {
 
 // tidy is one housekeeping pass of the coordinator: it removes the runtime
 // versions no project asks for any more, and the working directories of
-// chat sessions no chat is in. Both only ever grew. chats is nil when the
+// chat sessions no chat is in. Both only ever grew. runtimeRecord is where
+// the pass keeps when it first saw each runtime unused: beside the
+// coordinator's database, where no agent can write. chats is nil when the
 // assistant is not set up.
-func tidy(ctx context.Context, runtimes runtimePruner, chats leftWorkspaceRemover) {
-	pruned, err := runtimes.PruneRuntimes(ctx)
+func tidy(ctx context.Context, runtimes runtimePruner, runtimeRecord string, chats leftWorkspaceRemover) {
+	pruned, err := runtimes.PruneRuntimes(ctx, runtimeRecord)
 	if err != nil {
 		log.Printf("tidy the runtimes: %v", err)
 	}

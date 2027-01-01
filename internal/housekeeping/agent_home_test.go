@@ -88,16 +88,45 @@ func TestACacheThatOnlyWorksCompleteGoesWholeOrStays(t *testing.T) {
 	usedOld := put(t, home, ".cache/node-gyp/24.21.0/include/node/old.h", 60, 60)
 	usedRead := put(t, home, ".cache/node-gyp/24.21.0/include/node/node.h", 60, 2)
 	unused := put(t, home, ".cache/node-gyp/22.1.0/include/node/node.h", 60, 60)
-	// A cache of a tool nobody listed is treated the same.
-	otherUsed := put(t, home, ".cache/ms-playwright/chromium-1/chrome", 90, 1)
-	otherOld := put(t, home, ".cache/ms-playwright/chromium-0/chrome", 90, 90)
-	loose := put(t, home, ".cache/loose-file", 90, 90)
 	ageDirectories(t, home)
 
 	TrimCaches(t.Context(), home, now)
 
-	expect(t, []string{usedOld, usedRead, otherUsed},
-		[]string{filepath.Join(home, ".cache/node-gyp/22.1.0"), unused, filepath.Join(home, ".cache/ms-playwright/chromium-0"), otherOld, loose})
+	expect(t, []string{usedOld, usedRead}, []string{filepath.Join(home, ".cache/node-gyp/22.1.0"), unused})
+}
+
+// Only caches known to fetch what is missing are trimmed. What a project's
+// install step put under .cache stays for the work order that comes back
+// to it, however long it was paused.
+func TestWhatAProjectInstalledUnderCacheStays(t *testing.T) {
+	home := t.TempDir()
+	kept := []string{
+		put(t, home, ".cache/ms-playwright/chromium-1/chrome", 90, 90),
+		put(t, home, ".cache/puppeteer/chrome/linux-1/chrome", 90, 90),
+		put(t, home, ".cache/Cypress/13.0.0/Cypress/Cypress", 90, 90),
+		put(t, home, ".cache/pypoetry/virtualenvs/app-py3.14/bin/python", 90, 90),
+		put(t, home, ".cache/some-tool/entry/file", 90, 90),
+		put(t, home, ".cache/loose-file", 90, 90),
+	}
+	ageDirectories(t, home)
+
+	if removed := TrimCaches(t.Context(), home, now); removed != (Removed{}) {
+		t.Errorf("removed = %+v", removed)
+	}
+	expect(t, kept, nil)
+}
+
+// Go makes its cache's directories when a command starts and writes into
+// them until it ends: old files go, the directories stay.
+func TestGoBuildCacheKeepsItsDirectories(t *testing.T) {
+	home := t.TempDir()
+	old := put(t, home, ".cache/go-build/aa/old-a", 40, 40)
+	used := put(t, home, ".cache/go-build/bb/used-a", 40, 1)
+	ageDirectories(t, home)
+
+	TrimCaches(t.Context(), home, now)
+
+	expect(t, []string{used, filepath.Dir(old), filepath.Dir(used)}, []string{old})
 }
 
 func TestNothingOutsideTheCachesIsTouched(t *testing.T) {
@@ -151,32 +180,42 @@ func TestAClaudeConversationGoesThirtyDaysAfterItsLastLine(t *testing.T) {
 	unknown := put(t, home, directory+"something-else.json", 300, 300)
 	// A working directory whose every conversation is old goes with them.
 	lone := put(t, home, "projects/-workspaces-wsp-two/"+oldConversation+".jsonl", 31, 31)
-	todo := put(t, home, "todos/"+oldConversation+".json", 31, 31)
+	log := put(t, home, "debug/"+oldConversation+".txt", 31, 31)
 	snapshot := put(t, home, "shell-snapshots/recent.sh", 29, 29)
+	// Kept per conversation, and not to be told from a live one's by age.
+	perConversation := []string{
+		put(t, home, "todos/"+liveConversation+"-agent.json", 45, 45),
+		put(t, home, "file-history/"+liveConversation+"/file@v1", 45, 45),
+		put(t, home, "session-env/"+liveConversation+"/env", 45, 45),
+		put(t, home, "paste-cache/paste.txt", 45, 45),
+	}
 	ageDirectories(t, home)
 
 	removed := TrimRecords(t.Context(), home, now)
 
-	expect(t, []string{live, liveResult, memory, unknown, snapshot},
-		[]string{old, oldResult, filepath.Join(home, directory, oldConversation), lone, filepath.Dir(lone), todo})
+	expect(t, append([]string{live, liveResult, memory, unknown, snapshot}, perConversation...),
+		[]string{old, oldResult, filepath.Join(home, directory, oldConversation), lone, filepath.Dir(lone), log})
 	if removed.Bytes != 20 {
 		t.Errorf("removed = %+v", removed)
 	}
 }
 
-func TestACodexConversationGoesThirtyDaysAfterItsLastLine(t *testing.T) {
+func TestCodexRecordsAreLeftAlone(t *testing.T) {
 	home := t.TempDir()
-	old := put(t, home, "sessions/2026/11/02/rollout-old.jsonl", 60, 60)
-	live := put(t, home, "sessions/2026/12/30/rollout-live.jsonl", 2, 2)
-	// Codex's own databases are open while it runs and are left alone.
-	logs := put(t, home, "logs_2.sqlite", 90, 90)
-	history := put(t, home, "thread_history_1.sqlite", 90, 90)
-	config := put(t, home, "config.toml", 300, 300)
+	kept := []string{
+		put(t, home, "sessions/2026/01/02/rollout-old.jsonl", 300, 300),
+		put(t, home, "archived_sessions/rollout-older.jsonl", 300, 300),
+		put(t, home, "log/codex-tui.log", 300, 300),
+		put(t, home, "logs_2.sqlite", 300, 300),
+		put(t, home, "thread_history_1.sqlite", 300, 300),
+		put(t, home, "config.toml", 300, 300),
+	}
 	ageDirectories(t, home)
 
-	TrimRecords(t.Context(), home, now)
-
-	expect(t, []string{live, logs, history, config}, []string{old, filepath.Dir(old)})
+	if removed := TrimRecords(t.Context(), home, now); removed != (Removed{}) {
+		t.Errorf("removed = %+v", removed)
+	}
+	expect(t, kept, nil)
 }
 
 func TestAHomeWithNothingToTrimIsFine(t *testing.T) {

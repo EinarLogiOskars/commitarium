@@ -14,36 +14,39 @@ const (
 	// package an agent installs again is back in the cache within minutes,
 	// so two weeks only drops what no current work asks for.
 	cacheKeep = 14 * 24 * time.Hour
-	// recordKeep is how long an agent's own record of a conversation stays
+	// recordKeep is how long Claude Code's record of a conversation stays
 	// after it was last written. The worker cannot tell which conversations
 	// the coordinator may still resume, so this goes by age alone: thirty
-	// days, which is also when Claude Code drops its own. Work resumed after
-	// that starts a fresh conversation from the goal, plan and history the
-	// coordinator keeps (remote_lead.go, resumeLaunchUnavailable).
+	// days, which is when Claude Code drops its own records by default, so
+	// a conversation that old is one the coordinator could already not
+	// count on.
 	recordKeep = 30 * 24 * time.Hour
 )
 
-// fileCaches are caches, relative to an agent's home, that fetch a missing
-// file again: each file goes on its own.
+// A cache is only trimmed when it is known to fetch what is missing again,
+// by itself, the next time it is asked. Whatever else sits under .cache is
+// left alone: some of it is installed by a project's own install step
+// (browsers for tests, virtual environments) and would not come back for a
+// work order that was paused meanwhile.
+
+// fileCaches are such caches, relative to an agent's home, that fetch one
+// missing file again: each file goes on its own.
 var fileCaches = []string{
 	".npm/_cacache",
 	".npm/_logs",
 	".cache/pip",
-	".cache/go-build",
 }
 
-// wholeCaches are caches whose entries only work complete, such as one Node
-// version's headers: an entry goes whole once nothing in it was used.
+// goBuildCache goes file by file as well, but keeps its directories: Go
+// makes all of them when a command starts and writes into them throughout.
+const goBuildCache = ".cache/go-build"
+
+// wholeCaches are such caches whose entries only work complete, one Node
+// version's headers or one package npx ran: an entry goes whole once
+// nothing in it was used, and is fetched whole when next asked for.
 var wholeCaches = []string{
 	".npm/_npx",
 	".cache/node-gyp",
-}
-
-// recordDirectories hold an agent CLI's own records by conversation, one
-// file each or a few: Claude Code's first, then Codex's.
-var recordDirectories = []string{
-	"todos", "shell-snapshots", "file-history", "debug", "session-env", "paste-cache",
-	"sessions", "archived_sessions", "log",
 }
 
 // TrimCaches removes the package caches in an agent's home that nothing
@@ -54,48 +57,33 @@ var recordDirectories = []string{
 func TrimCaches(ctx context.Context, home string, now time.Time) Removed {
 	var removed Removed
 	cutoff := now.Add(-cacheKeep)
-	known := make(map[string]bool, len(fileCaches)+len(wholeCaches))
 	for _, cache := range fileCaches {
-		known[cache] = true
-		removed.add(trimFiles(ctx, filepath.Join(home, filepath.FromSlash(cache)), cutoff, true))
+		removed.add(trimFiles(ctx, filepath.Join(home, filepath.FromSlash(cache)), cutoff, true, true))
 	}
+	removed.add(trimFiles(ctx, filepath.Join(home, filepath.FromSlash(goBuildCache)), cutoff, true, false))
 	for _, cache := range wholeCaches {
-		known[cache] = true
 		removed.add(trimWholes(ctx, filepath.Join(home, filepath.FromSlash(cache)), cutoff, true))
-	}
-	// Whatever else a tool keeps under .cache is a cache by the name of the
-	// directory; its entries go whole, the safe way for a layout not known.
-	shared := filepath.Join(home, ".cache")
-	if !ordinaryDirectory(shared) {
-		return removed
-	}
-	entries, err := os.ReadDir(shared)
-	if err != nil {
-		return removed
-	}
-	for _, entry := range entries {
-		if known[".cache/"+entry.Name()] {
-			continue
-		}
-		path := filepath.Join(shared, entry.Name())
-		if entry.IsDir() {
-			removed.add(trimWholes(ctx, path, cutoff, true))
-		} else if entry.Type().IsRegular() && !usedSince(path, cutoff, true) {
-			removed.add(removeWhole(path))
-		}
 	}
 	return removed
 }
 
-// TrimRecords removes the conversation records and logs an agent CLI wrote
-// in its home and has not touched for thirty days. Its sign-in, settings
-// and memory are never looked at.
+// claudeLogs hold what Claude Code writes beside a conversation and never
+// reads back into one: its debug logs and the shell snapshot each run makes.
+var claudeLogs = []string{"debug", "shell-snapshots"}
+
+// TrimRecords removes Claude Code's records of conversations it has not
+// written to for thirty days, and its logs of that age. Its sign-in,
+// settings and memory are never looked at, nor is what it keeps per
+// conversation elsewhere (todos, file history, session environment), which
+// cannot be told from a live conversation's by age. Codex's records are
+// left alone altogether: what it does when asked to resume a conversation
+// whose file is gone has not been tried.
 func TrimRecords(ctx context.Context, home string, now time.Time) Removed {
 	var removed Removed
 	cutoff := now.Add(-recordKeep)
 	removed.add(trimClaudeConversations(ctx, filepath.Join(home, "projects"), cutoff))
-	for _, directory := range recordDirectories {
-		removed.add(trimFiles(ctx, filepath.Join(home, directory), cutoff, false))
+	for _, directory := range claudeLogs {
+		removed.add(trimFiles(ctx, filepath.Join(home, directory), cutoff, false, true))
 	}
 	return removed
 }

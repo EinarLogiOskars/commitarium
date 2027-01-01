@@ -868,7 +868,8 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		if assistantWatcher != nil {
 			chats = assistantWatcher.Service
 		}
-		tidy(ctx, toolchainService, chats)
+		record := filepath.Join(filepath.Dir(coordinatorConfig.databasePath), "unused-runtimes.json")
+		tidy(ctx, toolchainService, record, chats)
 	})
 
 	// A linked repository on GitHub or another git host, which the user

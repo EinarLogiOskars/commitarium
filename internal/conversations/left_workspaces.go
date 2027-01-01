@@ -9,9 +9,12 @@ import (
 	"time"
 )
 
-// leftWorkspaceKeep is how long a working directory no chat names stays. A
-// new provider session's directory is made a moment before its chat is
-// written, and must not be taken for one that was left.
+// leftWorkspaceKeep is how old a working directory no chat names must be to
+// go, by when the directory itself last changed (an entry added or removed
+// at its top; work deeper inside does not count). That is enough for what
+// it guards: a new provider session's directory is made a moment before its
+// chat is written, and must not be taken for one that was left. It is not a
+// promise that a left directory waits a day.
 const leftWorkspaceKeep = 24 * time.Hour
 
 // sessionWorkspace matches the working directories conversationID names.
@@ -25,8 +28,8 @@ var sessionWorkspace = regexp.MustCompile(`^asc_[0-9a-f]{24}$`)
 // would otherwise stay for good, one more for every thirty turns.
 //
 // A directory is only removed when every chat could be read, none of them
-// is in the session it belongs to or about to enter the next, and nothing
-// made or changed it for a day. The chats themselves are never touched.
+// is in the session it belongs to or about to enter the next, and it was
+// not made within the last day. The chats themselves are never touched.
 func (service *Service) RemoveLeftWorkspaces(ctx context.Context) error {
 	entries, err := os.ReadDir(service.config.WorkspaceRoot)
 	if err != nil {

@@ -14,6 +14,8 @@ type runtimeStore struct {
 	root    string
 	manager *Manager
 	now     time.Time
+	// record is the coordinator's own, outside the store agents can write.
+	record string
 }
 
 func newRuntimeStore(t *testing.T) *runtimeStore {
@@ -23,7 +25,10 @@ func newRuntimeStore(t *testing.T) *runtimeStore {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &runtimeStore{t: t, root: root, manager: manager, now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)}
+	store := &runtimeStore{
+		t: t, root: root, manager: manager, now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC),
+		record: filepath.Join(t.TempDir(), "unused-runtimes.json"),
+	}
 	manager.now = func() time.Time { return store.now }
 	return store
 }
@@ -60,7 +65,7 @@ func (store *runtimeStore) link(tool, name, target string) string {
 func (store *runtimeStore) prune(days int) []string {
 	store.t.Helper()
 	store.now = store.now.Add(time.Duration(days) * 24 * time.Hour)
-	pruned, err := store.manager.PruneRuntimes(store.t.Context())
+	pruned, err := store.manager.PruneRuntimes(store.t.Context(), store.record)
 	if err != nil {
 		store.t.Fatal(err)
 	}
@@ -192,7 +197,7 @@ func TestNothingIsPrunedOnAPartialPicture(t *testing.T) {
 			t.Fatal(err)
 		}
 		store.now = store.now.Add(30 * 24 * time.Hour)
-		if pruned, err := store.manager.PruneRuntimes(t.Context()); err == nil || len(pruned) != 0 || !present(kept) {
+		if pruned, err := store.manager.PruneRuntimes(t.Context(), store.record); err == nil || len(pruned) != 0 || !present(kept) {
 			t.Fatalf("pruned %v, err %v", pruned, err)
 		}
 	})
@@ -208,8 +213,157 @@ func TestNothingIsPrunedOnAPartialPicture(t *testing.T) {
 			t.Fatalf("pruned %v during an installation", pruned)
 		}
 		release()
-		if pruned := store.prune(0); !slices.Equal(pruned, []string{"node@22.1.0"}) {
-			t.Fatalf("pruned %v once the installation ended", pruned)
+		if pruned := store.prune(0); len(pruned) != 0 {
+			t.Fatalf("pruned %v straight after the installation", pruned)
+		}
+		if pruned := store.prune(7); !slices.Equal(pruned, []string{"node@22.1.0"}) {
+			t.Fatalf("pruned %v a week after the installation ended", pruned)
 		}
 	})
+}
+
+// Two projects ask for versions by name: one has mise's link, one has not.
+// The link answers only for the name it is.
+func TestALinkAnswersOnlyForTheVersionItNames(t *testing.T) {
+	store := newRuntimeStore(t)
+	store.wants("prj_one", map[string]string{"node": "24"})
+	store.wants("prj_two", map[string]string{"node": "lts"})
+	store.install("node", "24.11.0")
+	store.link("node", "24", "./24.11.0")
+	used := store.install("node", "22.1.0")
+	store.prune(0)
+	if pruned := store.prune(30); len(pruned) != 0 || !present(used) {
+		t.Fatalf("pruned %v, which a project may be using under a name", pruned)
+	}
+}
+
+// Agents can write the whole store. Whatever they put where a directory
+// should be, nothing outside the store is removed.
+func TestALinkInTheStoreLeadsThePassNowhere(t *testing.T) {
+	outside := func(t *testing.T) (string, string) {
+		t.Helper()
+		directory := t.TempDir()
+		victim := filepath.Join(directory, "coordinator-data")
+		if err := os.MkdirAll(filepath.Join(victim, "bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return directory, victim
+	}
+	check := func(t *testing.T, store *runtimeStore, victim string) {
+		t.Helper()
+		store.now = store.now.Add(30 * 24 * time.Hour)
+		pruned, _ := store.manager.PruneRuntimes(t.Context(), store.record)
+		store.now = store.now.Add(30 * 24 * time.Hour)
+		again, _ := store.manager.PruneRuntimes(t.Context(), store.record)
+		if len(pruned)+len(again) != 0 || !present(victim) || !present(filepath.Join(victim, "bin")) {
+			t.Fatalf("pruned %v then %v; outside directory kept: %t", pruned, again, present(victim))
+		}
+	}
+	replace := func(t *testing.T, path, target string) {
+		t.Helper()
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("the version", func(t *testing.T) {
+		store := newRuntimeStore(t)
+		_, victim := outside(t)
+		replace(t, filepath.Join(store.root, "data", "installs", "node", "20.9.0"), victim)
+		check(t, store, victim)
+	})
+	t.Run("the tool", func(t *testing.T) {
+		store := newRuntimeStore(t)
+		directory, victim := outside(t)
+		replace(t, filepath.Join(store.root, "data", "installs", "node"), directory)
+		check(t, store, victim)
+	})
+	t.Run("the installs", func(t *testing.T) {
+		store := newRuntimeStore(t)
+		directory, victim := outside(t)
+		if err := os.Rename(victim, filepath.Join(directory, "node")); err != nil {
+			t.Fatal(err)
+		}
+		victim = filepath.Join(directory, "node")
+		if err := os.MkdirAll(filepath.Join(victim, "20.9.0", "bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		replace(t, filepath.Join(store.root, "data", "installs"), directory)
+		check(t, store, filepath.Join(victim, "20.9.0"))
+	})
+	t.Run("the data", func(t *testing.T) {
+		store := newRuntimeStore(t)
+		directory, _ := outside(t)
+		victim := filepath.Join(directory, "installs", "node", "20.9.0")
+		if err := os.MkdirAll(filepath.Join(victim, "bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		replace(t, filepath.Join(store.root, "data"), directory)
+		check(t, store, victim)
+	})
+	t.Run("what mise cached for a version", func(t *testing.T) {
+		store := newRuntimeStore(t)
+		directory, victim := outside(t)
+		store.install("node", "20.9.0")
+		replace(t, filepath.Join(store.root, "cache", "node"), directory)
+		if err := os.Rename(victim, filepath.Join(directory, "20.9.0")); err != nil {
+			t.Fatal(err)
+		}
+		victim = filepath.Join(directory, "20.9.0")
+		store.prune(0)
+		if pruned := store.prune(8); !slices.Equal(pruned, []string{"node@20.9.0"}) || !present(victim) {
+			t.Fatalf("pruned %v; outside directory kept: %t", pruned, present(victim))
+		}
+	})
+	t.Run("a project", func(t *testing.T) {
+		store := newRuntimeStore(t)
+		directory, _ := outside(t)
+		kept := store.install("node", "20.9.0")
+		replace(t, filepath.Join(store.root, "projects", "prj_one"), directory)
+		store.now = store.now.Add(30 * 24 * time.Hour)
+		if pruned, err := store.manager.PruneRuntimes(t.Context(), store.record); err == nil || len(pruned) != 0 || !present(kept) {
+			t.Fatalf("pruned %v, err %v", pruned, err)
+		}
+	})
+}
+
+// A record of unused runtimes written into the store is not the pass's own
+// and cannot cut the week short.
+func TestARecordInTheStoreIsNotBelieved(t *testing.T) {
+	store := newRuntimeStore(t)
+	kept := store.install("node", "20.9.0")
+	forged := []byte(`{"node/20.9.0":"2020-01-01T00:00:00Z"}` + "\n")
+	if err := os.WriteFile(filepath.Join(store.root, "unused-runtimes.json"), forged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pruned := store.prune(0); len(pruned) != 0 || !present(kept) {
+		t.Fatalf("pruned %v on a forged record", pruned)
+	}
+	if pruned := store.prune(6); len(pruned) != 0 || !present(kept) {
+		t.Fatalf("pruned %v within the week", pruned)
+	}
+}
+
+// A pass that could not finish does not know what was asked for meanwhile.
+func TestAPassThatCouldNotFinishStartsEveryWeekOver(t *testing.T) {
+	store := newRuntimeStore(t)
+	kept := store.install("node", "20.9.0")
+	store.prune(0)
+	release, err := HoldRuntimes(store.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.prune(6)
+	release()
+	if pruned := store.prune(6); len(pruned) != 0 || !present(kept) {
+		t.Fatalf("pruned %v on a week counted across a pass that did not run", pruned)
+	}
+	if pruned := store.prune(7); !slices.Equal(pruned, []string{"node@20.9.0"}) {
+		t.Fatalf("pruned = %v", pruned)
+	}
 }

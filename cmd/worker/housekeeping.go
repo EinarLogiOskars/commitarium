@@ -26,8 +26,8 @@ type endedTrimmer interface {
 }
 
 // tidy is one housekeeping pass of an agent's worker: it keeps the agent's
-// package caches, its CLI's old conversation records and the journal of
-// attempts that ended long ago from growing for as long as the agent is
+// package caches, Claude Code's old conversation records and the journal
+// of attempts that ended long ago from growing for as long as the agent is
 // used. It runs beside the agent's turns and removes nothing they use. home
 // is empty for a worker without an agent's home.
 func tidy(ctx context.Context, journal endedTrimmer, home string, now time.Time) {

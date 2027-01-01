@@ -1,12 +1,14 @@
 package toolchain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"syscall"
 	"time"
@@ -33,7 +35,17 @@ func HoldRuntimes(root string) (func(), error) {
 }
 
 func lockRuntimes(root string, how int) (func(), error) {
-	lock, err := os.OpenFile(filepath.Join(root, "runtimes.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	store, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("open the runtimes store: %w", err)
+	}
+	defer store.Close()
+	return lockStore(store, how)
+}
+
+// lockStore opens the lock inside the store and nowhere a link leads.
+func lockStore(store *os.Root, how int) (func(), error) {
+	lock, err := store.OpenFile("runtimes.lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open the runtimes lock: %w", err)
 	}
@@ -59,18 +71,39 @@ func lockRuntimes(root string, how int) (func(), error) {
 // a configuration it has not loaded for a while, and would take the runtime
 // from under a deployed app whose project saw no work lately.
 //
+// Agents can write anywhere in the store, and this runs where the
+// coordinator's own data is, so nothing in the store is trusted to be what
+// it looks like. Every path is opened inside the store (os.Root), which
+// refuses a link that leads out of it; every directory on the way to a
+// version must be a directory and not a link; and when each version was
+// first seen unused is recorded in recordPath, which is the coordinator's
+// own and no agent can write. The worst an agent can do is make a runtime
+// look unused, and that one is installed again by the next turn.
+//
 // The pass is careful rather than thorough. It does nothing while a runtime
-// is being installed, or when any project's configuration cannot be read.
-// It leaves a whole tool alone while a project asks for a version of it
-// that cannot be matched to an installed one, which is the case before a
+// is being installed, or when any project's configuration cannot be read,
+// and a pass that could not finish forgets the record, so every week starts
+// over. It leaves a whole tool alone while a project asks for a version of
+// it that cannot be matched to an installed one, which is the case before a
 // project's first installation. It only removes versions of the tools
-// projects can ask for, and a removed version is installed again by the
-// next turn of a project that asks for it.
-func (manager *Manager) PruneRuntimes(ctx context.Context) ([]PrunedRuntime, error) {
+// projects can ask for.
+func (manager *Manager) PruneRuntimes(ctx context.Context, recordPath string) (pruned []PrunedRuntime, err error) {
 	// Configurations the coordinator writes wait for the pass.
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	release, err := lockRuntimes(manager.root, syscall.LOCK_EX|syscall.LOCK_NB)
+	finished := false
+	defer func() {
+		if !finished {
+			// What was wanted meanwhile is unknown: every week starts over.
+			_ = os.Remove(recordPath)
+		}
+	}()
+	store, err := os.OpenRoot(manager.root)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open the runtimes store", ErrUnavailable)
+	}
+	defer store.Close()
+	release, err := lockStore(store, syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return nil, nil
 	}
@@ -79,57 +112,93 @@ func (manager *Manager) PruneRuntimes(ctx context.Context) ([]PrunedRuntime, err
 	}
 	defer release()
 
-	wanted, err := manager.wantedRuntimes()
+	wanted, err := wantedRuntimes(store)
 	if err != nil {
 		return nil, err
 	}
-	installs := filepath.Join(manager.root, "data", "installs")
 	now := manager.now()
-	statePath := filepath.Join(manager.root, "unused-runtimes.json")
-	since := readUnusedRuntimes(statePath)
+	since := readUnusedRuntimes(recordPath)
 	unused := make(map[string]time.Time)
-	var pruned []PrunedRuntime
-	for tool := range allowedTools {
-		if err := ctx.Err(); err != nil {
-			return pruned, err
-		}
-		installed := installedVersions(filepath.Join(installs, tool))
-		for _, version := range unwantedVersions(installed, wanted[tool], linkedVersions(filepath.Join(installs, tool), wanted[tool])) {
-			key := tool + "/" + version
-			first, seen := since[key]
-			if !seen || first.After(now) {
-				first = now
+	if ordinaryDirectory(store, "data") && ordinaryDirectory(store, installsDirectory) {
+		for tool := range allowedTools {
+			if err := ctx.Err(); err != nil {
+				return pruned, err
 			}
-			if now.Sub(first) < unusedRuntimeKeep {
-				unused[key] = first
+			directory := path.Join(installsDirectory, tool)
+			if !ordinaryDirectory(store, directory) {
 				continue
 			}
-			if err := manager.removeRuntime(tool, version); err != nil {
-				// Tried again on the next pass.
-				unused[key] = first
-				continue
+			installed, links := installedVersions(store, directory)
+			for _, version := range unwantedVersions(installed, links, wanted[tool]) {
+				key := tool + "/" + version
+				first, seen := since[key]
+				if !seen || first.After(now) {
+					first = now
+				}
+				if now.Sub(first) < unusedRuntimeKeep {
+					unused[key] = first
+					continue
+				}
+				if err := removeRuntime(store, tool, version, links); err != nil {
+					// Tried again on the next pass.
+					unused[key] = first
+					continue
+				}
+				pruned = append(pruned, PrunedRuntime{Tool: tool, Version: version})
 			}
-			pruned = append(pruned, PrunedRuntime{Tool: tool, Version: version})
 		}
 	}
-	if err := writeUnusedRuntimes(statePath, unused); err != nil {
+	if err := writeUnusedRuntimes(recordPath, unused); err != nil {
 		return pruned, fmt.Errorf("%w: record the unused runtimes", ErrUnavailable)
 	}
+	finished = true
 	return pruned, nil
 }
 
+const installsDirectory = "data/installs"
+
+// ordinaryDirectory reports whether name, inside the store, is a directory
+// and not a link to one.
+func ordinaryDirectory(store *os.Root, name string) bool {
+	info, err := store.Lstat(name)
+	return err == nil && info.IsDir()
+}
+
+func listDirectory(store *os.Root, name string) ([]fs.DirEntry, error) {
+	directory, err := store.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	return directory.ReadDir(-1)
+}
+
 // wantedRuntimes is every version each tool is asked for, by any project.
-func (manager *Manager) wantedRuntimes() (map[string][]string, error) {
-	projects, err := os.ReadDir(filepath.Join(manager.root, "projects"))
+func wantedRuntimes(store *os.Root) (map[string][]string, error) {
+	if !ordinaryDirectory(store, "projects") {
+		return nil, fmt.Errorf("%w: list project toolchains", ErrUnavailable)
+	}
+	projects, err := listDirectory(store, "projects")
 	if err != nil {
 		return nil, fmt.Errorf("%w: list project toolchains", ErrUnavailable)
 	}
 	wanted := make(map[string][]string)
 	for _, entry := range projects {
 		if !entry.IsDir() {
+			// Not a project's directory; a link in its place is nobody's.
+			if entry.Type()&fs.ModeSymlink != 0 {
+				return nil, fmt.Errorf("%w: project toolchain %s is a link", ErrUnavailable, entry.Name())
+			}
 			continue
 		}
-		tools, err := ReadGeneratedConfig(filepath.Join(manager.root, "projects", entry.Name(), "mise.toml"))
+		contents, err := store.ReadFile(path.Join("projects", entry.Name(), "mise.toml"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: read the generated config of %s", ErrUnavailable, entry.Name())
+		}
+		tools, err := parseGeneratedConfig(bytes.NewReader(contents))
 		if err != nil {
 			return nil, fmt.Errorf("%w: read the generated config of %s", ErrUnavailable, entry.Name())
 		}
@@ -141,50 +210,48 @@ func (manager *Manager) wantedRuntimes() (map[string][]string, error) {
 }
 
 // installedVersions are the versions of a tool installed as directories of
-// their own. mise also keeps links there, from shorter forms of a version
-// to the installed one.
-func installedVersions(directory string) []string {
-	entries, err := os.ReadDir(directory)
+// their own, and mise's links beside them, each from a shorter form of a
+// version to the installed one it names. A link that leads anywhere but to
+// a version beside it is not among them.
+func installedVersions(store *os.Root, directory string) ([]string, map[string]string) {
+	entries, err := listDirectory(store, directory)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var versions []string
+	links := make(map[string]string)
 	for _, entry := range entries {
-		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+		switch {
+		case strings.HasPrefix(entry.Name(), "."):
+		case entry.IsDir():
 			versions = append(versions, entry.Name())
+		case entry.Type()&fs.ModeSymlink != 0:
+			target, err := store.Readlink(path.Join(directory, entry.Name()))
+			if err != nil {
+				continue
+			}
+			if target = strings.TrimPrefix(target, "./"); target != "" && !strings.ContainsAny(target, "/\\") && target != ".." {
+				links[entry.Name()] = target
+			}
 		}
 	}
-	return versions
-}
-
-// linkedVersions are the installed versions mise's own links lead to from
-// the versions asked for.
-func linkedVersions(directory string, wanted []string) map[string]bool {
-	linked := make(map[string]bool)
-	for _, version := range wanted {
-		path := filepath.Join(directory, version)
-		if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		if target, err := filepath.EvalSymlinks(path); err == nil {
-			linked[filepath.Base(target)] = true
-		}
-	}
-	return linked
+	return versions, links
 }
 
 // unwantedVersions are the installed versions of a tool that none of the
 // versions asked for can mean. Asked for "24", every installed 24.x is
-// wanted; asked for "21.0.2", so is "temurin-21.0.2". It returns nothing
-// while a version asked for matches no installed one: then either it is not
-// installed yet, or it is installed under a name this cannot tell.
-func unwantedVersions(installed, wanted []string, linked map[string]bool) []string {
+// wanted; asked for "21.0.2", so is "temurin-21.0.2"; asked for a name mise
+// made a link from, so is the version that link leads to. It returns
+// nothing while any version asked for matches no installed one: then either
+// it is not installed yet, or it is installed under a name this cannot
+// tell, and no version of the tool is safe to call unused.
+func unwantedVersions(installed []string, links map[string]string, wanted []string) []string {
 	used := make(map[string]bool, len(installed))
 	for _, version := range wanted {
 		matched := false
 		for _, candidate := range installed {
 			if candidate == version || strings.HasPrefix(candidate, version) ||
-				strings.Contains(candidate, "-"+version) || linked[candidate] {
+				strings.Contains(candidate, "-"+version) || links[version] == candidate {
 				used[candidate], matched = true, true
 			}
 		}
@@ -203,36 +270,31 @@ func unwantedVersions(installed, wanted []string, linked map[string]bool) []stri
 
 // removeRuntime deletes one installed version with what mise cached for it,
 // and the links that led to it.
-func (manager *Manager) removeRuntime(tool, version string) error {
+func removeRuntime(store *os.Root, tool, version string, links map[string]string) error {
 	if _, _, err := ValidateRequirement(tool, version); err != nil || strings.Contains(version, "..") {
 		return fmt.Errorf("%w: runtime identity is unsafe", ErrUnavailable)
 	}
-	directory := filepath.Join(manager.root, "data", "installs", tool)
-	if err := os.RemoveAll(filepath.Join(directory, version)); err != nil {
+	directory := path.Join(installsDirectory, tool)
+	// Looked at again: the store may have changed since it was listed.
+	if !ordinaryDirectory(store, "data") || !ordinaryDirectory(store, installsDirectory) ||
+		!ordinaryDirectory(store, directory) || !ordinaryDirectory(store, path.Join(directory, version)) {
+		return fmt.Errorf("%w: runtime %s %s is not an ordinary directory", ErrUnavailable, tool, version)
+	}
+	if err := store.RemoveAll(path.Join(directory, version)); err != nil {
 		return fmt.Errorf("%w: remove runtime %s %s", ErrUnavailable, tool, version)
 	}
-	_ = os.RemoveAll(filepath.Join(manager.root, "data", "downloads", tool, version))
-	_ = os.RemoveAll(filepath.Join(manager.root, "cache", tool, version))
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return nil
+	for _, kept := range []string{"data/downloads", "cache"} {
+		if ordinaryDirectory(store, kept) && ordinaryDirectory(store, path.Join(kept, tool)) &&
+			ordinaryDirectory(store, path.Join(kept, tool, version)) {
+			_ = store.RemoveAll(path.Join(kept, tool, version))
+		}
 	}
-	for _, entry := range entries {
-		if entry.Type()&os.ModeSymlink == 0 {
+	for name, target := range links {
+		if target != version {
 			continue
 		}
-		// Only a link to the version just removed: one that leads elsewhere
-		// may be sound where the runtime is used, whatever it looks like here.
-		path := filepath.Join(directory, entry.Name())
-		target, err := os.Readlink(path)
-		if err != nil {
-			continue
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(directory, target)
-		}
-		if filepath.Clean(target) == filepath.Join(directory, version) {
-			_ = os.Remove(path)
+		if info, err := store.Lstat(path.Join(directory, name)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			_ = store.Remove(path.Join(directory, name))
 		}
 	}
 	return nil
@@ -240,19 +302,19 @@ func (manager *Manager) removeRuntime(tool, version string) error {
 
 // readUnusedRuntimes reads when each unused runtime was first seen unused.
 // Without a readable record every one counts from now.
-func readUnusedRuntimes(path string) map[string]time.Time {
+func readUnusedRuntimes(recordPath string) map[string]time.Time {
 	since := make(map[string]time.Time)
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile(recordPath)
 	if err != nil || json.Unmarshal(contents, &since) != nil {
 		return map[string]time.Time{}
 	}
 	return since
 }
 
-func writeUnusedRuntimes(path string, since map[string]time.Time) error {
+func writeUnusedRuntimes(recordPath string, since map[string]time.Time) error {
 	encoded, err := json.Marshal(since)
 	if err != nil {
 		return err
 	}
-	return atomicWrite(path, append(encoded, '\n'), 0o600)
+	return atomicWrite(recordPath, append(encoded, '\n'), 0o600)
 }
