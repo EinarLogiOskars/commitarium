@@ -48,6 +48,13 @@ func run(arguments []string) error {
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 
+	// The config is <root>/projects/<project>/mise.toml. Unused runtimes are
+	// not removed from the store under that root while one is installed.
+	release, err := toolchainconfig.HoldRuntimes(filepath.Dir(filepath.Dir(filepath.Dir(configPath))))
+	if err != nil {
+		return err
+	}
+	defer release()
 	tools, err := readGeneratedConfig(configPath)
 	if err != nil {
 		return err

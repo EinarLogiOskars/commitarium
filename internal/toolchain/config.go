@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,15 +12,19 @@ import (
 )
 
 func ReadGeneratedConfig(path string) (map[string]string, error) {
-	tools := make(map[string]string)
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return tools, nil
+		return make(map[string]string), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open generated config: %w", err)
 	}
 	defer file.Close()
+	return parseGeneratedConfig(file)
+}
+
+func parseGeneratedConfig(file io.Reader) (map[string]string, error) {
+	tools := make(map[string]string)
 	scanner := bufio.NewScanner(file)
 	inTools := false
 	for scanner.Scan() {

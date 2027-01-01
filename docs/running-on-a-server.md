@@ -131,6 +131,16 @@ rule; their images, containers and volumes are never touched.
 A full disk does not leave the server down: it starts its services again
 whenever they should be running and are not, unless you stopped them.
 
+What only grew with time is kept small as well, on a server and on a computer
+alike. Twice a day each agent drops the package downloads it has not used for
+two weeks (npm, node-gyp, pip and Go's build cache), Claude Code's records of
+conversations it has not written to for thirty days, and its journal of turns
+that ended over thirty days ago. The coordinator removes a runtime version a
+week after the last project stopped asking for it, the checkouts of a work
+order a day after it was closed, and the working directory of a chat session
+once the chat has left it. None of this touches a project, a chat, or work
+that is paused or waiting.
+
 ## A linked repository
 
 On a server, a project's code lives in that server's Forgejo. Link it to a

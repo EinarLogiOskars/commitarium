@@ -24,6 +24,7 @@ import (
 	"github.com/EinarLogiOskars/commitarium/internal/gitimport"
 	"github.com/EinarLogiOskars/commitarium/internal/gitworkspace"
 	"github.com/EinarLogiOskars/commitarium/internal/group"
+	"github.com/EinarLogiOskars/commitarium/internal/housekeeping"
 	"github.com/EinarLogiOskars/commitarium/internal/httpapi"
 	"github.com/EinarLogiOskars/commitarium/internal/install"
 	"github.com/EinarLogiOskars/commitarium/internal/linkedrepo"
@@ -859,8 +860,17 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		go assistantWatcher.Service.KeepServerActions(ctx)
 	}
 
-	// A merged work order's checkouts go a day after the merge (S6).
+	// A merged or closed work order's checkouts go a day later (S6).
 	go workspaceService.KeepRemovingMergedCheckouts(ctx)
+	// What else only grows with time goes too (housekeeping.go).
+	go housekeeping.Keep(ctx, firstTidy, tidyEvery, func(ctx context.Context) {
+		var chats leftWorkspaceRemover
+		if assistantWatcher != nil {
+			chats = assistantWatcher.Service
+		}
+		record := filepath.Join(filepath.Dir(coordinatorConfig.databasePath), "unused-runtimes.json")
+		tidy(ctx, toolchainService, record, chats)
+	})
 
 	// A linked repository on GitHub or another git host, which the user
 	// pulls from and pushes to (S2).

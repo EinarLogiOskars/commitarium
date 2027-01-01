@@ -11,6 +11,12 @@ type MergedLister interface {
 	MergedBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 }
 
+// ClosedLister finds the workspaces whose work order was closed without
+// merging before a time.
+type ClosedLister interface {
+	ClosedBefore(ctx context.Context, cutoff time.Time) ([]string, error)
+}
+
 // mergedCheckoutKeep is how long a merged work order's checkouts stay, in
 // case anything still reads them just after the merge.
 const mergedCheckoutKeep = 24 * time.Hour
@@ -20,6 +26,13 @@ const mergedCheckoutKeep = 24 * time.Hour
 // with its installed dependencies is a few hundred megabytes that otherwise
 // stays for good (SERVER_COMPLETE_PLAN.md, S6). A checkout already gone is
 // skipped.
+//
+// The checkouts of a work order closed without merging go the same way.
+// Closing started work already removes them, but an order closed while it
+// was still a draft or Ready kept the checkout its clarification used, and a
+// closed order never continues: no state follows cancelled. Work that is
+// paused, blocked or waiting is neither merged nor closed and is never
+// listed here.
 func (service *Service) RemoveMergedCheckouts(ctx context.Context) error {
 	lister, ok := service.store.(MergedLister)
 	if !ok {
@@ -28,6 +41,13 @@ func (service *Service) RemoveMergedCheckouts(ctx context.Context) error {
 	merged, err := lister.MergedBefore(ctx, service.now().Add(-mergedCheckoutKeep))
 	if err != nil {
 		return err
+	}
+	if lister, ok := service.store.(ClosedLister); ok {
+		closed, err := lister.ClosedBefore(ctx, service.now().Add(-mergedCheckoutKeep))
+		if err != nil {
+			return err
+		}
+		merged = append(merged, closed...)
 	}
 	for _, id := range merged {
 		for _, checkouts := range []CheckoutManager{service.checkouts, service.reviewerCheckouts} {

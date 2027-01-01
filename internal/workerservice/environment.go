@@ -249,6 +249,12 @@ func (resolver *RootedEnvironmentResolver) prepareToolchain(
 	if configured, err := toolchain.ReadGeneratedConfig(configPath); err != nil || len(configured) == 0 {
 		return nil, fmt.Errorf("%w: generated mise config is unsafe or empty", ErrToolchainUnavailable)
 	}
+	// Unused runtimes are not removed while one is being installed.
+	release, err := toolchain.HoldRuntimes(resolver.toolchainRoot)
+	if err != nil {
+		return nil, fmt.Errorf("%w: runtimes cannot be held: %v", ErrToolchainUnavailable, err)
+	}
+	defer release()
 	if err := toolchain.WriteProvisioningState(configPath, toolchain.ProvisioningState{
 		Status: toolchain.ProvisioningInstalling, Message: "Installing exact project runtimes.",
 	}); err != nil {
