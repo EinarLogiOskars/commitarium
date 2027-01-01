@@ -110,8 +110,11 @@ each with their installed dependencies. None of it was ever cleared.
   dependencies again. A day of a server's tests took a backup from 340 MB
   to 824 MB, most of it dependencies. The same goes for other folders
   tools make again (`.venv`, `__pycache__`, `.next` and the like) and for
-  the runtimes mise installed in the toolchains volume. One backup is kept,
-  not seven: a nightly backup of a 38 GB server filled its disk. A backup is
+  the runtimes mise installed in the toolchains volume. Backups are
+  kept by size, not seven of them whatever their size: a nightly backup of
+  a 38 GB server filled its disk. The newest is always kept, and older ones
+  while all fit in a space the user sets (1 GB at first); the oldest make
+  room on the disk for a new one, never the newest. A backup is
   measured first and not started when it would not fit, a failed one waits
   a day, and the host starts the stack again whenever it is down and should
   not be.
@@ -127,8 +130,9 @@ each with their installed dependencies. None of it was ever cleared.
   previews, deployments, Caddy) keeps at most three 10 MB log files.
 - **Low disk.** A server checks its disk every half hour. Under 5 GB or a
   tenth free, it clears all unused preview images and all build cache at
-  once, and skips the nightly backup. This computer does the same under
-  5 GB free.
+  once. This computer does the same under 5 GB free. (The nightly backup
+  was skipped on a low disk at first; it is now measured against the room
+  there is instead.)
 - Not here: telling the user in the app when the disk stays low, and the
   journal (systemd caps it already).
 

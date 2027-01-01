@@ -406,6 +406,9 @@ fn with_context<T>(
         state_files: APP_STATE_FILES,
         progress: &progress,
         start_stack: &start_stack,
+        // A backup to a folder the user picked: nothing there is ours to
+        // remove.
+        make_room: &|_| {},
     })
 }
 

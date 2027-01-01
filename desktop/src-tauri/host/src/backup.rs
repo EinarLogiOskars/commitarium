@@ -25,6 +25,10 @@ pub struct Context<'a> {
     pub progress: &'a (dyn Fn(&str) + Sync),
     /// Brings the stack back up after the backup stopped it.
     pub start_stack: &'a (dyn Fn() -> Result<(), String> + Sync),
+    /// Asked to free this many bytes beside the backup when it would not
+    /// fit, before anything stops: a server removes older backups it may.
+    /// Whether it did is read from the disk afterwards.
+    pub make_room: &'a (dyn Fn(u64) + Sync),
 }
 
 const BACKUP_FORMAT: &str = "commitarium-backup";
@@ -215,12 +219,20 @@ pub fn create(ctx: &Context, destination: &Path) -> Result<BackupResult, String>
     // measuring takes a while.
     report_backup_step(ctx, "Checking there is room…");
     let needed = estimate_size()?;
-    let available = fs2::available_space(parent).map_err(|e| {
-        format!(
-            "could not read the free space at {}, so no backup was started: {e}",
-            parent.display()
-        )
-    })?;
+    let free = || {
+        fs2::available_space(parent).map_err(|e| {
+            format!(
+                "could not read the free space at {}, so no backup was started: {e}",
+                parent.display()
+            )
+        })
+    };
+    let mut available = free()?;
+    let short = short_by(needed, available);
+    if short > 0 {
+        (ctx.make_room)(short);
+        available = free()?;
+    }
     room_for(needed, available)?;
     let staging = tempfile::Builder::new()
         .prefix(STAGING_PREFIX)
@@ -297,7 +309,7 @@ pub(crate) fn sweep_leftovers(parent: &Path) {
 /// spare. `needed` is the size before compression, so this errs towards
 /// skipping a backup rather than filling the disk.
 fn room_for(needed: u64, available: u64) -> Result<(), String> {
-    if available >= needed.saturating_add(ROOM_TO_SPARE) {
+    if short_by(needed, available) == 0 {
         return Ok(());
     }
     Err(format!(
@@ -305,6 +317,13 @@ fn room_for(needed: u64, available: u64) -> Result<(), String> {
         gigabytes(needed.saturating_add(ROOM_TO_SPARE)),
         gigabytes(available)
     ))
+}
+
+/// How many bytes more must be free for a backup of `needed` bytes.
+fn short_by(needed: u64, available: u64) -> u64 {
+    needed
+        .saturating_add(ROOM_TO_SPARE)
+        .saturating_sub(available)
 }
 
 fn gigabytes(bytes: u64) -> String {
@@ -1166,6 +1185,9 @@ mod tests {
         assert!(error.contains("5.0 GB"), "{error}");
         assert!(error.contains("Nothing was stopped"), "{error}");
         assert!(room_for(u64::MAX, u64::MAX - 1).is_err());
+        // What is asked to be freed is exactly what is missing.
+        assert_eq!(short_by(4 * GB, 5 * GB), 0);
+        assert_eq!(short_by(4 * GB, 3 * GB), 2 * GB);
     }
 
     #[test]

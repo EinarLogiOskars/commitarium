@@ -623,6 +623,7 @@ fn respond_to_get(url: &str, shared: &Shared) -> Reply {
         "/v1/profiles" => respond_with(block_on(profiles::list_profiles(&shared.profiles))),
         "/v1/deployments" => respond_with(shared.deployments.list()),
         "/v1/backups" => respond_with(shared.on_a_server().and_then(|()| shared.backups.list())),
+        "/v1/backups/space" => respond_with(shared.on_a_server().map(|()| shared.backups.space())),
         "/v1/backups/underway" => respond_with(Ok(
             serde_json::json!({ "underway": shared.backups.underway() }),
         )),
@@ -692,6 +693,11 @@ struct ProjectRequest {
 #[derive(Deserialize)]
 struct RestoreBackup {
     name: String,
+}
+
+#[derive(Deserialize)]
+struct BackupSpace {
+    bytes: u64,
 }
 
 #[derive(Deserialize)]
@@ -927,6 +933,10 @@ fn respond_to_post(path: &str, body: &[u8], shared: &Shared) -> Reply {
                 .on_a_server()
                 .and_then(|()| shared.backed_up(shared.backups.create(&shared.stack()))),
         ),
+        "/v1/backups/space" => with_body(body, |asked: BackupSpace| {
+            shared.on_a_server()?;
+            shared.backups.set_space(asked.bytes)
+        }),
         "/v1/backups/restore" => with_body(body, |asked: RestoreBackup| {
             shared.on_a_server()?;
             shared.restored(shared.backups.restore(&shared.stack(), &asked.name))

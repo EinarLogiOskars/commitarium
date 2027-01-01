@@ -136,6 +136,25 @@ pub(crate) fn spawn() {
     });
 }
 
+/// Clears all that can be rebuilt, now, and returns when it is done: for a
+/// server about to give up something that cannot be, such as a backup.
+/// Waits for a cleanup that is under way, for a while.
+pub(crate) fn clear_rebuildable() {
+    let waited = Instant::now();
+    while RUNNING.swap(true, Ordering::AcqRel) {
+        if waited.elapsed() >= Duration::from_secs(10 * 60) {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    eprintln!("[cleanup] the disk is short of room: clearing all that can be rebuilt");
+    run(Sweep {
+        own_docker: true,
+        low_disk: true,
+    });
+    RUNNING.store(false, Ordering::Release);
+}
+
 /// The disk the host's data is on, whose size sets how much build cache is
 /// kept. Unset until `keep_tidy`: then only the cache's age limits it.
 static DISK: OnceLock<PathBuf> = OnceLock::new();
