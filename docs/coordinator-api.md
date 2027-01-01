@@ -873,7 +873,16 @@ request tied to the project, feature, run, session, and attempt. Ordinary
 - `GET /api/v1/environment/approved-packages` returns
   `{ "approved_packages": [...] }`, the same union, without changing any
   request. Trusted Tauri uses it to rebuild the managed images when their base
-  worker images change.
+  worker images change. The union holds the packages of `approved`,
+  `provisioning` and `ready` requests. A `failed` request is left out until
+  it is approved again, so a package that cannot be installed does not fail
+  every later build.
+- The assistant answers a request for work that is hers to finish with her
+  `approve_packages` and `decline_packages` actions (see the assistant's
+  actions), which run these same approve and reject paths. A run recovered
+  past a request nobody answered (by the assistant, or by the user's own
+  Continue, back to Ready or Close) has it rejected with "The work went on
+  without these packages.", so it does not stay open out of sight.
 
 Statuses are `requested`, `approved`, `provisioning`, `ready`, `rejected`, and
 `failed`. Completion records exact versions and resumes the same lead provider
@@ -2935,7 +2944,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   edit.
 - An action is `{"id", "type": "create_work_order"|"start_work_order"|
   "change_models"|"add_vision_item"|"start_autopilot"|"drop_goal_item"|"continue_work_order"|
-  "recover_work_order"|"close_work_order"|"merge_work_order"|"create_app"|"set_up_preview"|"write_vision"|"set_up_stack"|
+  "recover_work_order"|"approve_packages"|"decline_packages"|"close_work_order"|"merge_work_order"|"create_app"|"set_up_preview"|"write_vision"|"set_up_stack"|
   "answer_helper"|"write_brief"|"accept_brief"|"design_stack"|"apply_stack"|"research"|
   "plan_project"|"update_plan"|"build_plan"|"set_say"|"create_workspace"|"move_project"|
   "delete_workspace", "priority", "reason",
@@ -2982,6 +2991,20 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   from the active goal, with `reason` why the user skips it: it moves to the
   goal's `dropped` and no longer counts, so the goal finishes once the rest
   is done (`400` without an active goal or when the item is not one of its).
+  `approve_packages` and `decline_packages` (`work_order_id`) answer the
+  system packages the work order's lead asked for (the environment request
+  its newest run waits on now, and no other), through the same approval and rejection as the user's buttons:
+  approved, the host installs them and resumes the lead; declined, the lead
+  is resumed without them and told who declined and the action's `reason`.
+  `approve_packages` is the assistant's to take only for work that is hers
+  to finish or with `asked`; otherwise it stays a card with `left_for_user`.
+  A request whose install failed she approves again once; her next try at
+  the same request answers `409 left_for_user` and waits for the user,
+  unless the user asked for it.
+  A request already being installed answers as applied; one with nothing
+  waiting answers `409 no_package_request`. The assistant's state shows a
+  run that waits on a request as that, with its packages, the lead's reason
+  and how it stands, and the watcher wakes her when installing failed.
   `withdraw_card` is an action the assistant takes but that is never
   stored as an action of its own: it takes back a card of the assistant's
   that still waits for the user, named by `card_id`, with `reason` why (the

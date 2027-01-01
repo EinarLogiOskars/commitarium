@@ -477,7 +477,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 			Describer: conversations.StateDescriber{
 				Projects: projectService, Agents: agentService, Features: featureService,
 				Visions: visions, Toolchains: toolchainService, Models: models, Runs: executionService,
-				Documents: documentStore, TestAccounts: testAccountStore,
+				Documents: documentStore, TestAccounts: testAccountStore, Packages: environmentService,
 				Usage: func(ctx context.Context) []agent.Usage {
 					reported, err := usage.AgentUsage(ctx)
 					if err != nil {
@@ -560,6 +560,7 @@ func run(ctx context.Context, coordinatorConfig config) error {
 		assistantWatcher = &conversations.Watcher{
 			Service: projectAssistant, Features: featureService, Runs: executionService, LimitWaits: executionService,
 			RetryWaits: executionService, Recoveries: executionStore, Visions: visions,
+			Packages:   environmentService,
 			Toolchains: toolchainService, VisionSessions: visions,
 			// The gap check does not wake an assistant whose agent is at its
 			// usage limit: a run waits on it, or its latest report says so.

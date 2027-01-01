@@ -65,28 +65,54 @@ func (api *API) rejectEnvironmentRequestHandler(w http.ResponseWriter, r *http.R
 	if !decodeSingleJSON(w, r, &body) {
 		return
 	}
-	request, _, err := api.environments.Reject(r.Context(), r.PathValue("id"), body.Reason)
+	request, resumeErr, err := api.rejectEnvironmentRequest(r.Context(), r.PathValue("id"), body.Reason, byUser)
 	if err != nil {
 		api.writeEnvironmentError(w, err)
 		return
 	}
-	message := "The user declined the requested system packages. Continue in the existing managed environment, choose an alternative that does not require them, or explain why the work remains blocked."
-	if request.Error != "" && request.Error != projectenvironment.DefaultRejectionReason {
-		message += " The user's reason: " + request.Error
-	}
-	if resumer, ok := api.controller.(environmentRejectionResumer); ok {
-		err = resumer.ResumeAfterEnvironmentRejection(r.Context(), request, message)
-	} else {
-		_, err = api.controller.SendCommand(r.Context(), request.SessionID, worker.Command{
-			ID: request.ID + ":rejected", Type: worker.CommandMessage, Message: message,
-		})
-	}
-	if err != nil {
-		log.Printf("resume run after environment rejection %q: %v", request.ID, err)
+	if resumeErr != nil {
+		log.Printf("resume run after environment rejection %q: %v", request.ID, resumeErr)
 		writeError(w, http.StatusConflict, "environment_resume_failed", "the request was rejected but the agent conversation could not resume yet; retry this operation")
 		return
 	}
 	writeJSON(w, http.StatusOK, request, "rejected environment request")
+}
+
+// Who declined a package request, as its lead is told.
+const (
+	byUser  = "The user"
+	byMayka = "Mayka, the assistant who runs this work for the user,"
+)
+
+// rejectEnvironmentRequest declines a package request and gets its lead
+// going again without the packages, for whoever declined it: the user with
+// their button, or Mayka for work that is hers (assistant_packages.go). by
+// opens what the lead is told ("The user", or who she is). It answers the
+// request, and apart from that why the lead could not be resumed: the
+// request is declined either way, and declining again resumes again.
+func (api *API) rejectEnvironmentRequest(
+	ctx context.Context, id, reason, by string,
+) (request projectenvironment.Request, resumeErr, err error) {
+	request, _, err = api.environments.Reject(ctx, id, reason)
+	if err != nil {
+		return projectenvironment.Request{}, nil, err
+	}
+	message := by + " declined the requested system packages. Continue in the existing managed environment, choose an alternative that does not require them, or explain why the work remains blocked."
+	if request.Error != "" && request.Error != projectenvironment.DefaultRejectionReason {
+		whose := "Her reason: "
+		if by == byUser {
+			whose = "The user's reason: "
+		}
+		message += " " + whose + request.Error
+	}
+	if resumer, ok := api.controller.(environmentRejectionResumer); ok {
+		resumeErr = resumer.ResumeAfterEnvironmentRejection(ctx, request, message)
+	} else {
+		_, resumeErr = api.controller.SendCommand(ctx, request.SessionID, worker.Command{
+			ID: request.ID + ":rejected", Type: worker.CommandMessage, Message: message,
+		})
+	}
+	return request, resumeErr, nil
 }
 
 // beginEnvironmentProvisioningHandler hands an approved request to the
@@ -137,7 +163,7 @@ func (api *API) completeEnvironmentProvisioningHandler(w http.ResponseWriter, r 
 	}
 	if _, err := api.controller.SendCommand(r.Context(), request.SessionID, worker.Command{
 		ID: request.ID + ":ready", Type: worker.CommandMessage,
-		Message: "The user approved the requested system packages and Commitarium provisioned them for the managed agent and validation environments. Reconcile the workspace, confirm the required tools are now available, and continue the same implementation turn without repeating completed work.",
+		Message: "The requested system packages were approved and Commitarium provisioned them for the managed agent and validation environments. Reconcile the workspace, confirm the required tools are now available, and continue the same implementation turn without repeating completed work.",
 	}); err != nil {
 		log.Printf("resume run after environment provisioning %q: %v", request.ID, err)
 		writeError(w, http.StatusConflict, "environment_resume_failed", "the environment is ready but the agent conversation could not resume yet; retry this operation")

@@ -130,6 +130,11 @@ func (api *API) recoverRunHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if control.Action == orchestration.RecoveryActionContinue || control.Action == orchestration.RecoveryActionReplace {
+		// Continued past a package request nobody answered: it is closed,
+		// rather than left open where no one sees it.
+		api.settleContinuedPackages(r.Context(), recovered)
+	}
 	response, responseErr := api.newRunResponse(r.Context(), recovered)
 	if responseErr != nil {
 		log.Printf("build recovery response for run %q: %v", recovered.ID, responseErr)

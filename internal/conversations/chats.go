@@ -83,10 +83,13 @@ type sharedState struct {
 	Watched   map[string]string `json:"watched,omitempty"`
 	// PendingEvents are what the assistant has yet to hear, by the chat
 	// whose next turn tells it.
-	PendingEvents        map[string][]string `json:"pending_events,omitempty"`
-	AutoContinues        map[string]int      `json:"auto_continues,omitempty"`
-	Refusals             int                 `json:"refusals,omitempty"`
-	BuildEverythingSince *time.Time          `json:"builds_since,omitempty"`
+	PendingEvents map[string][]string `json:"pending_events,omitempty"`
+	AutoContinues map[string]int      `json:"auto_continues,omitempty"`
+	// PackageRetries counts Mayka's own tries at a package request whose
+	// install failed, by request (packages.go).
+	PackageRetries       map[string]int `json:"package_retries,omitempty"`
+	Refusals             int            `json:"refusals,omitempty"`
+	BuildEverythingSince *time.Time     `json:"builds_since,omitempty"`
 	// IdleLook is what the idle look last told, as a fingerprint (idle.go).
 	IdleLook        string     `json:"idle_look,omitempty"`
 	PreviewFailedAt *time.Time `json:"preview_failed_at,omitempty"`

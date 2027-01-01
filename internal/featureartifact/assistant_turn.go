@@ -264,6 +264,13 @@ const (
 	// user handed Mayka, when the user said to skip it, with Reason why, so
 	// the goal can finish without it (ADR-041). Applied at once.
 	AssistantDropGoalItem AssistantActionType = "drop_goal_item"
+	// AssistantApprovePackages approves the system packages the lead of
+	// WorkOrderID asked for, as the user's Approve does: the host installs
+	// them and the lead goes on. AssistantDeclinePackages declines them, with
+	// Reason why, and the lead goes on without. Both are Mayka's to take for
+	// work that is hers to finish.
+	AssistantApprovePackages AssistantActionType = "approve_packages"
+	AssistantDeclinePackages AssistantActionType = "decline_packages"
 	// AssistantWithdrawCard takes back CardID, a card of Mayka's that still
 	// waits for the user where her chat reaches, with Reason why: the user
 	// said no (UserSaidNo), the work was done another way, the need has
@@ -1021,6 +1028,10 @@ func (action AssistantAction) validate() error {
 	case AssistantDropGoalItem:
 		if action.VisionItemID == "" {
 			return fmt.Errorf("drop_goal_item needs the vision item")
+		}
+	case AssistantApprovePackages, AssistantDeclinePackages:
+		if action.WorkOrderID == "" {
+			return fmt.Errorf("a package request is answered for its work order, in work_order_id")
 		}
 	case AssistantWithdrawCard:
 		if action.CardID == "" || len(action.CardID) > MaxStepTextBytes {

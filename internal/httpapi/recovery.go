@@ -110,6 +110,7 @@ func (api *API) applyRecoverWorkOrder(
 			writeError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 			return "", false
 		}
+		api.settlePassedPackages(ctx, projectID, latest)
 		return fmt.Sprintf("Sent “%s” back to Ready.", stored.Title), true
 	}
 	directed, ok := api.realWorkflow.(directedRecoveryWorkflow)
@@ -135,6 +136,7 @@ func (api *API) applyRecoverWorkOrder(
 		}
 		return "", false
 	}
+	api.settlePassedPackages(ctx, projectID, latest)
 	switch how {
 	case execution.RecoveryRecheck:
 		return fmt.Sprintf("Re-checked “%s”.", stored.Title), true
