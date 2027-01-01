@@ -138,3 +138,27 @@ export function heldCards(
   }
   return held;
 }
+
+const STATUS_LABEL: Record<AssistantAction["status"], string> = {
+  proposed: "Proposed",
+  applied: "Done",
+  dismissed: "Dismissed",
+  failed: "Failed",
+  applying: "Applying…",
+};
+
+/** What became of a card, on its pill: one its work order no longer needed
+ * and one Mayka took back herself read as that, not as done or dismissed. */
+export function cardStatusLabel(action: AssistantAction): string {
+  if (action.settled) return "No longer needed";
+  if (action.withdrawn) return "Withdrawn";
+  return STATUS_LABEL[action.status];
+}
+
+/** The line under a settled card: what the action answered, or, for a card
+ * Mayka took back, that she did and why. */
+export function cardResultLine(action: AssistantAction): string {
+  const result = (action.result ?? "").trim();
+  if (!action.withdrawn) return result;
+  return result ? `Mayka withdrew this: ${result}` : "Mayka withdrew this.";
+}

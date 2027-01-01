@@ -80,7 +80,9 @@ func InGroup(action featureartifact.AssistantAction) (may, needsProject bool) {
 		// (WorkspaceScope).
 		return true, false
 	case featureartifact.AssistantResearch, featureartifact.AssistantAnswerHelper, featureartifact.AssistantRevise,
-		featureartifact.AssistantCreateApp, featureartifact.AssistantPlanProject:
+		featureartifact.AssistantCreateApp, featureartifact.AssistantPlanProject,
+		// It names a card of the chat, whatever project that card acts on.
+		featureartifact.AssistantWithdrawCard:
 		return true, false
 	case featureartifact.AssistantDelegate:
 		// A helper that tests an app tests one project's.
@@ -292,6 +294,10 @@ type Action struct {
 	// Settled marks an action that was not needed any more: its work order
 	// already got where it leads (stale.go). It counts as applied.
 	Settled bool `json:"settled,omitempty"`
+	// Withdrawn marks a card Mayka took back herself while it waited
+	// (withdraw.go), with her reason in Result. It counts as dismissed, but
+	// not as the user turning it down.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 	// KeepAddress, on a deploy applied without the user's approval by
 	// hand, has the host hand it back rather than move or drop an address
 	// (server_actions.go).

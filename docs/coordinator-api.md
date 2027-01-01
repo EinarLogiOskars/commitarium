@@ -2934,7 +2934,7 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
 - `PUT .../{scope}/notes` with `{"notes"}` replaces the notes with the user's
   edit.
 - An action is `{"id", "type": "create_work_order"|"start_work_order"|
-  "change_models"|"add_vision_item"|"start_autopilot"|"drop_goal_item"|"continue_work_order"|
+  "change_models"|"add_vision_item"|"start_autopilot"|"drop_goal_item"|"withdraw_card"|"continue_work_order"|
   "recover_work_order"|"close_work_order"|"merge_work_order"|"create_app"|"set_up_preview"|"write_vision"|"set_up_stack"|
   "answer_helper"|"write_brief"|"accept_brief"|"design_stack"|"apply_stack"|"research"|
   "plan_project"|"update_plan"|"build_plan"|"set_say"|"create_workspace"|"move_project"|
@@ -2943,8 +2943,8 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   "steps", "lead_agent", "lead_model", "reviewer_agent",
   "reviewer_model", "work_order_id", "when", "how", "guidance", "after", "helper", "brief",
   "app_brief", "assumptions", "plan_id", "plan_document", "plan_items", "decisions",
-  "open_questions", "plan_uses", "stack_presets", "frameworks", "take", "asked", "level", "words", "workspace_id", "project_ids", "status", "premium",
-  "result", "auto_tried", "left_for_user", "left_reason", "queued"}`.
+  "open_questions", "plan_uses", "stack_presets", "frameworks", "take", "asked", "level", "words", "workspace_id", "project_ids", "card_id", "status", "premium",
+  "result", "auto_tried", "left_for_user", "left_reason", "queued", "withdrawn"}`.
   `take` is the assistant's choice for each action (ADR-041): `true` takes
   it, and the coordinator applies it right after the turn through the same
   approval as the user's, unless a hard limit stops it; `false` asks for it,
@@ -2981,7 +2981,16 @@ optional `chat_title`, and, in a project's chat, an optional `overview`.
   otherwise. `drop_goal_item` drops `vision_item_id`
   from the active goal, with `reason` why the user skips it: it moves to the
   goal's `dropped` and no longer counts, so the goal finishes once the rest
-  is done (`400` without an active goal or when the item is not one of its). `write_vision` has the vision written, or
+  is done (`400` without an active goal or when the item is not one of its).
+  `withdraw_card` is how the assistant takes back a card of its own that
+  still waits for the user, named by `card_id`, with `reason` why (the user
+  said no, the work was done another way, the need has gone). It is applied
+  at once and is never an action of its own: the named card becomes
+  `dismissed` with `withdrawn: true` and the reason as its `result`. Only a
+  card of the chat the turn runs in goes, and only while it waits for the
+  user: one already settled, queued, or being applied is refused, and the
+  assistant hears why. Each turn tells the assistant every card of the chat
+  that still waits, with its ID, however old. `write_vision` has the vision written, or
   the one there is rewritten, on the assistant's agent from `description`;
   `set_up_stack` detects the stack of the code, or sets the project up on the
   stack its vision recommends (`409 stack_unknown` without either).

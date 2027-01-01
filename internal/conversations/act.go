@@ -170,6 +170,11 @@ func (service *Service) recordAct(ctx context.Context, scope, chat, attemptID st
 	if reason := service.admit(ctx, &stored, proposed, id, "", now); reason != "" {
 		return "", false, fmt.Errorf("%w: %s: %s", ErrInvalid, actionName(proposed), reason)
 	}
+	if proposed.Type == featureartifact.AssistantWithdrawCard {
+		// It is no card of its own: what became of it is on the card it
+		// took back.
+		id = proposed.CardID
+	}
 	if stored.Acted.Keys == nil {
 		stored.Acted.Keys = map[string]string{}
 	}
@@ -199,6 +204,8 @@ func actOutcome(action Action) string {
 		return text
 	case action.Status == ActionFailed:
 		return "Failed: " + name + ". " + action.Result
+	case action.Status == ActionDismissed && action.Withdrawn:
+		return "Withdrawn: the card " + name + " no longer waits for the user, and shows that you withdrew it and why."
 	case action.Status == ActionDismissed:
 		return "Dismissed: " + name + "."
 	case action.Status == ActionApplying:

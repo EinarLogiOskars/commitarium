@@ -814,6 +814,10 @@ func withoutSkippedReviewer(action featureartifact.AssistantAction) featureartif
 // the fate of each turn.
 const recentActionLimit = 8
 
+// olderWaitingLimit bounds the cards older than those that she is still
+// told of because they wait, oldest first.
+const olderWaitingLimit = 30
+
 // recentActions tells the assistant what became of its latest actions:
 // approved (and what it did), dismissed, failed, or still waiting.
 func recentActions(actions []Action, handedOver *time.Time) string {
@@ -848,12 +852,28 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 	if len(actions) == 0 {
 		return ""
 	}
+	// A card that still waits is never too old to be told: she can only
+	// withdraw, or speak of, a card she is shown (withdraw.go).
+	older := 0
 	if len(actions) > recentActionLimit {
-		actions = actions[len(actions)-recentActionLimit:]
+		cut := len(actions) - recentActionLimit
+		var shown []Action
+		for _, action := range actions[:cut] {
+			if action.Status == ActionProposed && len(shown) < olderWaitingLimit {
+				shown = append(shown, action)
+			}
+		}
+		older = len(shown)
+		actions = append(shown, actions[cut:]...)
 	}
 	var builder strings.Builder
-	builder.WriteString("\n\nYour latest proposed actions and what became of them (oldest first):\n")
-	for _, action := range actions {
+	builder.WriteString("\n\nYour latest proposed actions and what became of them (oldest first")
+	if older > 0 {
+		builder.WriteString("; the dated ones are older cards of yours that still wait")
+	}
+	builder.WriteString("):\n")
+	waiting := false
+	for index, action := range actions {
 		outcome, waits := string(action.Status), false
 		switch action.Status {
 		case ActionProposed:
@@ -887,27 +907,44 @@ func recentActionsBy(actions []Action, handedOver func(Action) *time.Time) strin
 				outcome = "applied by autopilot"
 			}
 		case ActionDismissed:
-			if at := handedOver(action); at != nil && !action.UpdatedAt.After(*at) {
+			if action.Withdrawn {
+				outcome = "withdrawn by you"
+			} else if at := handedOver(action); at != nil && !action.UpdatedAt.After(*at) {
 				// Raising her say handed the work back to her.
 				outcome = "dismissed before the user handed you the goal; it no longer stands"
 			}
 		}
 		if waits {
+			waiting = true
 			outcome += " (card " + action.ID
 			if tapOnly(action) {
 				outcome += ", by a tap on the screen only"
 			}
 			outcome += ")"
 		}
+		at := "15:04 UTC"
+		if index < older {
+			at = "2 Jan 2006 15:04 UTC"
+		}
 		line := fmt.Sprintf("- %s at %s: %s", actionName(action.AssistantAction),
-			action.UpdatedAt.UTC().Format("15:04 UTC"), outcome)
+			action.UpdatedAt.UTC().Format(at), outcome)
 		if action.Result != "" {
 			line += " — " + action.Result
 		}
 		builder.WriteString(line + "\n")
 	}
+	if waiting {
+		builder.WriteString(withdrawBrief)
+	}
 	return strings.TrimRight(builder.String(), "\n")
 }
+
+// withdrawBrief tells her a waiting card is hers to take back. It is said
+// with the cards, only while one waits, rather than in her system prompt,
+// which has no room to spare (TestTheSystemPromptKeepsRoomInEveryChat).
+const withdrawBrief = "A card that waits is yours to take back once you no longer stand behind it (the user said no, " +
+	"the work was done another way, the need has gone): withdraw_card with its card_id, and why in reason, settles " +
+	"it at once and shows on the card that you withdrew it. Never ask the user to dismiss a card for you."
 
 // withWorkOrderModels fills a start's empty agents and models with the work
 // order's own, so its card (and the premium check) show what will run.
@@ -1068,6 +1105,9 @@ const dropped = "not something this turn can do"
 func (service *Service) admit(ctx context.Context, stored *record, proposed featureartifact.AssistantAction,
 	id, messageID string, now time.Time) string {
 	userTurn := stored.LastTurn != nil && stored.LastTurn.Role == "user"
+	if proposed.Type == featureartifact.AssistantWithdrawCard {
+		return stored.withdraw(proposed.CardID, proposed.Reason, now)
+	}
 	if proposed.Type == featureartifact.AssistantUpdatePlan && !writesPlans(*stored) {
 		return "plans are written in Developer mode, in a project's chat, a workspace's, or your own"
 	}

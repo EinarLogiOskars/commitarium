@@ -134,6 +134,8 @@ import { ASSISTANT_CHANGED, openPlan, WORK_CHANGED } from "./chatEvents";
 import {
   buildPlanAsk,
   buildPlanTitle,
+  cardResultLine,
+  cardStatusLabel,
   passedOverQuestions,
   heldCards,
   pinnedCard,
@@ -2154,11 +2156,7 @@ function ActionCard({
       <div className="assistant-action__head">
         <strong>{heading}</strong>
         <ProjectPill name={project} />
-        {!pending && (
-          <span className="pill">
-            {action.settled ? "No longer needed" : STATUS_LABEL[action.status]}
-          </span>
-        )}
+        {!pending && <span className="pill">{cardStatusLabel(action)}</span>}
       </div>
       {action.description &&
         (action.type === "accept_brief" || action.type === "apply_stack" ? (
@@ -2322,7 +2320,7 @@ function ActionCard({
         {action.auto_tried && action.status === "applied" && <li>Applied by autopilot</li>}
       </ul>
       <p className="muted assistant-action__reason">Why: {action.reason}</p>
-      {action.result && <p className="muted">{action.result}</p>}
+      {cardResultLine(action) && <p className="muted">{cardResultLine(action)}</p>}
       {actionable && premium.length > 0 && (
         <label className="toggle assistant-action__premium">
           <input
@@ -2453,14 +2451,6 @@ const APPLY_LABEL: Record<AssistantAction["type"], string> = {
   set_homelab: "Change",
   // A card kept from when a plan was opened in a chat.
   start_planning: "Plan it first",
-};
-
-const STATUS_LABEL: Record<AssistantAction["status"], string> = {
-  proposed: "Proposed",
-  applied: "Done",
-  dismissed: "Dismissed",
-  failed: "Failed",
-  applying: "Applying…",
 };
 
 function Notes({
@@ -2596,7 +2586,9 @@ function AppliedLine({
       title={
         running
           ? action.reason && `Why: ${action.reason}`
-          : [action.result, action.reason && `Why: ${action.reason}`].filter(Boolean).join("\n\n")
+          : [cardResultLine(action), action.reason && `Why: ${action.reason}`]
+              .filter(Boolean)
+              .join("\n\n")
       }
     >
       {line.text}
