@@ -171,7 +171,7 @@ func TestAFailureWhereSetupMergedStartsAFixOnce(t *testing.T) {
 	// Only the main preview counts: the deployment failing there starts none.
 	api, features, stub = setUp(merged)
 	if code := reportTarget(api, "abc123", "deployment"); code != http.StatusNoContent || features.createCalls != 0 ||
-		len(stub.reported) != 1 || !strings.Contains(stub.reported[0], "Propose set_up_preview") {
+		len(stub.reported) != 1 || !strings.Contains(stub.reported[0], "deploy_app starts it again") {
 		t.Fatalf("deployment = %d, creates %d, told %v", code, features.createCalls, stub.reported)
 	}
 
@@ -220,6 +220,48 @@ func TestAPreviewFailureTellsTheAssistantWhatEachContainerDid(t *testing.T) {
 	told := stub.reported[0]
 	if !strings.HasPrefix(told, `prj_test: The app's preview failed to start: the "api" part of the app stops right after it starts (exit code 1).`) ||
 		!strings.Contains(told, "set_up_preview") || !strings.Contains(told, "ModuleNotFoundError: fastapi") {
+		t.Fatalf("the assistant was told %q", told)
+	}
+}
+
+func TestAFailedDeploymentIsToldAsTheLiveAppAndNotThePreview(t *testing.T) {
+	stub := &reportingConversationStub{}
+	api := &API{projects: &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}, conversations: stub}
+	body := `{"error":"start preview stack failed\nnetwork commitarium-workspace-grp_x-live not found","target":"deployment","commit_id":"abc123",` +
+		`"evidence":{"stage":"start","services":[{"service":"app","state":"created"}]}}`
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.SetPathValue("id", "prj_test")
+	recorder := httptest.NewRecorder()
+	api.reportPreviewFailureHandler(recorder, request)
+
+	if recorder.Code != http.StatusNoContent || len(stub.reported) != 1 {
+		t.Fatalf("report = %d, told %v", recorder.Code, stub.reported)
+	}
+	told := stub.reported[0]
+	if !strings.HasPrefix(told, "prj_test: "+conversations.DeploymentFailure) || strings.Contains(told, conversations.PreviewFailure) ||
+		strings.Contains(told, "set_up_preview") || !strings.Contains(told, "deploy_app") ||
+		!strings.Contains(told, "network commitarium-workspace-grp_x-live not found") {
+		t.Fatalf("the assistant was told %q", told)
+	}
+}
+
+func TestANewVersionThatFailsWhileTheOldOneServesIsNotToldAsDown(t *testing.T) {
+	stub := &reportingConversationStub{}
+	api := &API{projects: &recordingProjectService{getByIDResult: project.Project{ID: "prj_test"}}, conversations: stub}
+	body := `{"error":"` + strings.Repeat("progress ", 200) + `the new version did not build","target":"deployment","serving":true,"commit_id":"abc123",` +
+		`"evidence":{"stage":"start","services":[{"service":"app","state":"created"}]}}`
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.SetPathValue("id", "prj_test")
+	recorder := httptest.NewRecorder()
+	api.reportPreviewFailureHandler(recorder, request)
+
+	if recorder.Code != http.StatusNoContent || len(stub.reported) != 1 {
+		t.Fatalf("report = %d, told %v", recorder.Code, stub.reported)
+	}
+	told := stub.reported[0]
+	if !strings.HasPrefix(told, "prj_test: A new version of the live app failed to start") ||
+		strings.Contains(told, conversations.DeploymentFailure) || strings.Contains(told, "deploy_app") ||
+		!strings.Contains(told, "the new version did not build") {
 		t.Fatalf("the assistant was told %q", told)
 	}
 }

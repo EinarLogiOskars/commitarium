@@ -859,7 +859,7 @@ async fn start_preview_with(
             );
         }
         if let Ok(Some(status)) = owned.status(&key) {
-            report_failure(&client, &status).await;
+            report_failure(&client, &status, false).await;
         }
     });
     Ok(status)
@@ -931,7 +931,10 @@ fn first_report(preview: &str, commit_id: &str, error: &str) -> bool {
 /// failed to start, once per commit and error, with what each container did
 /// (THIN_CLIENT_PLAN.md, T2). The coordinator tells the project's assistant,
 /// and fixes one failing where its setup work merged.
-async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
+///
+/// `serving` says a deployment's version before this one still serves: the
+/// new version failed, and the live app is not down.
+async fn report_failure(client: &reqwest::Client, status: &PreviewStatus, serving: bool) {
     let target = match status.target {
         PreviewTarget::Canonical => "canonical",
         PreviewTarget::Deployment { .. } => "deployment",
@@ -949,6 +952,7 @@ async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
         "error": error,
         "commit_id": status.commit_id,
         "target": target,
+        "serving": serving,
     });
     if !status.services.is_empty() {
         body["evidence"] = serde_json::json!({ "stage": "start", "services": status.services });
@@ -1680,6 +1684,7 @@ fn compose_stream_up(
     // A project in a workspace joins the workspace's network between
     // creating and starting its containers, so an app that looks another
     // project up as it starts finds it.
+    let mut joining = None;
     if let Some(join) = &runtime.shared {
         let create: &[&str] = if production {
             &["--progress", "plain", "up", "--no-start"]
@@ -1694,6 +1699,9 @@ fn compose_stream_up(
             create,
             "start preview stack failed; see preview logs for details",
         )?;
+        // Until the containers run, nothing holds the network for Docker:
+        // the tidy-up waits, or it removes it and the app cannot start.
+        joining = Some(crate::workspace_net::joining());
         // The app still runs without the others; its log says why it
         // cannot reach them.
         if let Err(error) = crate::workspace_net::connect(&runtime.project_name, join) {
@@ -1711,14 +1719,16 @@ fn compose_stream_up(
     } else {
         &["--progress", "plain", "up", "-d", "--build"]
     };
-    compose_stream(
+    let started = compose_stream(
         runtime,
         manager,
         project_id,
         generation,
         args,
         "start preview stack failed; see preview logs for details",
-    )
+    );
+    drop(joining);
+    started
 }
 
 /// Runs a Compose command with its output in the preview's log; `failure`
@@ -2096,7 +2106,7 @@ fn fail_preview(
             );
         }
         crate::runtime::spawn(async move {
-            report_failure(&reqwest::Client::new(), &failed).await;
+            report_failure(&reqwest::Client::new(), &failed, true).await;
         });
         return;
     }

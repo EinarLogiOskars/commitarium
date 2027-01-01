@@ -451,6 +451,9 @@ fn compose_up(runtime: &ComposeRuntime) -> Result<(), StartFailure> {
             runtime,
             &["--progress", "plain", "up", "--no-start", "--build"],
         )?;
+        // Until the containers run, nothing holds the network for Docker:
+        // the tidy-up leaves it alone meanwhile.
+        let _joining = crate::workspace_net::joining();
         if let Err(error) = crate::workspace_net::connect(&runtime.project_name, join) {
             eprintln!("[preview check] {error}");
         }
