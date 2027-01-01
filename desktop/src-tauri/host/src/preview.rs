@@ -859,7 +859,7 @@ async fn start_preview_with(
             );
         }
         if let Ok(Some(status)) = owned.status(&key) {
-            report_failure(&client, &status).await;
+            report_failure(&client, &status, false).await;
         }
     });
     Ok(status)
@@ -931,7 +931,10 @@ fn first_report(preview: &str, commit_id: &str, error: &str) -> bool {
 /// failed to start, once per commit and error, with what each container did
 /// (THIN_CLIENT_PLAN.md, T2). The coordinator tells the project's assistant,
 /// and fixes one failing where its setup work merged.
-async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
+///
+/// `serving` says a deployment's version before this one still serves: the
+/// new version failed, and the live app is not down.
+async fn report_failure(client: &reqwest::Client, status: &PreviewStatus, serving: bool) {
     let target = match status.target {
         PreviewTarget::Canonical => "canonical",
         PreviewTarget::Deployment { .. } => "deployment",
@@ -949,6 +952,7 @@ async fn report_failure(client: &reqwest::Client, status: &PreviewStatus) {
         "error": error,
         "commit_id": status.commit_id,
         "target": target,
+        "serving": serving,
     });
     if !status.services.is_empty() {
         body["evidence"] = serde_json::json!({ "stage": "start", "services": status.services });
@@ -2102,7 +2106,7 @@ fn fail_preview(
             );
         }
         crate::runtime::spawn(async move {
-            report_failure(&reqwest::Client::new(), &failed).await;
+            report_failure(&reqwest::Client::new(), &failed, true).await;
         });
         return;
     }

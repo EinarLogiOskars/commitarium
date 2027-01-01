@@ -336,6 +336,9 @@ type previewFailureRequest struct {
 	// which commit. A repeat of the same is dropped.
 	CommitID string `json:"commit_id,omitempty"`
 	Target   string `json:"target,omitempty"`
+	// Serving says a deployment's version before the failing one still
+	// serves: the live app is not down.
+	Serving bool `json:"serving,omitempty"`
 }
 
 func (body *previewFailureRequest) bound() {
@@ -394,7 +397,8 @@ func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	next := previewProposeFix
-	if body.Target == "deployment" {
+	down := body.Target == "deployment" && !body.Serving
+	if down {
 		next = deploymentStartAgain
 	}
 	if body.Target == "canonical" && api.canSetUpPreviews() && api.failsWhereSetupMerged(r.Context(), projectID, body.CommitID) {
@@ -412,7 +416,7 @@ func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	if reporter, ok := api.conversations.(previewFailureReporter); ok {
-		if err := reporter.Report(r.Context(), projectID, previewFailureEvent(body.Target, body.Error, body.Evidence, next)); err != nil {
+		if err := reporter.Report(r.Context(), projectID, previewFailureEvent(body.Target == "deployment", down, body.Error, body.Evidence, next)); err != nil {
 			log.Printf("tell the assistant of project %q about its preview: %v", projectID, err)
 		}
 	}
@@ -423,7 +427,8 @@ func (api *API) reportPreviewFailureHandler(w http.ResponseWriter, r *http.Reque
 // Commitarium does.
 const (
 	previewProposeFix    = "Propose set_up_preview to have an agent fix it and Commitarium check it for real."
-	deploymentStartAgain = "This is the deployed app its visitors use, not the preview. Take deploy_app to start it again; if it fails again, tell the user in plain words that the app is down and why."
+	newVersionFailure    = "A new version of the live app failed to start; the version before it still serves"
+	deploymentStartAgain = "This is the deployed app its visitors use, not the preview. deploy_app starts it again, at the latest merged version: take it when that is the version that was live, as it is while deploys follow merges. Otherwise tell the user in plain words that the app is down, and that deploying would bring it back together with the work merged since."
 	previewFixing        = "Commitarium started a fix by itself, checked before it merges; there is nothing to propose."
 	previewFixesUsedUp   = "The automatic fixes didn't get the preview running. Tell the user in plain words: choose Set up preview to try again."
 )
@@ -474,10 +479,13 @@ func (api *API) reportedBefore(projectID, target, commitID string) bool {
 
 // previewFailureEvent is what the assistant hears about a preview that
 // failed to start, ending with next.
-func previewFailureEvent(target, failure string, evidence *previewcheck.Evidence, next string) string {
+func previewFailureEvent(deployment, down bool, failure string, evidence *previewcheck.Evidence, next string) string {
 	text := conversations.PreviewFailure
-	if target == "deployment" {
+	switch {
+	case down:
 		text = conversations.DeploymentFailure
+	case deployment:
+		text = newVersionFailure
 	}
 	detail := ""
 	if evidence != nil && len(evidence.Services) > 0 {
@@ -486,7 +494,11 @@ func previewFailureEvent(target, failure string, evidence *previewcheck.Evidence
 		// What the host saw, which the containers' states alone can hide:
 		// a start Docker refused leaves them created, with no log.
 		if said := strings.TrimSpace(failure); said != "" {
-			detail = "The host said: " + boundedText(said, 1024) + "\n" + detail
+			// Its cause is in its last lines, after Compose's progress.
+			if len(said) > 1024 {
+				said = "[cut]\n" + strings.ToValidUTF8(said[len(said)-1024:], "")
+			}
+			detail = "The host said: " + said + "\n" + detail
 		}
 	} else if line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(failure), "\n", 2)[0]); line != "" {
 		text += ": " + line
