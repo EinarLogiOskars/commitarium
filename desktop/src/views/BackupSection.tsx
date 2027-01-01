@@ -2,6 +2,7 @@ import { confirmAction } from "../confirm";
 import { connectedServer } from "../connection";
 import { useEffect, useState } from "react";
 import { Fact } from "./Fact";
+import { keptSummary, megabytes, spaceChoices, spaceLabel } from "./backupSpace";
 import { join } from "@tauri-apps/api/path";
 import {
   createBackup,
@@ -12,7 +13,10 @@ import {
   createServerBackup,
   restoreServerBackup,
   serverBackups,
+  backupSpace,
+  setBackupSpace,
   type BackupInspection,
+  type BackupSpace,
   type ServerBackup,
   type BackupResult,
 } from "../ipc";
@@ -193,19 +197,34 @@ export function BackupSection(props: React.ComponentProps<typeof BackupSectionOn
 }
 
 // A server's backups (SERVER_COMPLETE_PLAN.md, S1): kept on the server, made
-// each night and on request, only the newest kept.
+// each night and on request. The newest is always kept, and older ones
+// while all of them fit in the space the user gives them.
 function ServerBackupSection({ running }: { running: boolean }) {
   const [kept, setKept] = useState<ServerBackup[] | null>(null);
   const [busy, setBusy] = useState<"creating" | "restoring" | null>(null);
   const [step, setStep] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Null on a server from before it could be set: the choice is then left out.
+  const [space, setSpace] = useState<BackupSpace | null>(null);
 
   const load = () =>
     void serverBackups()
       .then(setKept)
       .catch((e) => setError(String(e)));
   useEffect(load, []);
+  useEffect(() => {
+    void backupSpace()
+      .then(setSpace)
+      .catch(() => setSpace(null));
+  }, []);
+
+  const chooseSpace = (bytes: number) => {
+    setError(null);
+    void setBackupSpace(bytes)
+      .then(setSpace)
+      .catch((e) => setError(String(e)));
+  };
   useEffect(() => {
     const unlisten = onBackupProgress(setStep);
     return () => void unlisten.then((stop) => stop());
@@ -244,10 +263,33 @@ function ServerBackupSection({ running }: { running: boolean }) {
     <section className="set__section">
       <h3 className="set__heading">Backups on this server</h3>
       <p className="muted set__note">
-        The server backs itself up each night while no agent is working, and keeps the newest one:
-        projects, chats, agents&apos; history and deployed apps&apos; data. They are kept on the
-        server, so they do not survive losing it. Agent sign-ins are not included.
+        The server backs itself up each night while no agent is working: projects, chats,
+        agents&apos; history and deployed apps&apos; data. It always keeps the newest backup, and
+        older ones while they all fit in the space you give them. They are kept on the server, so
+        they do not survive losing it. Agent sign-ins are not included.
       </p>
+      {space && (
+        <div className="set__row">
+          <label className="field">
+            <span>Space for backups</span>
+            <select
+              value={space.bytes}
+              onChange={(e) => chooseSpace(Number(e.target.value))}
+              disabled={busy !== null}
+            >
+              {spaceChoices(space.bytes).map((bytes) => (
+                <option key={bytes} value={bytes}>
+                  {spaceLabel(bytes)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="muted">
+            {kept && kept.length > 0 ? `${keptSummary(kept.map((backup) => backup.size))} ` : ""}
+            The oldest go when a new backup is made.
+          </span>
+        </div>
+      )}
       <div className="set__row">
         <button
           disabled={busy !== null || running}
@@ -284,10 +326,4 @@ function when(seconds: number): string {
     dateStyle: "medium",
     timeStyle: "short",
   });
-}
-
-function megabytes(bytes: number): string {
-  return bytes < 1_000_000_000
-    ? `${Math.max(1, Math.round(bytes / 1_000_000))} MB`
-    : `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }

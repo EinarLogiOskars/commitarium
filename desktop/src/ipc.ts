@@ -1275,6 +1275,17 @@ export const createServerBackup = (): Promise<BackupResult> => hostPost("/v1/bac
 export const restoreServerBackup = (name: string): Promise<BackupResult> =>
   hostPost("/v1/backups/restore", { name });
 
+/** The space a server's backups may take together, in bytes. */
+export interface BackupSpace {
+  bytes: number;
+  /** The least that can be set. */
+  least_bytes: number;
+}
+
+export const backupSpace = (): Promise<BackupSpace> => hostGet("/v1/backups/space");
+export const setBackupSpace = (bytes: number): Promise<BackupSpace> =>
+  hostPost("/v1/backups/space", { bytes });
+
 /** What a server's backups are doing: its stack is stopped meanwhile. */
 export type BackupUnderway = "backup" | "restore" | null;
 

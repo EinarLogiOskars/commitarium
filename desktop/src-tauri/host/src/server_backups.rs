@@ -1,6 +1,8 @@
 //! A server's own backups (SERVER_COMPLETE_PLAN.md, S1): kept in its data
-//! directory, made each night and on request, only the newest kept. They use
-//! the same code and format as the app's, so either restores the other's.
+//! directory, made each night and on request. The newest is always kept,
+//! and older ones while all of them fit in the space the user gives them.
+//! They use the same code and format as the app's, so either restores the
+//! other's.
 //! Kept on the server, they do not survive losing it; the user is told so.
 
 use crate::backup::{self, BackupResult};
@@ -26,6 +28,22 @@ const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 /// try stops the stack, and what failed it is seldom gone in minutes.
 const RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 pub const PROGRESS_EVENT: &str = "backup_progress";
+/// Where the space the user gives the backups is kept, in bytes.
+const SPACE_FILE: &str = "backup-space";
+/// The space backups get until the user says: some five nights of a small
+/// server's.
+const SPACE: u64 = 1_000_000_000;
+/// The least that can be asked for. The newest backup is kept whatever its
+/// size, so less would only mean "one".
+const LEAST_SPACE: u64 = 100_000_000;
+
+/// The space the backups may take together, as the settings show it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Space {
+    bytes: u64,
+    /// The least that can be set.
+    least_bytes: u64,
+}
 /// The host's own files a backup carries: what is published and deployed.
 /// Device keys stay out: a backup is no way into a server. authentik's
 /// secrets go in, with its database: one is no use without the other.
@@ -128,7 +146,7 @@ impl ServerBackups {
     }
 
     /// One line for the server's facts while the nightly backup is not
-    /// being made: how old the backup kept is, and why. `None` while all is
+    /// being made: how old the newest backup is, and why. `None` while all is
     /// well.
     pub(crate) fn trouble(&self) -> Option<String> {
         let error = self
@@ -153,7 +171,35 @@ impl ServerBackups {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = error;
     }
 
-    /// The backups kept, newest first.
+    /// The space the backups may take together.
+    pub fn space(&self) -> Space {
+        let bytes = fs::read_to_string(self.data_dir.join(SPACE_FILE))
+            .ok()
+            .and_then(|bytes| bytes.trim().parse().ok())
+            .filter(|bytes| *bytes >= LEAST_SPACE)
+            .unwrap_or(SPACE);
+        Space {
+            bytes,
+            least_bytes: LEAST_SPACE,
+        }
+    }
+
+    /// Sets it. Backups over it go when the next backup is made, not now:
+    /// a setting changed by mistake deletes nothing.
+    pub fn set_space(&self, bytes: u64) -> Result<Space, String> {
+        if bytes < LEAST_SPACE {
+            return Err(format!(
+                "backups need at least {} MB of space",
+                LEAST_SPACE / 1_000_000
+            ));
+        }
+        fs::write(self.data_dir.join(SPACE_FILE), bytes.to_string())
+            .map_err(|e| format!("save the space for backups: {e}"))?;
+        Ok(self.space())
+    }
+
+    /// The backups kept, newest first: by the time in their names, which
+    /// the host gave them, and not by the dates of their files.
     pub fn list(&self) -> Result<Vec<Kept>, String> {
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return Ok(Vec::new());
@@ -176,13 +222,17 @@ impl ServerBackups {
                 })
             })
             .collect();
-        kept.sort_by_key(|kept| std::cmp::Reverse(kept.created_at_unix_seconds));
+        kept.sort_by_key(|kept| {
+            std::cmp::Reverse(sequence(&kept.name).unwrap_or(kept.created_at_unix_seconds))
+        });
         Ok(kept)
     }
 
-    /// Makes a backup now, and then removes the one before it. One backup
-    /// is kept, and the old one goes only once the new one is whole, so a
-    /// backup that fails costs nothing.
+    /// Makes a backup now, and then removes the oldest of those before it
+    /// until all that are kept fit in their space. The new one is kept
+    /// whatever its size, and older ones go only once it is whole. When the
+    /// disk has no room for it, the oldest go first to make room, never the
+    /// newest: a backup that fails never costs the only good one.
     pub fn create(&self, stack: &Stack) -> Result<BackupResult, String> {
         let _held = self.turn();
         fs::create_dir_all(&self.dir).map_err(|e| format!("create {}: {e}", self.dir.display()))?;
@@ -194,7 +244,7 @@ impl ServerBackups {
         // Whether it was made, not how the call ended: a backup is whole
         // and kept even when the stack did not start again after it.
         if destination.join("manifest.json").is_file() {
-            self.keep_only(&name);
+            self.keep_within_space(&name);
             self.set_trouble(None);
         }
         result
@@ -229,26 +279,49 @@ impl ServerBackups {
             ))
             .map(|_| ())
         };
+        let make_room = |short: u64| self.make_room(short);
         work(&backup::Context {
             state_dir: self.data_dir.clone(),
             state_files: STATE_FILES,
             progress: &progress,
             start_stack: &start_stack,
+            make_room: &make_room,
         })
     }
 
-    /// Removes every backup but `name`, the one just made.
-    fn keep_only(&self, name: &str) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
+    /// After `name` was made: removes the oldest backups until those kept
+    /// fit in their space. `name` stays whatever its size, and comes first
+    /// whatever its name says, so a clock set back cannot cost it.
+    fn keep_within_space(&self, name: &str) {
+        let Ok(mut kept) = self.list() else {
             return;
         };
-        for entry in entries.flatten() {
-            let other = entry
-                .file_name()
-                .to_str()
-                .is_some_and(|other| other.starts_with(PREFIX) && other != name);
-            if other {
-                let _ = fs::remove_dir_all(entry.path());
+        kept.sort_by_key(|kept| kept.name != name);
+        let sizes: Vec<u64> = kept.iter().map(|kept| kept.size).collect();
+        self.remove(&kept[kept_within(&sizes, self.space().bytes)..]);
+    }
+
+    /// Before a backup that would not fit on the disk: removes the oldest
+    /// backups to free `short` bytes, never the newest, and none at all
+    /// when even that would not be enough.
+    fn make_room(&self, short: u64) {
+        let Ok(kept) = self.list() else {
+            return;
+        };
+        let sizes: Vec<u64> = kept.iter().map(|kept| kept.size).collect();
+        let going = freed_for_room(&sizes, short);
+        if going > 0 {
+            eprintln!(
+                "[backups] the disk has no room for a new backup: removing the {going} oldest"
+            );
+        }
+        self.remove(&kept[kept.len() - going..]);
+    }
+
+    fn remove(&self, backups: &[Kept]) {
+        for old in backups {
+            if let Err(error) = fs::remove_dir_all(self.dir.join(&old.name)) {
+                eprintln!("[backups] could not remove {}: {error}", old.name);
             }
         }
     }
@@ -272,22 +345,18 @@ impl ServerBackups {
                 if !due(self.newest(), failed_at, now()) || agents_working() {
                     continue;
                 }
-                // A backup on a full disk could fill it: tidying up comes first.
-                if crate::cleanup::disk_low(&self.data_dir) {
-                    eprintln!("[backups] skipped tonight's backup: the disk is low");
-                    self.set_trouble(Some("the disk is low".into()));
-                    continue;
-                }
+                // A low disk is no reason to skip: the backup is measured
+                // against the room there is, and older backups make way.
                 failed_at = match make(&self) {
                     Ok(()) => None,
                     Err(error) => {
                         eprintln!(
                             "[backups] no backup tonight, and none is tried until tomorrow: {error}"
                         );
-                        // Said where the user will hear of it too: with one
-                        // backup kept, a night missed is a backup growing
-                        // old. Not when the backup was made and only the
-                        // restart after it failed.
+                        // Said where the user will hear of it too: a night
+                        // missed is the newest backup growing old. Not when
+                        // the backup was made and only the restart after it
+                        // failed.
                         if due(self.newest(), None, now()) {
                             self.set_trouble(Some(error));
                         }
@@ -307,13 +376,48 @@ fn due(newest: Option<u64>, failed_at: Option<u64>, now: u64) -> bool {
         && failed_at.is_none_or(|failed_at| older_than(failed_at, RETRY_AFTER))
 }
 
+/// How many of the backups, newest first by their sizes, are kept in
+/// `space`: the newest always, then each older one while all kept so far
+/// still fit. The first that does not fit goes with all older than it, so
+/// the ones kept are always the newest in a row.
+fn kept_within(sizes: &[u64], space: u64) -> usize {
+    let mut total = Some(0_u64);
+    let within = sizes
+        .iter()
+        .take_while(|size| {
+            total = total.and_then(|total| total.checked_add(**size));
+            total.is_some_and(|total| total <= space)
+        })
+        .count();
+    within.max(1).min(sizes.len())
+}
+
+/// How many of the oldest backups go to free `short` bytes on the disk for
+/// a new one: as few as it takes, never the newest, and none when all the
+/// others together would not free enough. `sizes` are newest first.
+fn freed_for_room(sizes: &[u64], short: u64) -> usize {
+    let mut freed = 0_u64;
+    for (going, size) in sizes.iter().skip(1).rev().enumerate() {
+        freed = freed.saturating_add(*size);
+        if freed >= short {
+            return going + 1;
+        }
+    }
+    0
+}
+
+/// The time in a backup's name, which orders the backups.
+fn sequence(name: &str) -> Option<u64> {
+    name.strip_prefix(PREFIX)?.parse().ok()
+}
+
 /// What the server's facts say while the nightly backup is not being made.
 fn trouble_line(newest: Option<u64>, error: &str, now: u64) -> String {
     let kept = match newest.map(|newest| now.saturating_sub(newest) / EVERY.as_secs()) {
         None => "there is no backup".to_string(),
-        Some(0) => "the backup kept is from today".to_string(),
-        Some(1) => "the backup kept is a day old".to_string(),
-        Some(days) => format!("the backup kept is {days} days old"),
+        Some(0) => "the newest backup is from today".to_string(),
+        Some(1) => "the newest backup is a day old".to_string(),
+        Some(days) => format!("the newest backup is {days} days old"),
     };
     format!("Backups: the nightly backup is not being made, and {kept}. Why: {error}")
 }
@@ -375,23 +479,118 @@ mod tests {
         .unwrap();
     }
 
+    /// A backup of `size` bytes named for the time `at`.
+    fn sized_backup(dir: &Path, at: u64, size: usize) {
+        let name = format!("{PREFIX}{at}");
+        fake_backup(dir, &name, at);
+        let path = dir.join(DIR).join(&name);
+        let manifest = fs::metadata(path.join("manifest.json")).unwrap().len() as usize;
+        fs::write(path.join("data.tar.gz"), vec![0; size - manifest]).unwrap();
+    }
+
+    fn names(backups: &ServerBackups) -> Vec<String> {
+        backups
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|kept| kept.name)
+            .collect()
+    }
+
     #[test]
-    fn backups_list_newest_first_and_only_the_one_just_made_is_kept() {
+    fn the_newest_backup_is_kept_and_older_ones_while_they_fit() {
+        // Smaller than one backup: the newest stays all the same.
+        assert_eq!(kept_within(&[300], 100), 1);
+        assert_eq!(kept_within(&[300, 200, 200], 100), 1);
+        // Exactly fitting.
+        assert_eq!(kept_within(&[200, 200, 200, 200, 200], 1000), 5);
+        assert_eq!(kept_within(&[200, 200, 200, 200, 201], 1000), 4);
+        // Several go at once, after a backup much larger than those before.
+        assert_eq!(kept_within(&[700, 200, 200, 200, 200], 1000), 2);
+        // One too large goes with all older than it, however small.
+        assert_eq!(kept_within(&[200, 900, 10, 10], 1000), 1);
+        assert_eq!(kept_within(&[], 1000), 0);
+        assert_eq!(kept_within(&[u64::MAX, u64::MAX], u64::MAX), 1);
+    }
+
+    #[test]
+    fn the_oldest_make_room_for_a_new_backup_but_never_the_newest() {
+        // Newest first: as few of the oldest as it takes.
+        assert_eq!(freed_for_room(&[500, 300, 200, 100], 100), 1);
+        assert_eq!(freed_for_room(&[500, 300, 200, 100], 101), 2);
+        assert_eq!(freed_for_room(&[500, 300, 200, 100], 600), 3);
+        // All the others would not be enough: none goes for nothing, and
+        // the newest is never counted.
+        assert_eq!(freed_for_room(&[500, 300, 200, 100], 601), 0);
+        assert_eq!(freed_for_room(&[500], 1), 0);
+        assert_eq!(freed_for_room(&[], 1), 0);
+    }
+
+    #[test]
+    fn backups_over_their_space_go_oldest_first_once_a_new_one_is_made() {
         let data = tempfile::tempdir().unwrap();
-        for at in 1..=3 {
-            fake_backup(data.path(), &format!("{PREFIX}{at}"), at);
+        let backups = ServerBackups::new(data.path());
+        assert_eq!(backups.space().bytes, SPACE);
+        for at in 1..=5 {
+            sized_backup(data.path(), at, 40_000_000);
         }
         fs::create_dir_all(data.path().join(DIR).join("not-a-backup")).unwrap();
-        let backups = ServerBackups::new(data.path());
-        let kept = backups.list().unwrap();
-        assert_eq!(kept.len(), 3);
-        assert_eq!(kept[0].created_at_unix_seconds, 3);
-        // Kept by name, so a clock set back cannot cost the new backup.
-        backups.keep_only(&format!("{PREFIX}2"));
-        let kept = backups.list().unwrap();
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].name, format!("{PREFIX}2"));
+        assert_eq!(backups.list().unwrap()[0].created_at_unix_seconds, 5);
+        // All five fit in the space they have.
+        backups.keep_within_space(&format!("{PREFIX}5"));
+        assert_eq!(names(&backups).len(), 5);
+        // Room for three.
+        backups.set_space(120_000_000).unwrap();
+        assert_eq!(names(&backups).len(), 5, "nothing goes until a backup");
+        backups.keep_within_space(&format!("{PREFIX}5"));
+        assert_eq!(names(&backups), ["backup-5", "backup-4", "backup-3"]);
+        // The one just made stays even when its name says it is the oldest
+        // (a clock set back), and even when it alone is over the space.
+        backups.set_space(LEAST_SPACE).unwrap();
+        sized_backup(data.path(), 0, 150_000_000);
+        backups.keep_within_space(&format!("{PREFIX}0"));
+        assert_eq!(names(&backups), ["backup-0"]);
         assert!(data.path().join(DIR).join("not-a-backup").is_dir());
+    }
+
+    #[test]
+    fn room_on_the_disk_is_made_from_the_oldest_and_the_newest_stays() {
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        for at in 1..=3 {
+            sized_backup(data.path(), at, 1_000);
+        }
+        backups.make_room(1_500);
+        assert_eq!(names(&backups), ["backup-3"]);
+        // The last one is never removed for room.
+        backups.make_room(1);
+        assert_eq!(names(&backups), ["backup-3"]);
+    }
+
+    #[test]
+    fn the_space_for_backups_is_kept_and_has_a_least() {
+        let data = tempfile::tempdir().unwrap();
+        let backups = ServerBackups::new(data.path());
+        assert_eq!(
+            backups.space(),
+            Space {
+                bytes: SPACE,
+                least_bytes: LEAST_SPACE
+            }
+        );
+        assert_eq!(
+            backups.set_space(10_000_000_000).unwrap().bytes,
+            10_000_000_000
+        );
+        assert_eq!(
+            ServerBackups::new(data.path()).space().bytes,
+            10_000_000_000
+        );
+        assert!(backups.set_space(LEAST_SPACE - 1).is_err());
+        assert_eq!(backups.space().bytes, 10_000_000_000);
+        // A file that does not hold a size is read as the default.
+        fs::write(data.path().join(SPACE_FILE), "lots").unwrap();
+        assert_eq!(backups.space().bytes, SPACE);
     }
 
     #[test]
@@ -422,7 +621,7 @@ mod tests {
         let why = "there is not enough room for a backup";
         assert_eq!(
             trouble_line(Some(10 * DAY), why, 13 * DAY + 60),
-            format!("Backups: the nightly backup is not being made, and the backup kept is 3 days old. Why: {why}")
+            format!("Backups: the nightly backup is not being made, and the newest backup is 3 days old. Why: {why}")
         );
         assert!(trouble_line(Some(10 * DAY), why, 11 * DAY).contains("a day old"));
         assert!(trouble_line(None, why, DAY).contains("there is no backup"));
