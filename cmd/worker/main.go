@@ -22,6 +22,7 @@ import (
 
 	"github.com/EinarLogiOskars/commitarium/internal/claudeadapter"
 	"github.com/EinarLogiOskars/commitarium/internal/codexadapter"
+	"github.com/EinarLogiOskars/commitarium/internal/housekeeping"
 	"github.com/EinarLogiOskars/commitarium/internal/processsupervisor"
 	"github.com/EinarLogiOskars/commitarium/internal/project"
 	"github.com/EinarLogiOskars/commitarium/internal/secretfile"
@@ -98,6 +99,9 @@ type runtime struct {
 	// secrets are materialized credential values the worker removes from
 	// activity before it is spooled (ADR-006).
 	secrets []string
+	// home is the agent's home directory, where its CLI and the package
+	// managers it runs keep their caches and records (housekeeping.go).
+	home string
 }
 
 func main() {
@@ -213,8 +217,9 @@ func run(ctx context.Context, workerConfig config) error {
 	if err != nil {
 		return err
 	}
+	journal := workerjournal.NewStore(db)
 	service, recovery, err := workerservice.New(ctx, workerservice.Config{
-		Journal:             workerjournal.NewStore(db),
+		Journal:             journal,
 		Provider:            workerRuntime.provider,
 		EnvironmentResolver: workerRuntime.environmentResolver,
 		Normalizer:          redactingNormalizer(workerRuntime.secrets),
@@ -231,6 +236,9 @@ func run(ctx context.Context, workerConfig config) error {
 			recovery.MutationsMarked,
 		)
 	}
+	go housekeeping.Keep(ctx, firstTidy, tidyEvery, func(ctx context.Context) {
+		tidy(ctx, journal, workerRuntime.home, time.Now())
+	})
 	handler, err := workerhttp.NewServer(workerhttp.ServerConfig{
 		BearerToken:  workerConfig.bearerToken,
 		Provider:     workerRuntime.providerKind,
@@ -558,6 +566,7 @@ func newCodexRuntime(config codexConfig) (runtime, error) {
 			})
 		},
 		cliExecutable: updatableCLI(config.executable, defaultCodexBinary),
+		home:          config.providerStatePath,
 	}, nil
 }
 
@@ -617,6 +626,7 @@ func newClaudeRuntime(config claudeConfig) (runtime, error) {
 			return provider.ReadUsage(ctx, os.TempDir(), baseVariables)
 		},
 		cliExecutable: updatableCLI(config.executable, defaultClaudeBinary),
+		home:          config.providerStatePath,
 	}, nil
 }
 

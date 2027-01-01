@@ -237,6 +237,11 @@ source opens durable replay and the live subscription as one operation. This
 prevents an event from being lost in a timing gap between reading stored history
 and beginning to listen for new activity.
 
+The worker keeps an attempt's events for thirty days after the attempt ended
+and then drops them; the attempt and its result stay. A cursor behind the
+event count of such an attempt gets a normal JSON `invalid_event_stream`
+error, and a cursor at the count an empty replay.
+
 The HTTP layer validates that replay and live events:
 
 - belong to the session and attempt in the URL;
