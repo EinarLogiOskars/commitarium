@@ -349,7 +349,10 @@ type RemoteLeadStarter struct {
 	// corrections are refused turns to hand back to their agents once their
 	// runs are released (self_correction.go).
 	corrections map[string]*pendingCorrection
-	mergeMu     sync.Mutex
+	// advancing holds one lock per run that is being moved on from a wait, so
+	// two callers never start the same next turn (advanceWaitingRun).
+	advancing map[string]*runAdvance
+	mergeMu   sync.Mutex
 	// queueMu orders changes to the merge queue (merge_queue.go).
 	queueMu sync.Mutex
 	// queueTurns tracks the turns a run leaving the line sets off.
@@ -1905,7 +1908,42 @@ func (starter *RemoteLeadStarter) replanningRequest(
 	return request, nil
 }
 
+// runAdvance is one run's turn at being moved on from a wait.
+type runAdvance struct {
+	mu      sync.Mutex
+	waiting int
+}
+
+// advanceWaitingRun moves a waiting run on to its next step. A finished turn
+// and the user's Resume can both ask at the same moment; they take turns, so
+// the second finds the run already running and leaves it alone instead of
+// failing against a half-started turn.
 func (starter *RemoteLeadStarter) advanceWaitingRun(ctx context.Context, runID string) error {
+	starter.activeMu.Lock()
+	if starter.advancing == nil {
+		starter.advancing = map[string]*runAdvance{}
+	}
+	advance := starter.advancing[runID]
+	if advance == nil {
+		advance = &runAdvance{}
+		starter.advancing[runID] = advance
+	}
+	advance.waiting++
+	starter.activeMu.Unlock()
+	advance.mu.Lock()
+	defer func() {
+		advance.mu.Unlock()
+		starter.activeMu.Lock()
+		advance.waiting--
+		if advance.waiting == 0 {
+			delete(starter.advancing, runID)
+		}
+		starter.activeMu.Unlock()
+	}()
+	return starter.advanceWaitingRunInTurn(ctx, runID)
+}
+
+func (starter *RemoteLeadStarter) advanceWaitingRunInTurn(ctx context.Context, runID string) error {
 	if handled, err := starter.advanceIntervention(ctx, runID); err != nil || handled {
 		return err
 	}
