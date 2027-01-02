@@ -1917,7 +1917,9 @@ type runAdvance struct {
 // advanceWaitingRun moves a waiting run on to its next step. A finished turn
 // and the user's Resume can both ask at the same moment; they take turns, so
 // the second finds the run already running and leaves it alone instead of
-// failing against a half-started turn.
+// failing against a half-started turn. A run that something else holds is
+// likewise left to its holder. The lock is not re-entrant: nothing reached
+// from here may move the same run on again.
 func (starter *RemoteLeadStarter) advanceWaitingRun(ctx context.Context, runID string) error {
 	starter.activeMu.Lock()
 	if starter.advancing == nil {
@@ -1940,7 +1942,10 @@ func (starter *RemoteLeadStarter) advanceWaitingRun(ctx context.Context, runID s
 		}
 		starter.activeMu.Unlock()
 	}()
-	return starter.advanceWaitingRunInTurn(ctx, runID)
+	if err := starter.advanceWaitingRunInTurn(ctx, runID); err != nil && !errors.Is(err, ErrRunAlreadyActive) {
+		return err
+	}
+	return nil
 }
 
 func (starter *RemoteLeadStarter) advanceWaitingRunInTurn(ctx context.Context, runID string) error {
